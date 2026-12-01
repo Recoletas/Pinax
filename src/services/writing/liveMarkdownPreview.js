@@ -28,18 +28,6 @@ export function resolveMarkdownHeadingShortcut({
   return { level: prefix.length, removePrefix: prefix.length, insertedText: '' }
 }
 
-const LIVE_MARKDOWN_MARKS = [
-  { type: 'code', open: '`', close: '`' },
-  { type: 'bold', open: '**', close: '**' },
-  { type: 'strike', open: '~~', close: '~~' },
-  { type: 'italic', open: '*', close: '*' }
-]
-
-export function getLiveMarkdownMarkSpec(markNames = []) {
-  const names = new Set((Array.isArray(markNames) ? markNames : []).map((name) => String(name || '')))
-  return LIVE_MARKDOWN_MARKS.find((mark) => names.has(mark.type)) || null
-}
-
 export function canOpenWritingCommandMenu({
   selectionEmpty = false,
   nodeType = '',

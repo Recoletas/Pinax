@@ -234,6 +234,7 @@ export function useAuthoringWorkspaceNavigation({
     const query = { bookId: text(location.book.id) }
     if (location.object) query[location.object.kind === 'exploration' ? 'explorationId' : 'chapterId'] = location.object.id
     if (route.query.view === 'assistant') query.view = 'assistant'
+    else if (!location.object && route.query.view === 'workspace') query.view = 'workspace'
     return query
   }
 
@@ -249,6 +250,7 @@ export function useAuthoringWorkspaceNavigation({
     if (!location || !routeMatches(location)) return
     const { book, object } = location
     if (['chapter', 'exploration'].includes(object?.kind)) contentWorkspace?.trackPrimaryChapter({ type: object.kind, bookId: text(book.id), worldbookId: text(book.worldbookId), id: object.id }, object.title)
+    else contentWorkspace?.clearPrimaryChapter?.()
     const query = locationQuery(location)
     lastAcceptedRoute = { name: 'authoring', query: { ...query } }
     lastAcceptedOwnerKey = ownerKey()
@@ -285,7 +287,7 @@ export function useAuthoringWorkspaceNavigation({
       const nextQuery = { ...route.query, ...locationQuery(location) }
       delete nextQuery.chapterId
       delete nextQuery.explorationId
-      if (nextQuery.view !== 'assistant') delete nextQuery.view
+      if (!Object.hasOwn(locationQuery(location), 'view')) delete nextQuery.view
       if (location.object) nextQuery[location.object.kind === 'exploration' ? 'explorationId' : 'chapterId'] = location.object.id
       if (text(route.query.bookId) !== text(location.book.id)) {
         delete nextQuery.worldbookId
@@ -370,6 +372,14 @@ export function useAuthoringWorkspaceNavigation({
       if (!explorationId && chapterId && !book.chapters?.some(chapter => text(chapter.id) === chapterId)) {
         rejectRouteLocation('指定章节已不存在或不属于这本书，请从目录重新选择。', book)
         return
+      }
+      const emptyWorkspace = route.query.view === 'workspace' && !chapterId && !explorationId
+      if (emptyWorkspace && (text(book.id) !== text(selectedValue(selectedBookId)) || selectedValue(selectedChapterId) || selectedValue(activeDocument))) {
+        const opened = selectBook(book.id, { empty: true })
+        if (opened === false || selectedValue(selectedChapterId) || selectedValue(activeDocument)) {
+          void rejectOwnerTransition('未能关闭当前文档，当前内容仍保留。')
+          return
+        }
       }
       if (text(book.id) !== text(selectedValue(selectedBookId))) {
         const opened = chapterId && !explorationId ? openBookAtChapter(book.id, chapterId) : selectBook(book.id)

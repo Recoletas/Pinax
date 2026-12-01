@@ -1,165 +1,197 @@
-const CONSTRAINT_TYPES = new Set(['rule', 'style', 'forbidden'])
+import { buildWritingWorldbookMentions } from '../writing/writingWorldbookMentions.js'
+import { resolveWritingAnnotation } from '../writing/writingAnnotations.js'
+import { resolveWritingWorldbookReference } from '../writing/writingWorldbookReferences.js'
+
+const GROUPS = [
+  ['selection', '选中文字'],
+  ['paragraph', '当前文本块'],
+  ['references', '本段批注引用'],
+  ['nearby', '前文相邻段落'],
+  ['scene', '当前场景'],
+  ['ambiguous', '同名候选'],
+  ['constraints', '常驻约束']
+]
 const MAX_VISIBLE_OCCURRENCES = 3
+const CONSTRAINT_TYPES = new Set(['rule', 'style', 'forbidden'])
+const SCENE_HINT_LOOKBACK = 20
+const SCENE_TRANSITION = /^\s*(?:次日|翌日|翌晨|第二天|数日后|几天后|当天晚上|另一方面|与此同时)/u
 
-function text(value) { return String(value || '').trim() }
+function text(value) { return String(value ?? '').trim() }
 function list(value) { return Array.isArray(value) ? value : [] }
+
 function nodeText(node) {
-  if (!node) return ''
-  if (typeof node === 'string') return node
-  if (typeof node.text === 'string') return node.text
-  return list(node.content).map(nodeText).join('')
+  return typeof node?.text === 'string' ? node.text : list(node?.content).map(nodeText).join('')
 }
+
 function flattenDocument(document) {
-  const blocks = []
-  for (const unit of list(document?.content)) for (const node of list(unit?.content)) {
-    const content = nodeText(node)
-    const nodeId = text(node?.attrs?.nodeId || node?.attrs?.blockId)
-    if (nodeId && content) blocks.push({ nodeId, unitId: text(unit?.attrs?.unitId), text: content, index: blocks.length })
-  }
-  return blocks
-}
-function entryTerms(entry) {
-  return [...new Set([entry?.name, ...list(entry?.keys), ...list(entry?.keysSecondary)]
-    .map(text).filter((term) => term.length >= 2))].sort((left, right) => right.length - left.length)
-}
-function excerpt(source, start, end, radius = 24) {
-  const from = Math.max(0, start - radius)
-  const to = Math.min(source.length, end + radius)
-  return `${from ? '…' : ''}${source.slice(from, to)}${to < source.length ? '…' : ''}`
-}
-function occurrencesInBlock(entry, block, { limitEnd = block.text.length, distance = 0, label = '' } = {}) {
-  const source = block.text.slice(0, Math.max(0, limitEnd))
-  const found = []
-  for (const term of entryTerms(entry)) {
-    let cursor = 0
-    while (cursor < source.length) {
-      const start = source.indexOf(term, cursor)
-      if (start < 0) break
-      const end = start + term.length
-      cursor = end
-      if (found.some((item) => start < item.end && end > item.start)) continue
-      found.push({ nodeId: block.nodeId, unitId: block.unitId, start, end, text: term,
-        excerpt: excerpt(block.text, start, end), distance, positionLabel: label })
-    }
-  }
-  return found.sort((left, right) => right.start - left.start)
+  return list(document?.content).flatMap(unit => list(unit?.content).map(node => ({
+    nodeId: text(node?.attrs?.nodeId || node?.attrs?.blockId),
+    unitId: text(unit?.attrs?.unitId),
+    text: nodeText(node),
+    boundary: ['sceneHeading', 'divider'].includes(node?.type) || ['scene-heading', 'divider'].includes(node?.attrs?.kind)
+  })))
 }
 
-export function buildAuthoringCaretContext(document, selection, { previousBlocks = 3 } = {}) {
-  const selectedText = text(selection?.text)
-  if (selectedText) return { selectedText, blocks: [], selection: {
-    nodeId: text(selection?.nodeId), unitId: text(selection?.unitId), start: Number(selection?.selectionLocalStart) || 0,
-    end: (Number(selection?.selectionLocalStart) || 0) + selectedText.length,
-    text: selectedText, excerpt: selectedText, distance: -1, positionLabel: '当前选区', selected: true
-  } }
+function blockOffset(block, value) {
+  return Math.max(0, Math.min(block.text.length, Number(value) || 0))
+}
+
+function sceneTextAt(blocks, startAt, sceneAnchors, previousBlocks) {
+  const boundaries = new Set(sceneAnchors.map(anchor => text(anchor.unitId)).filter(Boolean))
+  const included = [{ ...blocks[startAt], distance: 0 }]
+  for (let index = startAt - 1; index >= 0 && included.length <= previousBlocks; index -= 1) {
+    const block = blocks[index]
+    const next = blocks[index + 1]
+    if (next.boundary || block.boundary || SCENE_TRANSITION.test(next.text)
+      || (next.unitId !== block.unitId && boundaries.has(next.unitId))) break
+    if (block.nodeId && block.text.trim()) included.push({ ...block, distance: included.length })
+  }
+  return included
+}
+
+export function buildAuthoringCaretContext(document, selection, { previousBlocks = 2, sceneAnchors = [] } = {}) {
+  const empty = { key: '', nodeId: '', unitId: '', blocks: [], sceneBlocks: [], sceneAnchors }
+  if (selection?.hasExplicitPosition === false) return empty
+  if (selection?.documentRevision != null && document?.revision != null &&
+      Number(selection.documentRevision) !== Number(document.revision)) return empty
   const blocks = flattenDocument(document)
-  const currentIndex = blocks.findIndex((block) => block.nodeId === text(selection?.nodeId))
-  if (currentIndex < 0) return { selectedText: '', blocks: [], selection: null }
-  const current = blocks[currentIndex]
-  const cursor = Math.max(0, Math.min(current.text.length, Number(selection?.cursorLocalOffset) || 0))
-  const scoped = [{ ...current, sourceText: current.text, limitEnd: cursor, distance: 0, positionLabel: '当前段' }]
-  for (let step = 1; step <= previousBlocks && currentIndex - step >= 0; step += 1) {
-    scoped.push({ ...blocks[currentIndex - step], sourceText: blocks[currentIndex - step].text,
-      distance: step, positionLabel: step === 1 ? '上一文本块' : `前 ${step} 个文本块` })
+  const startAt = blocks.findIndex(block => block.nodeId && block.nodeId === text(selection?.startNodeId || selection?.nodeId))
+  if (startAt < 0 || (selection.unitId && text(selection.unitId) !== blocks[startAt].unitId)) return empty
+  const current = blocks[startAt]
+  const start = blockOffset(current, selection.selectionLocalStart ?? selection.cursorLocalOffset)
+  const selected = selection.empty === false || Boolean(text(selection.text))
+  if (selected) {
+    const endAt = blocks.findIndex(block => block.nodeId === text(selection.endNodeId || current.nodeId))
+    if (endAt < startAt) return empty
+    const ranges = blocks.slice(startAt, endAt + 1).map((block, index) => ({
+      ...block,
+      start: index === 0 ? start : 0,
+      end: index === endAt - startAt
+        ? blockOffset(block, selection.selectionLocalEnd ?? (endAt === startAt ? start + String(selection.text || '').length : block.text.length))
+        : block.text.length,
+      distance: index,
+      group: 'selection'
+    })).filter(block => block.nodeId && block.end > block.start)
+    if (!ranges.length) return empty
+    const focusAt = text(selection.focusNodeId) === current.nodeId ? startAt : endAt
+    const focus = blocks[focusAt]
+    const key = JSON.stringify(['selection', current.nodeId, start, blocks[endAt].nodeId, ranges.at(-1).end, focus.nodeId])
+    return { key, nodeId: focus.nodeId, unitId: focus.unitId, blocks: ranges,
+      sceneBlocks: sceneTextAt(blocks, focusAt, sceneAnchors, SCENE_HINT_LOOKBACK), sceneAnchors }
   }
-  return { selectedText: '', blocks: scoped, selection: null }
+
+  const sceneBlocks = sceneTextAt(blocks, startAt, sceneAnchors, Math.max(SCENE_HINT_LOOKBACK, previousBlocks))
+  const ranges = sceneBlocks.slice(0, previousBlocks + 1).map(block => ({ ...block, start: 0, end: block.text.length,
+    ...(block.distance ? { group: 'nearby' } : { cursor: start, group: 'paragraph' }) }))
+  return { key: current.nodeId, nodeId: current.nodeId, unitId: current.unitId, blocks: ranges, sceneBlocks, sceneAnchors }
 }
 
-// 兼容旧调用；语义收紧为只读取当前段光标之前。
 export function extractAuthoringCaretWindow(selection, { before = 240 } = {}) {
   const node = text(selection?.currentNodeText)
   const offset = Math.max(0, Math.min(node.length, Number(selection?.cursorLocalOffset) || 0))
   return node ? node.slice(Math.max(0, offset - before), offset) : text(selection?.beforeText).slice(-before)
 }
 
-function entryRefs(value) {
-  const refs = []
-  const visit = (item) => {
-    if (!item) return
-    if (Array.isArray(item)) return item.forEach(visit)
-    if (typeof item === 'string') {
-      const match = item.match(/worldbook-entry:([^\s]+)/)
-      if (match) refs.push(match[1])
-      return
-    }
-    if (typeof item === 'object') {
-      if (item.entryId) refs.push(String(item.entryId))
-      Object.values(item).forEach(visit)
-    }
-  }
-  visit(value)
-  return refs
+function excerpt(source, start, end) {
+  const from = Math.max(0, start - 24)
+  const to = Math.min(source.length, end + 24)
+  return `${from ? '…' : ''}${source.slice(from, to)}${to < source.length ? '…' : ''}`
 }
-function sceneEntryIds(projection) {
-  return new Set([projection?.viewpointCharacter?.id, projection?.activeActor?.id, projection?.dialogueTarget?.id,
-    projection?.location?.id, ...list(projection?.presentCharacters).map((item) => item?.id),
-    ...list(projection?.unresolvedEvents).map((item) => item?.id)].filter(Boolean).map(String))
+
+function mentionsForBlocks(blocks, worldbook) {
+  const document = { content: [{ content: blocks.map(block => ({ attrs: { nodeId: block.nodeId }, text: block.text })) }] }
+  const byId = new Map(blocks.map(block => [block.nodeId, block]))
+  return buildWritingWorldbookMentions(document, worldbook, { max: Infinity }).flatMap(mention => {
+    const block = byId.get(mention.nodeId)
+    if (mention.start < block.start || mention.end > block.end) return []
+    const cursorDistance = block.cursor == null ? block.text.length - mention.end
+      : Math.max(block.cursor - mention.end, mention.start - block.cursor, 0)
+    return [{ ...mention, group: block.group, unitId: block.unitId, distance: block.distance, cursorDistance,
+      excerpt: excerpt(block.text, mention.start, mention.end) }]
+  }).sort((left, right) => left.distance - right.distance || left.cursorDistance - right.cursorDistance || left.start - right.start)
 }
-function sceneNames(projection) {
-  return [projection?.viewpointCharacter?.name, projection?.activeActor?.name, projection?.dialogueTarget?.name,
-    projection?.location?.name, ...list(projection?.presentCharacters).map((item) => item?.name),
-    ...list(projection?.unresolvedEvents).map((item) => item?.label)].map(text).filter(Boolean)
+
+function referenceIds(annotations, document, worldbook, blocks) {
+  const current = blocks.filter(block => block.group !== 'nearby')
+  if (!document || !current.length) return []
+  return list(annotations).flatMap(annotation => {
+    if (!annotation?.references?.length) return []
+    const resolved = resolveWritingAnnotation(annotation, document)
+    if (!resolved || resolved.status === 'orphaned') return []
+    const nodeIds = resolved.range?.nodeIds || [resolved.target?.nodeId]
+    const overlaps = current.some(block => {
+      if (!nodeIds.includes(block.nodeId)) return false
+      if (block.group !== 'selection') return true
+      const start = resolved.range?.start || { nodeId: resolved.target?.nodeId, offset: resolved.target?.start }
+      const end = resolved.range?.end || { nodeId: resolved.target?.nodeId, offset: resolved.target?.end }
+      return (block.nodeId !== start.nodeId || block.end > start.offset) &&
+        (block.nodeId !== end.nodeId || block.start < end.offset)
+    })
+    if (!overlaps) return []
+    return resolved.references.map(reference => resolveWritingWorldbookReference(reference, worldbook))
+      .filter(reference => reference && reference.status !== 'missing').map(reference => reference.entryId)
+  })
 }
-function chapterOccurrences(entry, document) {
-  return flattenDocument(document).flatMap((block) => occurrencesInBlock(entry, block, { label: `文本块 ${block.index + 1}` }))
+
+function sceneEntryIds(projection, worldbook, { unitId, sceneAnchors = [] }) {
+  if (!unitId || !['explicit', 'inherited'].includes(projection?.anchorStatus)
+    || text(projection.worldbookId) !== text(worldbook?.id) || text(projection.activeUnitId) !== unitId) return []
+  const anchor = sceneAnchors.find(item => item.id === projection.anchorId)
+  const present = list(projection.presentCharacters).map(item => item?.id)
+  const events = list(projection.unresolvedEvents).flatMap(event =>
+    list(event.sourceRefs).map(reference => String(reference).match(/^worldbook-entry:(.+)$/u)?.[1]))
+  return [projection.location?.id, anchor?.viewpointCharacterId, ...present, ...events].map(text).filter(Boolean)
 }
-function contextualOccurrences(entry, caretContext) {
-  if (caretContext?.selection) {
-    const selected = caretContext.selection
-    const match = entryTerms(entry).find((term) => selected.text.includes(term))
-    if (!match) return []
-    const relativeStart = selected.text.indexOf(match)
-    return [{ ...selected, text: match, start: selected.start + relativeStart, end: selected.start + relativeStart + match.length }]
-  }
-  return list(caretContext?.blocks).flatMap((block) => occurrencesInBlock(entry,
-    { ...block, text: block.sourceText || block.text },
-    { limitEnd: block.limitEnd ?? block.text.length, distance: block.distance, label: block.positionLabel }))
-    .sort((left, right) => left.distance - right.distance || right.start - left.start)
-}
-function itemFor(entry, reasons, currentOccurrences, document) {
-  const allOccurrences = chapterOccurrences(entry, document)
+
+function itemFor(entry, label, currentUse = null) {
   return { id: String(entry.id), name: text(entry.name) || '未命名设定', type: text(entry.type) || 'general',
-    content: text(entry.content), entry, reasons, currentUse: currentOccurrences[0] || null,
-    occurrences: allOccurrences.slice(0, MAX_VISIBLE_OCCURRENCES), occurrenceCount: allOccurrences.length }
+    content: text(entry.content), entry, reasons: [label], currentUse }
 }
 
 export function buildAuthoringSettingContext({ worldbook, document = null, caretContext = null,
-  sceneProjection = null, contextLedger = null, annotations = [], recentRefs = [], limit = 10 } = {}) {
-  const writing = []
-  const reminders = []
-  const sceneIds = sceneEntryIds(sceneProjection)
-  const names = sceneNames(sceneProjection)
-  const actualRefs = new Set([...entryRefs(contextLedger), ...entryRefs(annotations), ...entryRefs(recentRefs)])
-  for (const entry of list(worldbook?.entries)) {
-    if (!entry?.id) continue
-    const current = contextualOccurrences(entry, caretContext)
-    if (current.length) {
-      writing.push(itemFor(entry, [current[0].positionLabel || '当前选区'], current, document))
-      continue
-    }
-    const id = String(entry.id)
-    const corpus = entryTerms(entry)
-    const inScene = sceneIds.has(id) || names.some((name) => corpus.includes(name))
-    const constraint = CONSTRAINT_TYPES.has(entry.type)
-    if (inScene || constraint || actualRefs.has(id)) {
-      const reasons = [inScene ? '当前场' : '', constraint ? '写作约束' : '', actualRefs.has(id) ? '本章实际引用' : ''].filter(Boolean)
-      reminders.push(itemFor(entry, reasons, [], document))
+  sceneProjection = null, annotations = [], includeEntry = () => true, limit = 12 } = {}) {
+  const blocks = list(caretContext?.blocks)
+  if (!worldbook?.id || !blocks.length) return { groups: [], total: 0 }
+  const entries = new Map(list(worldbook.entries).filter(entry => entry?.id && includeEntry(entry)).map(entry => [String(entry.id), entry]))
+  const matches = mentionsForBlocks(blocks, worldbook)
+  const buckets = new Map(GROUPS.map(([key]) => [key, new Map()]))
+  const put = (key, id, mention = null) => {
+    const entry = entries.get(id)
+    const bucket = buckets.get(key)
+    if (entry && !bucket.has(id)) bucket.set(id, { entry, mention })
+  }
+  for (const match of matches) {
+    if (match.ambiguous) match.entryIds.forEach(id => put('ambiguous', id, match))
+    else put(match.group, match.entryId, match)
+  }
+  referenceIds(annotations, document, worldbook, blocks).forEach(id => put('references', id))
+  sceneEntryIds(sceneProjection, worldbook, caretContext).forEach(id => put('scene', id))
+  for (const entry of entries.values()) {
+    if (CONSTRAINT_TYPES.has(entry.type) && entry.injection?.mode === 'constant' && entry.enabled !== false) {
+      put('constraints', String(entry.id))
     }
   }
-  writing.sort((left, right) => (left.currentUse?.distance ?? 99) - (right.currentUse?.distance ?? 99)
-    || (right.currentUse?.start ?? 0) - (left.currentUse?.start ?? 0))
+  const seen = new Set()
   const groups = []
-  let remaining = Math.max(1, Number(limit) || 10)
-  if (writing.length) {
-    const items = writing.slice(0, Math.min(6, remaining)); remaining -= items.length
-    groups.push({ key: 'writing', label: '正在写这里', items })
+  for (const [key, label] of GROUPS) {
+    const items = []
+    for (const [id, { entry, mention }] of buckets.get(key)) {
+      if (seen.size >= limit) break
+      if (seen.has(id)) continue
+      seen.add(id)
+      items.push(itemFor(entry, label, mention))
+    }
+    if (items.length) groups.push({ key, label, items })
   }
-  if (reminders.length && remaining > 0) groups.push({ key: 'reminders', label: '写作时别忘记', items: reminders.slice(0, remaining) })
-  return { groups, total: groups.reduce((sum, group) => sum + group.items.length, 0) }
+  return { groups, total: seen.size }
 }
 
 export function buildAuthoringSettingDetail(entry, document, caretContext) {
   if (!entry?.id) return null
-  const current = contextualOccurrences(entry, caretContext)
-  return itemFor(entry, current.length ? [current[0].positionLabel] : ['从设定目录打开'], current, document)
+  const worldbook = { id: 'detail', entries: [entry] }
+  const blocks = flattenDocument(document).map(block => ({ ...block, start: 0, end: block.text.length })).filter(block => block.nodeId)
+  const occurrences = mentionsForBlocks(blocks, worldbook)
+  const current = mentionsForBlocks(list(caretContext?.blocks), worldbook)[0] || null
+  const label = GROUPS.find(([key]) => key === current?.group)?.[1] || '从设定目录打开'
+  return { ...itemFor(entry, label, current), occurrences: occurrences.slice(0, MAX_VISIBLE_OCCURRENCES), occurrenceCount: occurrences.length }
 }

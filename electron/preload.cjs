@@ -2,6 +2,13 @@ const { contextBridge, ipcRenderer } = require('electron')
 const { DESKTOP_CHANNELS } = require('./ipc/channels.cjs')
 
 const desktopBridge = Object.freeze({
+  onChapterReviewProgress(requestId, callback) {
+    const listener = (_event, payload) => { if (payload.requestId === requestId) callback(payload.progress) }
+    ipcRenderer.on('pinax:chapter-review-progress', listener)
+    return () => ipcRenderer.removeListener('pinax:chapter-review-progress', listener)
+  },
+  pasteIntoEditor: () => ipcRenderer.invoke('pinax:paste-into-editor'),
+  chapterReview: (action, input) => ipcRenderer.invoke('pinax:chapter-review', action, input),
   platform: 'desktop',
   os: process.platform,
   window: Object.freeze({ setAppearance: dark => ipcRenderer.send(DESKTOP_CHANNELS.WINDOW_APPEARANCE, dark === true) }),

@@ -122,7 +122,7 @@ describe('workbench control contract (U1)', () => {
     expect(welcome).toContain('LibrarySidebar')
     const tabs = readFileSync(resolve(__dirname, '../components/workbench/WorkspaceTabs.vue'), 'utf8')
     expect(tabs).toContain("title: '首页'")
-    expect(tabs).toContain('await contentWorkspace.openHome()')
+    expect(tabs).toContain("await router.push({ name: 'welcome' })")
     expect(welcome).toContain('v-if="!embedded"')
     const settingsWorkspace = readFileSync(resolve(__dirname, '../components/worldbook/WorldbookContentWorkspace.vue'), 'utf8')
     expect(settingsWorkspace).not.toContain('class="setting-content-directory"')
@@ -133,7 +133,7 @@ describe('workbench control contract (U1)', () => {
     expect(getProfileTemplate('free').fields).toEqual([])
     expect(profileFromEntry({ content: '【气候】海风\n【旧字段】保留' }, 'free')).toMatchObject({ template: 'free', values: { 气候: '海风', 旧字段: '保留' } })
     expect(settingDeletionImpact([{ id: 'a', links: ['b'] }, { id: 'b' }], 'b').map(entry => entry.id)).toEqual(['a'])
-    expect(tabs).toContain('v-if="!tab.pinned"')
+    expect(tabs).toContain('v-if="!tab.pinned && tab.closable !== false"')
     // N-B（nightly-20260917）：标签重构为真实 button，原生 Enter/Space 激活。
     expect(tabs).toContain('@click="activateTab(tab.id)"')
     expect(tabs).toContain(':aria-current="tab.id === activeTabId ? \'true\' : undefined"')
@@ -301,7 +301,17 @@ describe('workbench control contract (U1)', () => {
     const workspaceRoute = reactive({ name: 'authoring', query: { bookId: 'guard-book' } })
     let host
     const root = document.createElement('div')
-    const app = createApp({ setup() { host = provideComposableWorkspace(workspaceRoute); return () => null } })
+    const app = createApp({ setup() {
+      host = provideComposableWorkspace(workspaceRoute, {
+        returnToPrimary: async ({ resource }) => {
+          workspaceRoute.query = { bookId: 'guard-book', ...(resource ? { chapterId: resource.id } : { view: 'workspace' }) }
+          if (resource) host.trackPrimaryChapter(resource, '测试章')
+          else host.clearPrimaryChapter()
+          return true
+        }
+      })
+      return () => null
+    } })
     app.mount(root)
     try {
       expect(host.directory.mode.value).toBe('files')
@@ -406,21 +416,41 @@ describe('workbench control contract (U1)', () => {
       host.state.primaryComposing = true
       expect(await host.reorderView(chapterView, '', 'side')).toBe(false)
       host.state.primaryComposing = false
+      const nextChapter = { type: 'chapter', bookId: 'guard-book', id: 'chapter-next' }
+      host.trackPrimaryChapter(nextChapter, '下一章')
+      const nextId = host.primaryChapter.value.id
+      expect(host.state.views.filter(view => view.group === 'main' && view.resource.type === 'chapter').map(view => view.id)).toEqual([nextId])
+      const refuse = host.bindChapterNavigator(async () => false)
+      expect(await host.openAt({ ...nextChapter, id: 'refused-chapter' }, 'main')).toBe(false)
+      expect(host.state.views.map(view => view.id)).toEqual([nextId])
+      refuse()
+      const setting = { type: 'settings-editor', bookId: 'guard-book', worldbookId: 'world', entryId: 'person' }
+      expect(await host.openAt(setting, 'main')).toBe(true)
+      const settingsId = host.state.mainModuleId
+      const refuseSetting = host.registerGuard(settingsId, () => false)
+      expect(await host.openAt({ ...setting, entryId: 'place' }, 'main')).toBe(false)
+      expect(host.activeView.value.resource.entryId).toBe('person')
+      refuseSetting()
+      expect(await host.openAt({ ...setting, entryId: 'place' }, 'main')).toBe(true)
+      expect(host.state.mainModuleId).toBe(settingsId)
+      expect(host.activeView.value.resource.entryId).toBe('place')
+      expect(await host.openAt({ ...setting, type: 'entry', id: 'reference' }, 'main')).toBe(true)
+      expect(host.state.views.map(view => view.resource.type)).toEqual(['chapter', 'entry'])
+      const resume = host.bindChapterNavigator(async resource => { host.trackPrimaryChapter(resource, '测试章'); return true })
+      expect(await host.close(host.state.mainModuleId)).toBe(true)
+      expect(host.state.mainModuleId).toBe(nextId)
+      resume()
+      expect(await host.close(nextId)).toBe(true)
+      expect(host.state.mainModuleId).toBe('')
+      expect(workspaceRoute.query).toEqual({ bookId: 'guard-book', view: 'workspace' })
+      const legacy = normalizeWorkspaceLayout({ version: 1, views: [
+        { id: 'old-home', resource: { type: 'home', bookId: 'guard-book' }, group: 'main' },
+        { id: 'older', resource: { ...nextChapter, id: 'older' }, group: 'main' },
+        { id: nextId, resource: nextChapter, title: '下一章', group: 'main' }
+      ], mainModuleId: 'old-home' }, { bookId: 'guard-book' })
+      expect(legacy.views.map(view => view.title)).toEqual(['下一章'])
+      expect(legacy.mainModuleId).toBe(nextId)
       allowChapter()
-      await host.close(chapterView)
-      host.state.primaryComposing = true
-      expect(await host.openHome()).toBe(false)
-      host.state.primaryComposing = false
-      expect(await host.openHome()).toBe(true)
-      const homeView = host.state.views.find(view => view.resource.type === 'home')
-      expect(homeView).toMatchObject({ group: 'main', pinned: true })
-      expect(host.directory.expanded.value).toBe(false)
-      host.directory.setExpanded(true)
-      expect(host.directory.expanded.value).toBe(true)
-      expect(host.state.mainModuleId).toBe(homeView.id)
-      expect(await host.openHome()).toBe(true)
-      expect(host.state.views.filter(view => view.resource.type === 'home')).toHaveLength(1)
-      await host.close(homeView.id)
       expect(host.openResource({ type: 'game-editor', bookId: 'guard-book' })).toBe(false)
       expect(host.openResource({ type: 'game-editor', bookId: 'guard-book', worldbookId: 'guard-world' })).toBe(true)
       expect(host.openResource({ type: 'online-editor', bookId: 'guard-book' })).toBe(false)
@@ -978,6 +1008,24 @@ const source = await readFile(resolve(__dirname, '../pages/Authoring.vue'), 'utf
           await menu.trigger('keydown', { key: 'Escape' })
           expect(menu.element.open).toBe(false)
         }
+        expect(panel.get('textarea[aria-label="向助手提问"]').attributes('spellcheck')).toBe('false')
+        await panel.setProps({ messages: [{ ...answer, usage: { totalTokens: 51843, inputTokens: 51095, cachedInputTokens: 42624, outputTokens: 748, reasoningTokens: 590 } }] })
+        const usage = panel.get('.authoring-knowledge__answer-tokens')
+        expect(usage.text()).toContain('51,843')
+        expect(usage.attributes('title')).toContain('未缓存输入 8,471')
+        expect(usage.attributes('title')).toContain('其中推理 590')
+        const selection = { id: 's1', type: 'selection', title: '银扣·选段', text: '原稿中的一句话。', sourceLocator: '5-12' }
+        const store = createAuthoringAssistantConversationStore()
+        expect(store.saveConversation('quote-test', { agentRefs: [selection], agentSessions: [] }).ok).toBe(true)
+        const refs = store.load('quote-test').conversation.agentRefs
+        expect(refs[0]).toMatchObject(selection)
+        const setAgentReferences = vi.fn()
+        await panel.setProps({ agentState: { refs }, assistant: { setAgentReferences } })
+        const attachment = panel.get('.authoring-knowledge__input-row .assistant-selection-quote')
+        expect(attachment.text()).toContain(selection.text)
+        await attachment.get('button').trigger('click')
+        expect(setAgentReferences).toHaveBeenCalledWith([])
+        await panel.setProps({ agentState: {}, assistant: null })
         await checkPopupFocus(panel.get('.authoring-knowledge__purpose'))
         await checkPopupFocus(panel.get('.authoring-knowledge__tools'))
         const { default: AgentTools } = await import('../components/authoring/AuthoringAgentTools.vue')
@@ -1137,7 +1185,7 @@ const source = await readFile(resolve(__dirname, '../pages/Authoring.vue'), 'utf
     expect(authoringCharacterAiReview).toContain("dispatch('settings.character.complete'")
     expect(authoringCharacterAiReview).not.toContain('parseCharacterCards')
     expect(authoringWorldbookPanel).toContain("directoryMode = ref('contextual')")
-    expect(authoringWorldbookPanel).toContain("entry?.type !== 'character'")
+    expect(authoringWorldbookPanel).toContain("selectedEntry?.type === 'character'")
     expect(authoringWorldbookPanel).toContain('新建时会自动为这本书建立资料库')
     expect(authoringWorldbookPanel).toContain("emit('update', selectedEntry.value.id")
     expect(authoringWorldbookPanel).toContain('<AuthoringSettingAiReview')
@@ -1145,7 +1193,7 @@ const source = await readFile(resolve(__dirname, '../pages/Authoring.vue'), 'utf
     expect(authoringWorldbookPanel).toContain(':aria-label="tr(\'搜索设定\')"')
     expect(authoringWorldbookPanel).toContain('@click="startCreate"')
     expect(authoringWorldbookPanel).not.toContain("emit('open-character'")
-    expect(authoringWorldbookPanel).toContain(':aria-expanded="(!collapsedFolders.has(group.name)).toString()"')
+    expect(authoringWorldbookPanel).toContain(':aria-expanded="(!collapsedFolders.has(group.key)).toString()"')
     expect(writing).toContain("activeInspectorTool === 'history' || (activeInspectorTool === 'annotations' && inspectorTab === 'version')")
     expect(writing).toContain(':focus-entry-id="inspectorCharacterEntryId"')
     expect(authoringIllustratorComposable).toContain('visualReferenceCandidates')
@@ -1264,9 +1312,36 @@ const source = await readFile(resolve(__dirname, '../pages/Authoring.vue'), 'utf
     expect(source).not.toContain('node.adoptedDocumentId')
     expect(source).not.toContain("includes('wt3=1')")
     expect(source).toContain("<span>{{ tr('事实') }}</span>")
-    expect(notebookEditor).toContain('writing-cjk-quote')
+    expect(notebookEditor).toContain('text-autospace: no-autospace;')
+    expect(notebookEditor).toMatch(/\.writing-notebook-editor__surface \.ProseMirror \{[^}]*text-spacing-trim: space-all;/)
+    expect(notebookEditor).not.toContain('writing-cjk-quote')
     expect(notebookEditor).toContain("'data-worldbook-entry-ids'")
-    expect(source).toContain(':candidate-entry-ids="inspectorWorldbookCandidateIds"')
+    {
+      const { mount } = await import('@vue/test-utils')
+      const { default: Preview } = await import('../components/writing/WritingMentionPreview.vue')
+      const surface = document.body.appendChild(document.createElement('section'))
+      const marker = surface.appendChild(document.createElement('span'))
+      marker.dataset.worldbookEntryIds = JSON.stringify(['a', 'b'])
+      const entries = [{ id: 'a', name: '阿青', content: '管家。' }, { id: 'b', name: '青禾', content: '车夫。' }]
+      const preview = mount(Preview, { props: { surface, entries } })
+      vi.useFakeTimers()
+      try {
+        marker.click()
+        expect(preview.emitted('open')).toBeUndefined()
+        marker.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
+        marker.dispatchEvent(new MouseEvent('pointerout', { bubbles: true }))
+        await vi.advanceTimersByTimeAsync(400)
+        expect(document.querySelector('.writing-mention-preview')).toBeNull()
+        marker.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
+        await vi.advanceTimersByTimeAsync(400)
+        const buttons = document.querySelectorAll('.writing-mention-preview button')
+        expect(buttons).toHaveLength(2)
+        expect(buttons[1].textContent).toContain('车夫。')
+        buttons[1].click()
+        expect(preview.emitted('open')).toEqual([['b']])
+      } finally { preview.unmount(); surface.remove(); vi.useRealTimers() }
+    }
+    expect(source).toContain(':caret-context="authoringPosition"')
     expect(notebookEditor).toContain('line-break: strict')
     const authoringTemplate = source.split('<script setup>')[0]
     for (const command of ['undoNotebookEdit', 'redoNotebookEdit', "toggleNotebookMark('bold')", "toggleNotebookMark('italic')", 'insertSeparator']) {

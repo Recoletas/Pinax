@@ -37,6 +37,7 @@ export function createWorkspaceAssistantSessions({ scope, registerTaskAdapter, o
       agentEngine: engine,
       editorAttached: () => Boolean(binding.value),
       attachmentRevision: () => revision.value,
+      desktopContext: () => input('desktopContext'),
       target: () => input('target'),
       sceneProjection: () => input('sceneProjection'),
       revisionSignal: computed(() => input('revisionSignal')),

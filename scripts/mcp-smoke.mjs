@@ -29,6 +29,7 @@ const EXPECTED_TOOLS = [
   'pinax_expert_list',
   'pinax_expert_invoke',
   'pinax_chapter_write',
+  'pinax_chapter_review_submit',
   'pinax_project_init',
   'pinax_rule_write',
   'pinax_worldbook_write',

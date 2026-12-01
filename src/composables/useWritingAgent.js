@@ -1,4 +1,5 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
+import { getItem, setItem, STORAGE_KEYS } from './useStorage.js'
 import { requestAdvisorTask } from '../services/advisorTaskService'
 import { getResolvedApiSettings } from '../services/api'
 import { worldbookEntryRef } from '../services/writing/writingSourceRefs.js'
@@ -24,7 +25,7 @@ import {
 import { canArmPassiveInlineSuggestion } from '../services/writing/writingInteractionPolicy.js'
 
 const DEFAULT_DEBOUNCE_MS = 2800
-const INLINE_CONTEXT_LIMITS = Object.freeze({ upstream: 720, downstream: 80, worldbookEntries: 4 })
+const INLINE_CONTEXT_LIMITS = Object.freeze({ upstream: 720, downstream: 240, includePreviousParagraphs: true, worldbookEntries: 4 })
 const DEFAULT_FAILURE_LIMIT = 3
 const DEFAULT_COOLDOWN_MS = 60000
 const SUPPRESSED_INPUT_TYPES = new Set([
@@ -165,8 +166,8 @@ export function buildWritingAgentInput(snapshot, cursorPos) {
   })
   envelope = addBlock(envelope, BLOCK_KINDS.RULES, [
     '只返回可直接插入光标处的中文正文，不解释、不加标题、不使用 Markdown。',
-    '保持当前叙事视角、称谓、时态和标点；不得重复光标前文本。',
-    '光标后有正文时必须自然衔接。建议控制在 20-160 字。'
+    '承接光标前最后的动作、对话或未完句，保持叙事视角、称谓、时态和标点。',
+    '光标后已有文字时，建议须能插在两侧原文之间。避免复述已有正文或另起场景。'
   ].join('\n'), { priority: 900 })
   envelope = addBlock(envelope, BLOCK_KINDS.SCENE, {
     text: [
@@ -243,7 +244,8 @@ export function useWritingAgent(options = {}) {
   const debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS
   const failureLimit = options.failureLimit ?? DEFAULT_FAILURE_LIMIT
   const cooldownMs = options.cooldownMs ?? DEFAULT_COOLDOWN_MS
-  const enabled = ref(options.enabled !== false && getAgentRuntimePolicy().enabled)
+  const optedIn = options.enabled ?? (getItem(STORAGE_KEYS.WRITING_INLINE_SUGGESTIONS) === true)
+  const enabled = ref(optedIn && getAgentRuntimePolicy().enabled)
   const requesting = ref(false)
   const generating = ref(false)
   const suggestions = ref([])
@@ -429,7 +431,7 @@ export function useWritingAgent(options = {}) {
       warnings.value = input.warnings
       const result = await requestAdvisorTask({
         envelope: input.envelope,
-        question: '续写光标处的下一句正文，只返回正文。',
+        question: '为光标处补一句能接上前后文的正文，只返回要插入的文字。',
         taskType: 'authoring.complete.inline',
         scope: 'continue',
         options: { contextLedgerVersion: input.ledger?.schemaVersion || 1 },
@@ -649,8 +651,9 @@ export function useWritingAgent(options = {}) {
   }
 
   function setEnabled(nextEnabled) {
-    enabled.value = Boolean(nextEnabled)
+    enabled.value = Boolean(nextEnabled) && getAgentRuntimePolicy().enabled
     if (!enabled.value) cancel('disabled')
+    return setItem(STORAGE_KEYS.WRITING_INLINE_SUGGESTIONS, enabled.value)
   }
 
   function cycleSuggestion(delta) {

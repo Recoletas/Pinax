@@ -729,7 +729,96 @@ describe('PromptBuilder', () => {
     expect(structuralDocumentEvent?.[1]).toBe(replaceTransition)
     expect(replacementNotebook.vm.undo()).toBe(true)
     expect(replacementNotebook.vm.editor.state.doc.textContent).toBe(beforeMissingPayloadPaste)
+    const { useWritingTypographyStore } = await import('../stores/writingTypographyStore.js')
+    const preferences = useWritingTypographyStore()
+    const sample = { text: '粗体甲。', html: '<p><strong>粗体甲。</strong></p>' }
+    replacementNotebook.vm.selectAll()
+    replacementNotebook.vm.pasteClipboardContent(sample)
+    expect(replacementNotebook.find('.ProseMirror strong').exists()).toBe(false)
+    preferences.setClipboardFormatting('paste', true)
+    replacementNotebook.vm.selectAll()
+    replacementNotebook.vm.pasteClipboardContent(sample)
+    expect(replacementNotebook.get('.ProseMirror strong').text()).toBe(sample.text)
+    replacementNotebook.vm.selectAll()
+    expect(replacementNotebook.vm.selectionClipboardContent().html).toContain('<strong>')
+    preferences.setClipboardFormatting('copy', false)
+    expect(replacementNotebook.vm.selectionClipboardContent()).toEqual({ text: sample.text })
+    replacementNotebook.vm.clearMarks()
+    expect(replacementNotebook.find('.ProseMirror strong').exists()).toBe(false)
+    expect(replacementNotebook.vm.editor.state.doc.textContent).toBe(sample.text)
+    preferences.setClipboardFormatting('paste', false)
+    preferences.setClipboardFormatting('copy', true)
     replacementNotebook.unmount()
+
+    const importedText = '保留人名的一句话。'
+    const importedNotebook = mount(WritingNotebookEditor, {
+      attachTo: document.body,
+      props: { document: createWritingDocument(`前文。\n\n**${importedText}**\n\n后文。`) }
+    })
+    await flushPromises()
+    expect(importedNotebook.get('.ProseMirror strong').text()).toBe(importedText)
+    importedNotebook.vm.selectText(importedText)
+    importedNotebook.vm.clearMarks()
+    await flushPromises()
+    const clearedDocument = importedNotebook.emitted('update:document').at(-1)[0]
+    expect(getWritingDocumentMarkdown(clearedDocument)).toBe(`前文。\n\n${importedText}\n\n后文。`)
+    const importedEditor = importedNotebook.vm.editor
+    function pressAtEdge(text, key) {
+      importedNotebook.vm.selectText(text)
+      const { from, to } = importedEditor.state.selection
+      importedEditor.commands.setTextSelection(key === 'Backspace' ? to : from)
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      importedEditor.view.dom.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    importedNotebook.vm.undo()
+    expect(pressAtEdge(importedText, 'Backspace')).toBe(true)
+    expect(importedNotebook.find('.ProseMirror strong').exists()).toBe(false)
+    expect(importedEditor.state.doc.textContent).toContain(importedText)
+    importedNotebook.vm.selectText(importedText)
+    importedNotebook.vm.pasteClipboardContent({ text: '2 * 3，**甲乙** 和 *丙丁*。' })
+    expect(pressAtEdge('**甲乙**', 'Backspace')).toBe(true)
+    expect(pressAtEdge('*丙丁*', 'Delete')).toBe(true)
+    expect(importedEditor.state.doc.textContent).toContain('2 * 3，甲乙 和 丙丁。')
+    importedNotebook.vm.undo()
+    expect(importedEditor.state.doc.textContent).toContain('2 * 3，甲乙 和 *丙丁*。')
+    importedNotebook.unmount()
+
+    // A visible paragraph break can coincide with the document's 3-paragraph
+    // unit boundary. Both deletion directions must remove just that break.
+    for (const keepRight of [false, true]) {
+      const paragraphs = ['前文。', '再一段。', '他', '**眉头微蹙，**', ...(keepRight ? ['后文。'] : [])]
+      const source = createWritingDocument(paragraphs.join('\n\n'))
+      const notebook = mount(WritingNotebookEditor, { attachTo: document.body, props: { document: source } })
+      await flushPromises()
+      const ed = notebook.vm.editor
+      const before = ed.getJSON()
+      const boundary = ed.state.doc.firstChild.nodeSize
+      for (const backward of [true, false]) {
+        ed.commands.setTextSelection(boundary + (backward ? 2 : -2))
+        const event = backward
+          ? new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true })
+          : new InputEvent('beforeinput', { inputType: 'deleteContentForward', bubbles: true, cancelable: true })
+        ed.view.dom.dispatchEvent(event)
+        expect(event.defaultPrevented).toBe(true)
+        const [saved, transition] = notebook.emitted('update:document').at(-1)
+        expect(getWritingDocumentMarkdown(saved)).toContain('他**眉头微蹙，**')
+        expect(ed.state.selection.$from.parentOffset).toBe(1)
+        expect(ed.state.selection.$from.parent.textContent).toBe('他眉头微蹙，')
+        expect(ed.state.doc.childCount).toBe(keepRight ? 2 : 1)
+        if (keepRight) expect(ed.state.doc.lastChild.firstChild.textContent).toBe('后文。')
+        const annotation = createWritingAnnotation({ chapterId: 'chap', body: '核对这个动作', nodeId: transition.joinedNode.from,
+          unitId: before.content[1].attrs.unitId, selector: createWritingSelector({ text: '眉头', start: 0, end: 2, fullText: '眉头微蹙，' }),
+          target: { nodeId: transition.joinedNode.from, unitId: before.content[1].attrs.unitId, start: 0, end: 2 } })
+        expect(reconcileWritingAnnotations([annotation], saved, 'chap', source, transition)[0].target).toMatchObject({
+          nodeId: transition.joinedNode.to, start: 1, end: 3
+        })
+        expect(notebook.vm.undo()).toBe(true)
+        expect(ed.getJSON()).toEqual(before)
+      }
+      notebook.unmount()
+    }
+
 
     const compositionNotebook = mount(WritingNotebookEditor, {
       attachTo: document.body,
@@ -780,6 +869,22 @@ describe('PromptBuilder', () => {
     expect(rewriteNotebook.vm.editor.state.doc.textContent).toBe('AI 改写。')
     expect(rewriteNotebook.vm.undo()).toBe(true)
     expect(rewriteNotebook.vm.editor.state.doc.textContent).toBe('改写前。')
+    const dialogue = '“魔力异常。”她停下，“钟响了”。'
+    await rewriteNotebook.setProps({ document: createWritingDocument(dialogue) })
+    await flushPromises()
+    expect(rewriteNotebook.find('.ProseMirror').element.textContent).toContain(dialogue)
+    const punctuationSurface = rewriteNotebook.find('.ProseMirror').element
+    rewriteNotebook.vm.selectText('，')
+    rewriteNotebook.vm.editor.commands.setTextSelection(rewriteNotebook.vm.editor.state.selection.to)
+    punctuationSurface.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    await nextTick()
+    expect(rewriteNotebook.classes()).toContain('is-composing')
+    expect(rewriteNotebook.find('.ProseMirror').element.textContent).toContain(dialogue)
+    punctuationSurface.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+    await vi.waitFor(() => expect(rewriteNotebook.classes()).not.toContain('is-composing'))
+
+    expect(rewriteNotebook.find('.ProseMirror').element.textContent).toContain(dialogue)
+    expect(rewriteNotebook.vm.editor.state.doc.textContent).toBe(dialogue)
     rewriteNotebook.unmount()
 
     const quoteSource = createWritingDocument('> 甲。\n> 乙。\n')
@@ -874,27 +979,118 @@ describe('PromptBuilder', () => {
     expect(identityNotebook.vm.editor.getJSON().content[0].content).toHaveLength(1)
     identityNotebook.unmount()
 
-    const boundaryAvailabilitySource = createWritingDocument('左一。\n\n左二。\n\n左三。\n\n右一。')
+    const boundaryAvailabilitySource = createWritingDocument('左一。\n\n左二。\n\n删去甲。\n\n删去乙。\n\n右二。')
     const boundaryAvailabilityNotebook = mount(WritingNotebookEditor, {
       attachTo: document.body,
       props: { document: boundaryAvailabilitySource }
     })
     await flushPromises()
-    const firstBoundaryNode = boundaryAvailabilitySource.content[0].content[0]
-    const lastBoundaryNode = boundaryAvailabilitySource.content.at(-1).content.at(-1)
-    expect(boundaryAvailabilityNotebook.vm.selectNodeRange(
-      firstBoundaryNode.attrs.nodeId,
-      0,
-      lastBoundaryNode.attrs.nodeId,
-      lastBoundaryNode.content.map((node) => node.text || '').join('').length
-    )).toBe(true)
-    expect(boundaryAvailabilityNotebook.vm.getCommandAvailability()).toMatchObject({
-      cut: false,
-      copy: true,
-      paste: false,
-      deleteSelection: false
-    })
+    const firstBoundaryNode = boundaryAvailabilitySource.content[0].content[2]
+    const lastBoundaryNode = boundaryAvailabilitySource.content[1].content[0]
+    const boundaryView = boundaryAvailabilityNotebook.vm.editor.view
+    for (const key of ['Backspace', 'Delete', 'cut', 'beforeinput']) {
+      expect(boundaryAvailabilityNotebook.vm.selectNodeRange(
+        firstBoundaryNode.attrs.nodeId, 0, lastBoundaryNode.attrs.nodeId, '删去乙。'.length
+      )).toBe(true)
+      expect(boundaryAvailabilityNotebook.vm.getCommandAvailability()).toMatchObject({
+        cut: true, copy: true, paste: true, deleteSelection: true
+      })
+      const payload = {}
+      const event = key === 'cut'
+        ? new Event('cut', { bubbles: true, cancelable: true })
+        : key === 'beforeinput'
+          ? new InputEvent('beforeinput', { inputType: 'deleteContentBackward', bubbles: true, cancelable: true })
+          : new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      if (key === 'cut') Object.defineProperty(event, 'clipboardData', {
+        value: { setData: (type, value) => { payload[type] = value } }
+      })
+      boundaryView.dom.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(true)
+      const [documentAfter, transition] = boundaryAvailabilityNotebook.emitted('update:document').at(-1)
+      expect(transition?.type).toBe('delete-range')
+      expect(getWritingDocumentMarkdown(documentAfter)).toBe('左一。\n\n左二。\n\n右二。')
+      if (key === 'cut') expect(payload['text/plain']).toBe('删去甲。\n删去乙。')
+      expect(boundaryAvailabilityNotebook.vm.undo()).toBe(true)
+      expect(boundaryView.state.doc.textContent).toBe('左一。左二。删去甲。删去乙。右二。')
+    }
+    for (const kind of ['typing', 'paste', 'rich-paste', 'ime']) {
+      expect(boundaryAvailabilityNotebook.vm.selectNodeRange(
+        firstBoundaryNode.attrs.nodeId, 0, lastBoundaryNode.attrs.nodeId, '删去乙。'.length
+      )).toBe(true)
+      if (kind === 'typing') boundaryView.dom.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: '新段。', bubbles: true, cancelable: true }))
+      if (kind === 'paste') boundaryAvailabilityNotebook.vm.pasteClipboardContent({ text: '新段。' })
+      if (kind === 'rich-paste') {
+        preferences.setClipboardFormatting('paste', true)
+        boundaryAvailabilityNotebook.vm.pasteClipboardContent({ text: '新段。', html: '<p><strong>新段。</strong></p>' })
+        preferences.setClipboardFormatting('paste', false)
+      }
+      if (kind === 'ime') {
+        boundaryView.dom.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+        boundaryView.dom.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '新段。' }))
+        await vi.waitFor(() => expect(boundaryView.state.doc.textContent).toContain('新段。'))
+      }
+      const [documentAfter] = boundaryAvailabilityNotebook.emitted('update:document').at(-1)
+      expect(boundaryView.state.doc.textContent).toBe('左一。左二。新段。右二。')
+      expect(getWritingDocumentMarkdown(documentAfter)).toContain(kind === 'rich-paste' ? '**新段。**' : '新段。')
+      expect(boundaryAvailabilityNotebook.vm.undo(boundaryAvailabilitySource)).toBe(true)
+      expect(boundaryView.state.doc.textContent).toBe('左一。左二。删去甲。删去乙。右二。')
+    }
     boundaryAvailabilityNotebook.unmount()
+
+    const reviewText = '前文。\n\n要删除的第一段。\n\n还有这一段。\n\n后文。'
+    const reviewDoc = createWritingDocument(reviewText)
+    const reviewChange = {
+      changeId: 'change-1', kind: 'chapter', targetId: 'chapter-review', field: 'content', operation: 'replace',
+      status: 'pending', before: '要删除的第一段。\n\n还有这一段。', after: '改成这一段。'
+    }
+    const reviewProposal = { id: 'proposal', messageId: 'reply', status: 'pending', changes: [reviewChange] }
+    const review = { chapterId: 'chapter-review', proposals: [reviewProposal], busy: false }
+    const reviewNotebook = mount(WritingNotebookEditor, { attachTo: document.body, props: { document: reviewDoc, assistantReview: review } })
+    await flushPromises()
+    expect(reviewNotebook.findAll('.assistant-edit-original-range').map(mark => mark.text())).toEqual(['要删除的第一段。', '还有'])
+    expect(reviewNotebook.get('.assistant-inline-edit__added').text()).toBe('改成')
+    expect(reviewNotebook.vm.editor.state.doc.textContent).not.toContain('改成这一段。')
+    await reviewNotebook.get('.assistant-inline-edit__actions button').trigger('click')
+    expect(reviewNotebook.emitted('assistant-edit-action').at(-1)[0]).toEqual({
+      action: 'adopt', chapterId: 'chapter-review', changeId: 'change-1', messageId: 'reply'
+    })
+    const saved = reviewText.replace(reviewChange.before, reviewChange.after)
+    const adopted = { ...reviewProposal, status: 'adopted', changes: [{ ...reviewChange, status: 'adopted' }], receipt: { changes: [{ ...reviewChange, applied: saved }] } }
+    await reviewNotebook.setProps({ document: createWritingDocument(saved), assistantReview: { ...review, proposals: [adopted] } })
+    await flushPromises()
+    expect(reviewNotebook.find('.assistant-inline-edit').exists()).toBe(false)
+    expect(reviewNotebook.get('.ProseMirror').text()).toContain('改成这一段。')
+    await reviewNotebook.setProps({ document: reviewDoc, assistantReview: { ...review, proposals: [{
+      ...reviewProposal, changes: [{ ...reviewChange, after: '新稿！'.repeat(200) }]
+    }] } })
+    await flushPromises()
+    const preview = reviewNotebook.get('.assistant-inline-edit__added')
+    expect(preview.text()).toBe('新稿！'.repeat(200))
+    expect(preview.attributes('tabindex')).toBe('0')
+    expect(reviewNotebook.find('.assistant-inline-edit details').exists()).toBe(false)
+    expect(reviewNotebook.get('.assistant-inline-edit__adopt').attributes('aria-label')).toBe('采纳')
+    expect(reviewNotebook.get('.assistant-inline-edit__discard').attributes('aria-label')).toBe('拒绝')
+    expect(reviewNotebook.findAll('.assistant-inline-edit__actions button svg')).toHaveLength(2)
+    await reviewNotebook.get('.assistant-edit-original-range').trigger('pointerover')
+    expect(reviewNotebook.get('.assistant-inline-edit').classes()).toContain('is-hovered')
+    const sourceWithTwoEdits = '铜扣放在柜台上。银扣放在右边。'
+    await reviewNotebook.setProps({
+      document: createWritingDocument(sourceWithTwoEdits),
+      assistantReview: { ...review, proposals: [{
+        ...reviewProposal, changes: [{ ...reviewChange, before: sourceWithTwoEdits, after: '金扣放在柜台上。银扣放在后边。' }]
+      }] }
+    })
+    await flushPromises()
+    expect(reviewNotebook.findAll('.assistant-edit-original-range').map(mark => mark.text())).toEqual(['铜', '右'])
+    expect(reviewNotebook.get('.assistant-inline-edit__added').text()).toBe('金\n后')
+    expect(reviewNotebook.vm.selectText('铜')).toBe(true)
+    reviewNotebook.vm.insertPlainText('木')
+    await flushPromises()
+    expect(reviewNotebook.find('.assistant-edit-original-range').exists()).toBe(false)
+    expect(reviewNotebook.get('.assistant-inline-edit__adopt').element.disabled).toBe(true)
+    await reviewNotebook.setProps({ assistantReview: { ...review, chapterId: 'another-chapter', proposals: [adopted] } })
+    expect(reviewNotebook.find('.assistant-inline-edit').exists()).toBe(false)
+    reviewNotebook.unmount()
 
     const splitQuoteSource = createWritingDocument('> 甲。\n>\n> 乙。\n')
     const splitQuoteEditor = makeUnitEditor(splitQuoteSource)
@@ -2838,6 +3034,26 @@ describe('Media services', () => {
         expect(useSettingsPopup().activeSection.value).toBe('models')
         expect(useSettingsPopup().modelKind.value).toBe('text')
         expect(useSettingsPopup().worldModelBookId.value).toBe('')
+        await menu.setProps({ kind: 'assistant', runtimeName: 'Codex', assistantSettings: true, modelValue: 'agent-model',
+          configs: [{ id: '', name: '跟随助手默认模型' }, { id: 'agent-model', name: 'Agent Model' }] })
+        expect(menu.get('.model-picker-trigger').text()).toContain('Codex · Agent Model')
+        await menu.get('.model-picker-trigger').trigger('click')
+        await nextTick()
+        expect(document.querySelectorAll('.model-picker-manage')).toHaveLength(1)
+        expect(document.querySelector('.model-search input')).toBeNull()
+        await menu.setProps({ configs: [...menu.props('configs'), ...Array.from({ length: 5 }, (_, index) => ({ id: String(index), name: String(index) }))] })
+        const search = document.querySelector('.model-search input')
+        search.value = 'agent-model'
+        search.dispatchEvent(new Event('input'))
+        await nextTick()
+        expect(document.querySelectorAll('.model-picker-menu [role=option]')).toHaveLength(1)
+        search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+        expect(menu.emitted('update:modelValue').at(-1)).toEqual(['agent-model'])
+        await menu.get('.model-picker-trigger').trigger('click')
+        await nextTick()
+        expect(document.querySelector('.model-search input').value).toBe('')
+        document.querySelector('.model-picker-menu [role=option]').click()
+        expect(menu.emitted('update:modelValue').at(-1)).toEqual([''])
       } finally { menu.unmount(); useSettingsPopup().close() }
 
     } finally {
@@ -2845,6 +3061,168 @@ describe('Media services', () => {
       deleteTextProviderConfig(anthropicConfig.id)
       deleteTextProviderConfig(compatConfig.id)
     }
+    // Opening either picker shares a single catalog read. A new renderer uses
+    // the saved directory and quick choices even when the CLI is offline.
+    const agent = { id: 'catalog-test', name: 'codex' }
+    const rows = ['one', 'two', 'three'].map(id => ({ id, name: id }))
+    const modelsBridge = vi.fn().mockResolvedValue(rows)
+    const previousDesktop = globalThis.pinaxDesktop
+    globalThis.pinaxDesktop = { chapterReview: modelsBridge }
+    try {
+      let runtime = await import('../composables/useDesktopAssistantRuntime.js?first-renderer')
+      runtime.selectRuntime(agent)
+      await Promise.all([runtime.loadModels(), runtime.loadModels()])
+      expect(modelsBridge).toHaveBeenCalledTimes(1)
+      const { default: QuickModels } = await import('../components/settings/AssistantMenuModels.vue')
+      const manager = mount(QuickModels, { props: { source: agent.id, models: rows } })
+      await manager.findAll('input')[0].setValue(false)
+      await manager.findAll('input')[2].setValue(true)
+      manager.unmount()
+      runtime = await import('../composables/useDesktopAssistantRuntime.js?second-renderer')
+      await runtime.loadModels()
+      expect(modelsBridge).toHaveBeenCalledTimes(1)
+      const { useAssistantModelMenu, apiModelSource } = await import('../composables/useAssistantModelMenu.js?second-renderer')
+      const quick = useAssistantModelMenu(agent.id, runtime.modelChoices)
+      expect(quick.visible.value.map(item => item.id)).toEqual(['two', 'three'])
+      const apiQuick = useAssistantModelMenu(apiModelSource, rows)
+      apiQuick.toggle('two', false)
+      expect(apiQuick.visible.value.map(item => item.id)).toEqual(['one', 'three'])
+      modelsBridge.mockRejectedValueOnce(new Error('offline'))
+      await runtime.loadModels(agent, true)
+      expect(runtime.modelError.value).toBe('offline')
+      expect(runtime.modelChoices.value).toEqual(rows)
+      await runtime.loadModels()
+      expect(modelsBridge).toHaveBeenCalledTimes(2)
+      modelsBridge.mockResolvedValueOnce([rows[2], { id: 'four', name: 'four' }])
+      await runtime.loadModels(agent, true)
+      expect(quick.visible.value).toEqual([rows[2]])
+      expect(runtime.modelError.value).toBe('')
+    } finally {
+      if (previousDesktop) globalThis.pinaxDesktop = previousDesktop
+      else delete globalThis.pinaxDesktop
+      localStorage.removeItem('pinax_desktop_assistant_runtime')
+      localStorage.removeItem('pinax_desktop_assistant_runtime_catalogs')
+      localStorage.removeItem('pinax_assistant_menu_models')
+    }
+    // Native CLI output arrives before the final reply. Repeated events for
+    // one call must update the same history entry, irrespective of its name.
+    const { codexToolProgress, codexTurnUsage, acpToolProgress } = await import('../../electron/harness/turnProgress.mjs')
+    const { acpReadPermission } = await import('../../electron/harness/runReview.mjs')
+    const permission = { sessionId: 'active', options: [{ kind: 'allow_once', optionId: 'this-call' }] }
+    for (const tool of ['read_chapter', 'find_settings', 'search_chapters']) {
+      const request = { ...permission, toolCall: { name: 'mcp_pinax_' + tool } }
+      expect(acpReadPermission(request, 'active').outcome).toEqual({ outcome: 'selected', optionId: 'this-call' })
+      expect(acpReadPermission(request, 'other').outcome.outcome).toBe('cancelled')
+      expect(acpReadPermission({ ...request, options: [{ kind: 'allow_always', optionId: 'always' }] }, 'active').outcome.outcome).toBe('cancelled')
+    }
+    expect(acpReadPermission({ ...permission, toolCall: { name: 'shell', title: 'Run mcp_pinax_read_chapter' } }, 'active').outcome.outcome).toBe('cancelled')
+    const editRequest = { ...permission, toolCall: { name: 'mcp_pinax_submit_chapter_edits' } }
+    expect(acpReadPermission(editRequest, 'active').outcome.outcome).toBe('cancelled')
+    expect(acpReadPermission(editRequest, 'active', true).outcome).toEqual({ outcome: 'selected', optionId: 'this-call' })
+    expect(acpReadPermission(editRequest, 'other', true).outcome.outcome).toBe('cancelled')
+
+    const { createAuthoringStoryAgent } = await import('../services/agents/storyagent/authoringIntegration.js')
+    const chapter = { id: 'one', title: '第一章', content: '当前章。' }
+    const otherChapter = { id: 'two', title: '第二章', content: '未载入。' }
+    const book = { id: 'book', chapters: [chapter, otherChapter] }
+    const readDesktopAssistantChapter = vi.fn(() => ({ ...otherChapter, content: '绑定原稿。' }))
+    const desktopEngine = createAuthoringStoryAgent({ getBook: () => book, getChapter: () => chapter, readDesktopAssistantChapter })
+    const desktopEdit = desktopEngine.captureDesktopEdit('book', 'one', { mode: 'review', scope: 'book' }, 'desktop-session')
+    const proposal = await desktopEngine.prepareDesktopProposal([{
+      kind: 'chapter', field: 'content', targetId: 'two', operation: 'replace', before: '绑定原稿。', after: '改后的原稿。', reason: '检查原稿读取'
+    }], desktopEdit, 'desktop-edit')
+    expect(readDesktopAssistantChapter).toHaveBeenCalledWith('book', 'two')
+    expect(proposal.changes[0].baseline).toBe('绑定原稿。')
+    const { prepareLocatedDesktopEdits } = await import('../services/agents/storyagent/assistantEditTransaction.js')
+    const { sha256HexOfText } = await import('../services/storage/backupHash.js')
+    const repeatedBody = '「听着。」\n\n「听着。」\n\n尾段。'
+    const headingLine = '第十章 第二次提醒\n'
+    const fileText = headingLine + repeatedBody
+    const bodyBook = { id: 'repeat-book', chapters: [{ id: 'repeat', title: '第二次提醒', content: repeatedBody, desktopSourceLayout: { headingLine } }] }
+    const repeated = { kind: 'chapter', field: 'content', targetId: 'repeat', operation: 'replace', before: '听着。', after: '记住。', reason: '测试命中位置',
+      source: { hash: sha256HexOfText(fileText), offset: fileText.lastIndexOf('听着。'), unique: false } }
+    const located = prepareLocatedDesktopEdits([repeated], { book: bodyBook, runId: 'repeat-edit' })
+    expect(located.changes[0].anchor.from).toBe(repeatedBody.lastIndexOf(repeated.before))
+    const { applyAssistantProposal: applyLocated } = await import('../services/agents/storyagent/assistantEditTransaction.js')
+    expect(getWritingDocumentMarkdown(applyLocated(located, { book: bodyBook }).book.chapters[0].editorDocument))
+      .toBe('「听着。」\n\n「记住。」\n\n尾段。')
+    const { originalManuscriptLayout, manuscriptText } = await import('../services/writing/desktopManuscript.js')
+    const { getWritingDocumentNodes, getNodePlainText, validateWritingDocument } = await import('../services/writing/writingDocumentSchema.js')
+    const flatText = '第十二章 无窗之门\n先前一段。\n\n\n　　他说了一句话。\n　　她看着他。\n　　最后一段。\n'
+    const flatLayout = originalManuscriptLayout({ text: flatText, projectId: 'flat-project' }, '第十二章 无窗之门')
+    const flatChapter = { id: 'flat', title: '第十二章 无窗之门', desktopSourceLayout: flatLayout.source, editorDocument: flatLayout.document }
+    const flatBook = { id: 'flat-book', chapters: [flatChapter] }
+    const flatProposal = { ...prepareLocatedDesktopEdits([{
+      kind: 'chapter', field: 'content', targetId: 'flat', operation: 'replace', before: '她看着他。', after: '她低下头。\n　　她轻轻点头。', reason: '保留原稿分段'
+    }], { book: flatBook, runId: 'flat-edit' }), desktopManuscript: true }
+    const flatResult = applyLocated(flatProposal, { book: flatBook })
+    const editedFlat = flatResult.book.chapters[0]
+    expect(manuscriptText(editedFlat)).toBe(flatText.replace('她看着他。', flatProposal.changes[0].after))
+    expect(getWritingDocumentNodes(editedFlat.editorDocument).map(({ node }) => getNodePlainText(node)))
+      .toEqual(['先前一段。', '他说了一句话。', '她低下头。', '她轻轻点头。', '最后一段。'])
+    expect(validateWritingDocument(editedFlat.editorDocument).valid).toBe(true)
+    const undoneFlat = applyLocated({ ...flatProposal, changes: flatResult.proposalChanges, receipt: { changes: flatResult.changes } },
+      { book: flatResult.book, undo: true })
+    expect(manuscriptText(undoneFlat.book.chapters[0])).toBe(flatText)
+    expect(getWritingDocumentNodes(editedFlat.editorDocument)[4].node.attrs.nodeId)
+      .toBe(getWritingDocumentNodes(flatLayout.document)[3].node.attrs.nodeId)
+
+    const changedBody = { ...bodyBook, chapters: [{ ...bodyBook.chapters[0], content: '「听着。」' }] }
+    expect(() => prepareLocatedDesktopEdits([repeated], { book: changedBody, runId: 'stale-repeat' })).toThrow('无法唯一核对')
+
+    const { refreshAssistantChapterAnchors } = await import('../services/agents/storyagent/authoringIntegration.js')
+    const { applyAssistantProposal } = await import('../services/agents/storyagent/assistantEditTransaction.js')
+    const currentDoc = createWritingDocument('前文。\n\n绑定原稿。\n\n后文。')
+    const currentBook = { ...book, chapters: [chapter, { ...otherChapter, editorDocument: currentDoc }] }
+    const vanished = { ...proposal, changes: [{ ...proposal.changes[0], anchor: { ...proposal.changes[0].anchor, nodeId: 'obsolete-node' } }] }
+    const refreshed = refreshAssistantChapterAnchors(vanished, currentBook, vanished.changes)
+    expect(refreshed.changes[0].anchor.nodeId).not.toBe('obsolete-node')
+    const applied = applyAssistantProposal(refreshed, { book: currentBook })
+    expect(getWritingDocumentMarkdown(applied.book.chapters[1].editorDocument)).toContain('改后的原稿。')
+    const conflictingBook = { ...book, chapters: [chapter, { ...otherChapter, editorDocument: createWritingDocument('绑定原稿。\n\n绑定原稿。') }] }
+    expect(refreshAssistantChapterAnchors(vanished, conflictingBook, vanished.changes).changes[0].anchor.nodeId).toBe('obsolete-node')
+
+
+    const { useAuthoringBookActivation } = await import('../composables/useAuthoringBookActivation.js')
+    const { persistDesktopAssistantEdit } = useAuthoringBookActivation({})
+    let file = { projectId: 'file-project', revision: 1, contentHash: 'original', relativePath: '第一章.txt', text: '原句。' }
+    const manuscript = vi.fn(input => {
+      if (input.action === 'read') return { ok: true, value: { ...file } }
+      expect(input).toMatchObject({ action: 'write', bookId: 'book', chapterId: 'chapter', projectId: file.projectId, contentHash: file.contentHash, revision: file.revision })
+      file = { ...file, text: input.text, revision: file.revision + 1, contentHash: 'revision-' + (file.revision + 1) }
+      return { ok: true, value: { revision: file.revision, contentHash: file.contentHash } }
+    })
+    vi.stubGlobal('pinaxDesktop', { project: { manuscript } })
+    try {
+      const before = { id: 'book', chapters: [{ id: 'chapter', content: '原句。' }] }
+      const after = { id: 'book', chapters: [{ id: 'chapter', content: '新句。' }] }
+      const changes = [{ kind: 'chapter', targetId: 'chapter' }]
+      expect(() => persistDesktopAssistantEdit(before, after, changes, () => { throw new Error('索引保存失败') })).toThrow('索引保存失败')
+      expect(file.text).toBe('原句。')
+      persistDesktopAssistantEdit(before, after, changes, () => expect(file.text).toBe('新句。'))
+      expect(() => persistDesktopAssistantEdit(before, after, changes, vi.fn())).toThrow('原稿文件已变化')
+      persistDesktopAssistantEdit(after, before, changes, () => expect(file.text).toBe('原句。'))
+    } finally { vi.unstubAllGlobals() }
+
+    const { assistantErrorText } = await import('../../shared/assistantErrors.js')
+    expect(assistantErrorText("Error invoking remote method 'pinax:chapter-review': Error: 工具失败")).toBe('工具失败')
+    const { desktopEditAnswerText, updateDesktopReply } = await import('../composables/useDesktopAssistantRuntime.js')
+    expect(desktopEditAnswerText('建议用短栓承接前章，并提交给 Pinax 处理（待审核/应用）。')).toBe('建议用短栓承接前章')
+    expect(desktopEditAnswerText('已提交给 Pinax 处理（待审核/应用）。')).toBe('')
+    expect(desktopEditAnswerText('建议用短栓承接前章。')).toBe('建议用短栓承接前章。')
+    const reply = { text: '', tools: [], toolResults: [] }
+    const readCall = { id: 'call-1', type: 'mcpToolCall', server: 'pinax', tool: 'read_chapter', arguments: {} }
+    updateDesktopReply(reply, codexToolProgress('item/started', readCall))
+    expect(reply.tools[0].status).toBe('running')
+    updateDesktopReply(reply, codexToolProgress('item/completed', { ...readCall, result: { content: 'chapter' } }))
+    expect(reply.tools).toHaveLength(1)
+    expect(reply.toolResults[0]).toMatchObject({ callId: 'call-1', toolName: 'read_chapter', isError: false })
+    updateDesktopReply(reply, { usage: codexTurnUsage({ inputTokens: 62, cachedInputTokens: 40, outputTokens: 10, totalTokens: 72, reasoningOutputTokens: 2 },
+      { inputTokens: 20, cachedInputTokens: 10, outputTokens: 2, totalTokens: 22, reasoningOutputTokens: 1 }) })
+    expect(reply.usage).toMatchObject({ totalTokens: 50, cachedInputTokens: 30 })
+    updateDesktopReply(reply, acpToolProgress({ sessionUpdate: 'tool_call', toolCallId: 'call-2', title: 'lookup' }))
+    updateDesktopReply(reply, acpToolProgress({ sessionUpdate: 'tool_call_update', toolCallId: 'call-2', status: 'failed' }))
+    expect(reply.toolResults[1]).toMatchObject({ toolName: 'lookup', isError: true })
     // Structured clarification uses native choices and explicit submission, never a default answer.
     const { normalizeAssistantQuestions, formatAssistantAnswers } = await import('../../shared/assistantUserInput.js')
     const questions = normalizeAssistantQuestions([{ id: 'direction', question: '这次更新哪一处？', options: [{ label: '补充设定', description: '以正文人物为准' }, { label: '修改正文', description: '' }] }])

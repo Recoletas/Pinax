@@ -7,7 +7,7 @@ import { useComposableWorkspace } from './useComposableWorkspace.js'
 export function useAuthoringAssistantWorkspace({
   route, router, projectId, chapterId, chapters, assistant, writingTypography,
   openInspector, inspectorOpen, activeInspectorTool, closeChapterDrawer,
-  captureScroll, restoreScroll, focusEditor, openEvidence, createBook,
+  captureScroll, restoreScroll, focusEditor, focusAssistantDraft, notify, openEvidence, createBook,
   openSources: navigateSources, openSettings: navigateSettings, openSurface: navigateSurface, getReviewWorkflow, openIllustrator: showIllustrator
 }) {
   const contentWorkspace = useComposableWorkspace()
@@ -41,6 +41,14 @@ export function useAuthoringAssistantWorkspace({
     expanded.value = true
     assistant.markRead?.()
     return true
+  }
+
+  function quoteSelection(selection) {
+    if (!selection.text?.trim()) { notify('没有选中文字'); return }
+    if (openInspector('ai') === false) return
+    const result = assistant.quoteSelectionAsReference(selection)
+    if (result.ok) nextTick(focusAssistantDraft)
+    else notify(result.reason === 'too-many-refs' ? '引用最多 8 条，先移除一条再引用' : '没有选中文字')
   }
 
   function enter() {
@@ -129,5 +137,5 @@ export function useAuthoringAssistantWorkspace({
   })
   watch(projectId, () => { returnPosition = null })
 
-  return { expanded, emptyBook, newBookWithAssistant, enter, leave, locateEvidence, startNewBook, afterCreateBook, openSources, openSettings, openSurface, navigationBusy, blocksNavigation, openIllustrator }
+  return { expanded, emptyBook, newBookWithAssistant, quoteSelection, enter, leave, locateEvidence, startNewBook, afterCreateBook, openSources, openSettings, openSurface, navigationBusy, blocksNavigation, openIllustrator }
 }

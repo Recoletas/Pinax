@@ -70,8 +70,9 @@ export function validateRelativeProjectPath(input) {
     || /^[a-zA-Z]:\//.test(normalized)
     || normalized.split('/').some((part) => !part || part === '.' || part === '..')
     || normalized.startsWith('.pinax/')
-    || !/^(manuscript|reference)\/.+\.txt$/u.test(normalized)) {
-    return invalid('Path must name a contained manuscript or reference text file')
+    || /[:*?"<>|]/u.test(normalized)
+    || !(/^(manuscript|reference)\/.+\.txt$/iu.test(normalized) || /^[^./][^/]*\.txt$/iu.test(normalized))) {
+    return invalid('Path must name a project text file')
   }
   return valid(normalized)
 }

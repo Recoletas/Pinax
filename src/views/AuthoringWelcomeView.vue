@@ -16,7 +16,7 @@
           <div class="library-view-controls"><select v-model="sort" :aria-label="tr(&quot;书稿排序&quot;)"><option value="used">{{ tr('最近使用') }}</option><option value="updated">{{ tr('最近修改') }}</option><option value="title">{{ tr('书名排序') }}</option></select><div class="library-view-toggle" role="group" :aria-label="tr(&quot;书库视图&quot;)"><button type="button" :aria-pressed="view === 'grid'" @click="view = 'grid'"><WorkbenchIcon name="grid" :size="16" />{{ tr('书架') }}</button><button type="button" :aria-pressed="view === 'list'" @click="view = 'list'"><WorkbenchIcon name="list" :size="16" />{{ tr('列表') }}</button></div></div>
         </div>
         <p v-if="search.trim()" class="library-results" role="status">{{ tr('找到 {length} 本书稿', { length: visibleBooks.length }) }}</p>
-        <section v-if="visibleBooks.length" class="library-books" :class="{ 'is-list': view === 'list' }" :aria-label="tr(&quot;书稿&quot;)"><BookLibraryCard v-for="book in visibleBooks" :key="book.id" :book="book" data-test="library-book" @click.capture="openBook($event, book)" /></section>
+        <section v-if="visibleBooks.length" class="library-books" :class="{ 'is-list': view === 'list' }" :aria-label="tr(&quot;书稿&quot;)"><BookLibraryCard v-for="book in visibleBooks" :key="book.id" :book="book" :workspace-to="workspaceTo(book.id)" data-test="library-book" @click.capture="openBook($event, book)" /></section>
         <div v-else class="library-no-results"><h2>{{ tr('没有找到这本书') }}</h2><button type="button" class="library-button" @click="clearSearch">{{ tr('清除搜索') }}</button></div>
       </template>
       <section v-else class="library-empty" aria-labelledby="library-empty-title"><h2 id="library-empty-title">{{ tr('还没有作品') }}</h2><p>{{ tr('开始写作、和助手构思，或导入已有的 TXT / Markdown 书稿。') }}</p></section>
@@ -36,12 +36,20 @@ import LibrarySidebar from '../components/authoring/LibrarySidebar.vue'
 import LibraryQuickActions from '../components/authoring/LibraryQuickActions.vue'
 import LibraryRecentWork from '../components/authoring/LibraryRecentWork.vue'
 import WorkbenchIcon from '../components/workbench/WorkbenchIcon.vue'
+import { useWorkspaceTabsStore } from '../stores/workspaceTabsStore.js'
+import { groupWorkspaceProjectTabs } from '../services/workspace/workspaceTabContract.js'
 import { useWorkspaceRecentStore } from '../stores/workspaceRecentStore.js'
 const props = defineProps({ embedded: Boolean })
 const settings = useSettingsPopup()
 const router = useRouter()
 const host = useComposableWorkspace()
 const recent = useWorkspaceRecentStore()
+const workspaceTabs = useWorkspaceTabsStore()
+const openWorkspaces = computed(() => groupWorkspaceProjectTabs(workspaceTabs.tabs, workspaceTabs.activeTabId))
+function workspaceTo(bookId) {
+  return openWorkspaces.value.find(tab => tab.projectGrouped && tab.projectId === String(bookId))?.route ||
+    { name: 'authoring', query: { bookId } }
+}
 recent.hydrate()
 const books = ref(loadWritingBooks())
 const search = ref('')
@@ -71,7 +79,7 @@ const stopBooks = subscribeWritingBooks(({ books: nextBooks }) => { books.value 
 async function openBook(event, book) {
   if (!props.embedded || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
   event.preventDefault()
-  const failure = await router.push({ name: 'authoring', query: { bookId: book.id } })
+  const failure = await router.push(workspaceTo(book.id))
   if (!failure || isNavigationFailure(failure, NavigationFailureType.duplicated)) host?.hide()
 }
 async function openRecent(entry) {
@@ -85,7 +93,8 @@ async function openRecent(entry) {
       openNotice.value = resolved.reason === 'lookup-failed' ? '暂时无法读取这个位置，请稍后再试。' : '上次打开的位置已不存在，请选择其他工作。'
       return
     }
-    const failure = await router.push(resolved.route)
+    const alreadyOpen = openWorkspaces.value.some(tab => tab.projectGrouped && tab.projectId === resolved.bookId)
+    const failure = await router.push(alreadyOpen ? workspaceTo(resolved.bookId) : resolved.route)
     if (props.embedded && (!failure || isNavigationFailure(failure, NavigationFailureType.duplicated))) host?.hide()
     if (failure && sequence === openSequence) openNotice.value = '这次没有离开首页，请先处理当前的导航提示。'
   } catch {

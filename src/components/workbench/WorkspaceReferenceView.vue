@@ -97,7 +97,7 @@ async function editOriginal() {
     if (!await host.move(true, props.instanceId)) navigationError.value = host.state.notice || '请先处理当前工作区的未保存内容或任务。'
     return
   }
-  if (!host.openResource({ type: 'entries-editor', bookId: props.resource.bookId, worldbookId: worldbook.value?.id || props.resource.worldbookId, entryId: props.resource.id }) || !await host.move(true)) navigationError.value = host.state.notice || '暂时无法打开编辑器，参考内容仍保留。'
+  if (!await host.openAt({ type: 'entries-editor', bookId: props.resource.bookId, worldbookId: worldbook.value?.id || props.resource.worldbookId, entryId: props.resource.id }, 'main')) navigationError.value = host.state.notice || '暂时无法打开编辑器，参考内容仍保留。'
 }
 
 </script>

@@ -17,6 +17,8 @@ export function useAuthoringSceneRecognition({
   getDocumentScopeKey = () => '',
   getBookWorldbookStatus,
   readLiveSelection,
+  getLivePosition,
+  resolveSceneProjection,
   resolveTarget = (target) => target,
   sceneCurationPreviewOpen,
   sceneCurationDraft,
@@ -69,15 +71,18 @@ export function useAuthoringSceneRecognition({
   function sceneRecognitionNodeText(node) {
     return String(node?.text || '') + (node?.content || []).map(sceneRecognitionNodeText).join('')
   }
+  function updateSceneRecognition(blocks, projection) {
+    sceneRecognitionSuggestions.value = blocks.length && getBookWorldbookStatus()?.status === 'bound'
+      ? recognizeAuthoringSceneMentions({ blocks, worldbook: boundWorldbook.value, projection })
+      : []
+    return sceneRecognitionSuggestions.value
+  }
   function scanCurrentSceneMentions() {
-    return scanSceneMentionsAtTarget(captureRecognitionTarget())
+    const blocks = getLivePosition()?.sceneBlocks || []
+    return updateSceneRecognition(blocks, sceneProjection.value)
   }
   function scanSceneMentionsAtTarget(target) {
-    if (getBookWorldbookStatus()?.status !== 'bound') {
-      sceneRecognitionSuggestions.value = []
-      return []
-    }
-    const unitId = String(target.unitId || activeWritingUnitId.value || writingDocument.value?.content?.at(-1)?.attrs?.unitId || '')
+    const unitId = String(target.unitId || '')
     const units = writingDocument.value?.content || []
     const index = units.findIndex(unit => String(unit?.attrs?.unitId || '') === unitId)
     const blocks = []
@@ -97,10 +102,7 @@ export function useAuthoringSceneRecognition({
         blocks.push({ text: (units[previous]?.content || []).map(sceneRecognitionNodeText).join(' ').slice(-2000) })
       }
     }
-    sceneRecognitionSuggestions.value = recognizeAuthoringSceneMentions({
-      blocks, worldbook: boundWorldbook.value, projection: sceneProjection.value
-    })
-    return sceneRecognitionSuggestions.value
+    return updateSceneRecognition(blocks, resolveSceneProjection(unitId))
   }
   async function prepareRehearsalSceneReview(options = {}) {
     if (skipNextSceneRecognition) {
@@ -113,7 +115,7 @@ export function useAuthoringSceneRecognition({
     const key = sceneRecognitionKey(request.target)
     if (key !== sceneRecognitionSeenKey) {
       const suggestions = scanSceneMentionsAtTarget(request.target)
-      if (suggestions.length && handleSceneEditRequest({ scan: false })) {
+      if (suggestions.length && request.target.unitId === getLivePosition()?.unitId && handleSceneEditRequest({ scan: false })) {
         sceneRecognitionSeenKey = key
         sceneRecognitionPending.value = true
         pendingStart = request

@@ -71,6 +71,8 @@ export function normalizeWritingTypography(input = {}) {
   const fontKey = FONT_KEYS.has(source.fontKey) ? source.fontKey : DEFAULT_FONT_KEY
   return {
     fontKey,
+    copyWithFormatting: source.copyWithFormatting !== false,
+    pasteWithFormatting: source.pasteWithFormatting === true,
     fontSize: clampFontSize(source.fontSize),
     lineHeight: normalizeLineHeight(source.lineHeight),
     // 文本工作台 v3 Phase 2：“小说标准”预设的唯一排版变量。
@@ -91,6 +93,8 @@ export function getFontStackByKey(key) {
 export const useWritingTypographyStore = defineStore('writingTypography', {
   state: () => ({
     fontKey: DEFAULT_FONT_KEY,
+    copyWithFormatting: true,
+    pasteWithFormatting: false,
     fontSize: DEFAULT_FONT_SIZE,
     lineHeight: DEFAULT_LINE_HEIGHT,
     firstLineIndent: true,
@@ -111,6 +115,8 @@ export const useWritingTypographyStore = defineStore('writingTypography', {
       if (this.initialized) return
       const persisted = normalizeWritingTypography(readPersisted())
       this.fontKey = persisted.fontKey
+      this.copyWithFormatting = persisted.copyWithFormatting
+      this.pasteWithFormatting = persisted.pasteWithFormatting
       this.fontSize = persisted.fontSize
       this.lineHeight = persisted.lineHeight
       this.firstLineIndent = persisted.firstLineIndent
@@ -120,6 +126,13 @@ export const useWritingTypographyStore = defineStore('writingTypography', {
       this.focusParagraph = persisted.focusParagraph
       this.zen = persisted.zen
       this.initialized = true
+    },
+    setClipboardFormatting(operation, enabled) {
+      this.init()
+      if (operation === 'copy') this.copyWithFormatting = enabled
+      else if (operation === 'paste') this.pasteWithFormatting = enabled
+      else return
+      this.persist()
     },
     setFontKey(key) {
       this.init()
@@ -178,6 +191,8 @@ export const useWritingTypographyStore = defineStore('writingTypography', {
     persist() {
       try {
         localStorage.setItem(LS_WRITING_TYPOGRAPHY, JSON.stringify({
+          copyWithFormatting: this.copyWithFormatting,
+          pasteWithFormatting: this.pasteWithFormatting,
           fontKey: this.fontKey,
           fontSize: this.fontSize,
           lineHeight: this.lineHeight,

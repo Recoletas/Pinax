@@ -9,6 +9,8 @@ import { createProject, readProjectManifest } from '../electron/projects/project
 import { createProjectRepository } from '../electron/projects/projectRepository.mjs'
 import { hashText } from '../electron/projects/projectFiles.mjs'
 import { createProjectService } from '../electron/projects/projectService.mjs'
+import { manuscriptText, originalManuscriptHeading, originalManuscriptLayout } from '../src/services/writing/desktopManuscript.js'
+import { getNodePlainText, getWritingDocumentNodes } from '../src/services/writing/writingDocumentSchema.js'
 
 const base = await mkdtemp(join(tmpdir(), 'pinax-desktop-smoke-'))
 const projectRoot = join(base, '雾港计划')
@@ -87,6 +89,37 @@ try {
     assert.equal(snapshotText.text, reopened.text)
     assert.equal(snapshotText.revision, reopened.revision)
   } finally { closeProjectDatabase(backupDb) }
+
+  const flatRoot = join(base, '原稿目录')
+  await mkdir(flatRoot)
+  const flat = createProjectService()
+  await flat.create({ directory: flatRoot, name: '原稿目录' })
+  const source = { relativePath: '第七章.txt', projectId: 'fixture', text: '第七章　夜宴\n　　第一段。\n　　第二段。\n　　第三段。' }
+  const heading = originalManuscriptHeading(source)
+  assert.equal(heading, '第七章　夜宴')
+  const layout = originalManuscriptLayout(source, heading)
+  const paragraphs = getWritingDocumentNodes(layout.document)
+  assert.deepEqual(paragraphs.map(({ node }) => getNodePlainText(node)), ['第一段。', '第二段。', '第三段。'])
+  const chapter = { editorDocument: layout.document, desktopSourceLayout: layout.source }
+  assert.equal(manuscriptText(chapter), source.text)
+  paragraphs[1].node.content[0].text = '改过的第二段。'
+  assert.equal(manuscriptText(chapter), source.text.replace('第二段。', '改过的第二段。'))
+  assert.equal(originalManuscriptLayout({ ...source, text: '第七章　夜宴\n手动折行的第一行\n续行。' }, heading), null)
+  try {
+    const originalName = '第七章.txt'
+    const original = join(flatRoot, originalName)
+    await writeFile(original, '原稿正文')
+    const catalogue = openProjectDatabase(join(flatRoot, '.pinax/project.sqlite'))
+    try {
+      catalogue.insertItem({ id: 'original', kind: 'chapter', relativePath: originalName, parentId: null, sortOrder: 0,
+        revision: 0, contentHash: hashText('原稿正文'), byteLength: Buffer.byteLength('原稿正文'), createdAt: timestamp, updatedAt: timestamp })
+    } finally { closeProjectDatabase(catalogue) }
+    assert.equal((await flat.listText({ kind: 'manuscript' }))[0].relativePath, originalName)
+    await flat.writeText({ itemId: 'original', relativePath: originalName, expectedRevision: 0, text: '保存回同一原稿' })
+    assert.equal(await readFile(original, 'utf8'), '保存回同一原稿')
+    const flatBackup = await flat.createBackup({ destinationDirectory: backupRoot })
+    assert.equal(await readFile(join(flatBackup.path, originalName), 'utf8'), '保存回同一原稿')
+  } finally { await flat.close() }
 
   // Two IPC saves can be submitted before either promise settles.
   const inputs = ['作者稿 A', '作者稿 B'].map(text => ({

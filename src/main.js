@@ -41,6 +41,20 @@ function mount() {
   installLocalMirrorAutoSync()
 
   app.mount('#app')
+  void router.isReady().finally(dismissSplash)
+}
+
+// 开屏至少停留一小段（logo 入场动画走完），首帧渲染后再淡出移除。
+const SPLASH_MIN_MS = 700
+const splashStartedAt = performance.now()
+function dismissSplash() {
+  const splash = document.getElementById('pinax-splash')
+  if (!splash) return
+  const wait = Math.max(0, SPLASH_MIN_MS - (performance.now() - splashStartedAt))
+  setTimeout(() => requestAnimationFrame(() => {
+    splash.classList.add('is-leaving')
+    setTimeout(() => splash.remove(), 560)
+  }), wait)
 }
 
 // Mount even if an unavailable storage backend or an incompatible journal

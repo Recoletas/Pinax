@@ -14,6 +14,9 @@ writing.init()
     <label>{{ tr('行距') }}<select :aria-label="tr('行距')" :value="writing.lineHeight" @change="writing.setLineHeight($event.target.value)"><option v-for="height in VALID_LINE_HEIGHTS" :key="height" :value="height">{{ tr('{height} 倍', { height: height }) }}</option></select></label>
     <label>{{ tr('段落间距') }}<select :aria-label="tr('段落间距')" :value="writing.paragraphGap" @change="writing.setParagraphGap($event.target.value)"><option :value="0.65">{{ tr('紧凑') }}</option><option :value="1.05">{{ tr('标准') }}</option><option :value="1.45">{{ tr('宽松') }}</option></select></label>
     <label class="preference-check"><input type="checkbox" :checked="writing.firstLineIndent" @change="writing.toggleFirstLineIndent()">{{ tr('首行缩进两字') }}</label>
+    <h3>{{ tr('复制与粘贴') }}</h3>
+    <label>{{ tr('复制方式') }}<select :aria-label="tr('复制方式')" :value="writing.copyWithFormatting ? 'rich' : 'plain'" @change="writing.setClipboardFormatting('copy', $event.target.value === 'rich')"><option value="rich">{{ tr('带格式复制') }}</option><option value="plain">{{ tr('仅复制纯文本') }}</option></select></label>
+    <label>{{ tr('粘贴方式') }}<select :aria-label="tr('粘贴方式')" :value="writing.pasteWithFormatting ? 'rich' : 'match'" @change="writing.setClipboardFormatting('paste', $event.target.value === 'rich')"><option value="match">{{ tr('匹配当前位置格式') }}</option><option value="rich">{{ tr('保留来源格式') }}</option></select></label>
     <h3>{{ tr('阅读与专注') }}</h3>
     <label>{{ tr('文本块边界') }}<select :aria-label="tr('文本块边界')" :value="writing.blockBoundaries" @change="writing.setBlockBoundaries($event.target.value)"><option value="current">{{ tr('当前块') }}</option><option value="all">{{ tr('全部边界') }}</option><option value="hidden">{{ tr('隐藏') }}</option></select></label>
     <label class="preference-check"><input type="checkbox" :checked="writing.typewriter" @change="writing.toggleTypewriter()">{{ tr('打字机滚动') }}<span>{{ tr('让当前行保持在中央') }}</span></label>

@@ -10,6 +10,7 @@ import SceneIndexSection from '../scene/SceneIndexSection.vue'
 // 视觉与稿件导航同一套文字层级：连续文本列表、下划线活动态、无卡片/胶囊/横滚。
 
 const props = defineProps({
+  sceneClues: { type: Object, default: null },
   projection: {
     type: Object,
     required: true
@@ -38,6 +39,7 @@ const status = computed(() => {
   const projection = props.projection || {}
   if (projection.worldbookStatus === 'missing') return 'worldbook-missing'
   if (!projection.worldbookId || projection.worldbookStatus === 'unbound') return 'worldbook-unbound'
+  if (!projection.activeUnitId) return 'scene-no-position'
   if (projection.anchorStatus === 'worldbook-mismatch') return 'scene-conflict'
   if (projection.anchorStatus === 'inherited') return 'scene-inherited'
   if (projection.anchorStatus === 'no-anchor') return 'scene-unset'
@@ -46,6 +48,7 @@ const status = computed(() => {
 
 const STATUS_LABELS = {
   'current-scene': '当前落笔处',
+  'scene-no-position': '尚未定位正文',
   'scene-inherited': '沿用前文',
   'scene-unset': '待设置',
   'scene-conflict': '需重新确认',
@@ -53,7 +56,17 @@ const STATUS_LABELS = {
   'worldbook-missing': '世界书已缺失'
 }
 
+const sceneHint = computed(() => props.sceneClues?.location)
+const timeHint = computed(() => props.sceneClues?.time)
+const peopleHint = computed(() => (props.sceneClues?.people || []).map(clue => clue.name).join('、'))
+const eventHint = computed(() => props.sceneClues?.related?.find(clue => clue.kind === 'event' && !clue.negative && clue.distance <= 2))
 const statusLabel = computed(() => tr(STATUS_LABELS[status.value] || STATUS_LABELS['current-scene']))
+function clueLabel(name) { return name ? tr('{name}（线索）', { name }) : '' }
+const summary = computed(() => {
+  if (missingRefCount.value) return `${missingRefCount.value} 条引用失效`
+  return props.projection.location?.name || clueLabel(sceneHint.value?.name)
+    || clueLabel(timeHint.value?.name) || clueLabel(props.sceneClues?.people?.[0]?.name) || statusLabel.value
+})
 
 // 人物行：合并视角/行动者/对象/在场去重。
 const people = computed(() => {
@@ -94,30 +107,32 @@ const sceneSections = computed(() => {
   return [
     {
       key: 'time', label: '时间', count: projection.time ? 1 : 0,
-      latest: sceneTimeLabel(projection.time, tr('故事序号')) || '补充时间', empty: !projection.time, update: Number(updates.time) || 0,
+      latest: sceneTimeLabel(projection.time, tr('故事序号')) || clueLabel(timeHint.value?.name) || '补充时间',
+      empty: !projection.time && !timeHint.value, update: Number(updates.time) || 0,
       actionLabel: projection.time ? '查看时间详情' : '补充本场时间',
       targetRef: projection.time?.id ? `time:${projection.time.id}` : ''
     },
     {
       key: 'characters', label: '人物', count: people.value.length,
       latest: [
-        characterNames.slice(0, 2).join('、'),
+        characterNames.slice(0, 2).join('、') || clueLabel(peopleHint.value),
         plannedNames.length ? `待入场：${plannedNames.join('、')}` : ''
-      ].filter(Boolean).join('　') || '添加在场人物', empty: !people.value.length, update: Number(updates.characters) || 0,
+      ].filter(Boolean).join('　') || '添加在场人物', empty: !people.value.length && !peopleHint.value, update: Number(updates.characters) || 0,
       actionLabel: people.value.length ? '查看人物详情' : '从世界书添加在场人物',
       targetRef: (projection.viewpointCharacter || people.value[0])?.id
         ? `character:${(projection.viewpointCharacter || people.value[0]).id}` : ''
     },
     {
       key: 'locations', label: '地点', count: projection.location ? 1 : 0,
-      latest: projection.location?.name || '选择本场地点', empty: !projection.location, update: Number(updates.location) || 0,
+      latest: projection.location?.name || clueLabel(sceneHint.value?.name) || '选择本场地点',
+      empty: !projection.location && !sceneHint.value, update: Number(updates.location) || 0,
       actionLabel: projection.location ? '查看地点详情' : '从世界书选择本场地点',
       targetRef: projection.location?.id ? `location:${projection.location.id}` : ''
     },
     {
       key: 'events', label: '事件', count: unresolvedEvents.value.length + emergenceCount.value,
-      latest: topEvent.value?.label || topEmergence?.title || topEmergence?.summary || '推演本场',
-      empty: !topEvent.value && !topEmergence,
+      latest: topEvent.value?.label || topEmergence?.title || topEmergence?.summary || clueLabel(eventHint.value?.name) || '推演本场',
+      empty: !topEvent.value && !topEmergence && !eventHint.value,
       actionLabel: topEvent.value || topEmergence ? '查看事件详情' : '推演本场',
       update: (Number(updates.events) || 0) + (Number(updates.emergence) || 0),
       targetRef: topEvent.value?.id ? `event:${topEvent.value.id}` : (topEmergence?.id ? `emergence:${topEmergence.id}` : '')
@@ -161,11 +176,11 @@ function openDetail(kind, id) {
 </script>
 
 <template>
-  <section class="scene-rail" aria-label="当前">
+  <section class="scene-rail" aria-label="当前" :data-current-scene-unit="projection.activeUnitId || undefined">
     <header class="scene-rail__head">
       <button class="scene-rail__toggle" type="button" :aria-expanded="expanded" @click="expanded = !expanded" :aria-label="tr('展开或收起当前信息')">
         <span>{{ tr('当前') }}</span>
-        <span class="scene-rail__status" :data-scene-status="status">{{ missingRefCount ? `${missingRefCount} 条引用失效` : projection.location?.name || statusLabel }}</span>
+        <span v-if="!expanded" class="scene-rail__status" :data-scene-status="status" :title="sceneHint?.excerpt">{{ summary }}</span>
         <span v-if="unread > 0" class="scene-rail__unread" :aria-label="tr('未查看变化')">+{{ unread }}</span>
         <span aria-hidden="true">{{ expanded ? '⌄' : '›' }}</span>
       </button>
@@ -322,9 +337,10 @@ function openDetail(kind, id) {
   width: 17px;
   height: 24px;
 }
-.scene-rail { padding: 0; gap: 0; }
+.scene-rail { min-width: 0; padding: 0; gap: 0; }
 .scene-rail__toggle { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; min-height: 34px; padding: 6px 12px; border: 0; background: transparent; color: var(--text-secondary); font: 12px/1.4 var(--font-sans); cursor: pointer; text-align: left; }
-.scene-rail__toggle span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scene-rail__toggle .scene-rail__status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scene-rail__toggle span:last-child { margin-inline-start: auto; }
 .scene-rail__toggle:hover { background: var(--nav-hover); }
 .scene-rail__toggle:focus-visible { outline: 2px solid var(--workbench-focus); outline-offset: -2px; }
 .scene-rail__expanded { padding: 0 12px 10px; }

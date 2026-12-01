@@ -88,8 +88,9 @@ describe('inline writing suggestion trigger', () => {
         documentId: 'ch-dedupe',
         chapterId: 'ch-dedupe'
       }
-      const agent = useWritingAgent({
-        enabled: true,
+      snapshot.content = '门后的雨声停了。\n\n' + snapshot.content + '屋里的人竖起耳朵。'
+      snapshot.cursorPos = snapshot.content.indexOf('屋里')
+      const createAgent = () => useWritingAgent({
         debounceMs: 20,
         resolveProviderCredential: async () => true,
         getContext: () => snapshot,
@@ -101,6 +102,14 @@ describe('inline writing suggestion trigger', () => {
         currentNodeEmpty: false,
         interactionOwner: WRITING_INTERACTION_OWNER.EDITOR
       }
+      const initiallyOff = createAgent()
+      expect(initiallyOff.enabled.value).toBe(false)
+      initiallyOff.onInput(input)
+      await vi.advanceTimersByTimeAsync(25)
+      expect(requestAdvisorTask).not.toHaveBeenCalled()
+      expect(initiallyOff.setEnabled(true)).toBe(true)
+      const agent = createAgent()
+      expect(agent.enabled.value).toBe(true)
       agent.onInput(input)
       agent.onInput(input)
       await vi.advanceTimersByTimeAsync(25)
@@ -109,7 +118,11 @@ describe('inline writing suggestion trigger', () => {
       agent.onInput(input)
       await vi.advanceTimersByTimeAsync(25)
       expect(requestAdvisorTask).toHaveBeenCalledTimes(1)
-      agent.cancel('test-cleanup')
+      const scene = requestAdvisorTask.mock.calls[0][0].envelope.blocks.find(block => block.kind === 'scene')
+      expect(scene.content.text).toContain('【光标前】\n门后的雨声停了。\n\n潮水')
+      expect(scene.content.text).toContain('【光标后】\n屋里的人竖起耳朵。')
+      agent.setEnabled(false)
+      expect(createAgent().enabled.value).toBe(false)
     } finally {
       vi.useRealTimers()
     }

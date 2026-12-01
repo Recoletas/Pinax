@@ -1,10 +1,12 @@
+import { questionWithSelections } from '../services/agents/authoring/assistantSelectionQuotes.js'
+import { askDesktopAssistant, desktopEditAnswerText, runDesktopAssistant, selectedRuntime, updateDesktopReply } from './useDesktopAssistantRuntime.js'
 import { assistantErrorText } from '../../shared/assistantErrors.js'
 import { assistantChangeGroup } from '../services/agents/authoring/assistantChangeDiff.js'
 import { pendingAssistantEdit, resolveAssistantEditReview, assistantConversationWorkingSet, assistantEditActionGroups } from '../services/agents/authoring/assistantEditReviewState.js'
 import { assistantInputCandidate } from '../services/agents/authoring/assistantSuggestions.js'
 import { createAssistantPermissionPreference } from '../../shared/assistantPermission.js'
 import { createAssistantInputQueue } from './useAssistantInputQueue.js'
-import { assistantContextMessages, assistantEditDecisions, assistantQuestionWithContext, summarizeAssistantContext } from '../services/agents/authoring/assistantConversationContext.js'
+import { assistantContextMessages, assistantEditDecisions, assistantQuestionWithContext, createAssistantContextSummarizer, summarizeAssistantContext } from '../services/agents/authoring/assistantConversationContext.js'
 import { toResolvedTextApiSettings } from '../services/textProviderConfigStore.js'
 import { resolveSelectedTextProviderConfig } from '../services/textProviderConfigStore.js'
 import { formatAssistantAnswers } from '../../shared/assistantUserInput.js'
@@ -134,6 +136,7 @@ export function useAuthoringKnowledgeAssistant(options = {}) {
 export function createAuthoringKnowledgeAssistant({
   projectId,
   agentEngine = null,
+  desktopContext = null,
   onReviewProposal = null,
   target = null,
   resolveLiveSource = null,
@@ -189,7 +192,7 @@ export function createAuthoringKnowledgeAssistant({
   }
 
   const activeEntry = computed(() => getEntry(activeProjectId.value))
-  const inputQueue = createAssistantInputQueue({ activeEntry, send: (...args) => ask(...args), persist: entry => { const result = persistConversation(entry); persistDraft(entry); return result }, destination: () => agentEngine?.destination?.(), attached: () => !disposed && editorAttached() })
+  const inputQueue = createAssistantInputQueue({ activeEntry, send: payload => ask(payload, { attachSelections: false }), persist: entry => { const result = persistConversation(entry); persistDraft(entry); return result }, destination: () => agentEngine?.destination?.(), attached: () => !disposed && editorAttached() })
   const messages = computed(() => activeEntry.value.state.messages)
   const draft = computed({
     get: () => activeEntry.value.state.draft,
@@ -473,7 +476,7 @@ export function createAuthoringKnowledgeAssistant({
     entry.state.queuePaused = true
     for (const item of entry.state.pendingMessages) item.status = 'waiting'
     entry.runtime.token += 1
-    const taskId = entry.state.agentTaskId
+    const taskId = entry.runtime.desktopTurn ? null : entry.state.agentTaskId
     if ((wasBusy || entry.state.agentStopPending) && !wasCompacting && taskId && agentEngine) {
       const executionEngine = entry.runtime.requestEngine || agentEngine
       entry.state.agentStopPending = true
@@ -565,7 +568,7 @@ export function createAuthoringKnowledgeAssistant({
   const canCompactContext = computed(() => {
     const state = activeEntry.value.state
     return !state.busy && !state.agentAdoptionBusy && state.messages.at(-1)?.status !== 'needs_input'
-      && (agentEngine ? Boolean(state.agentTaskId) : assistantContextMessages(state.messages, state.contextCheckpoint).filter(message => message.role === 'user').length > 2)
+      && (agentEngine && !selectedRuntime.value ? Boolean(state.agentTaskId) : assistantContextMessages(state.messages, state.contextCheckpoint).filter(message => message.role === 'user').length > 2)
   })
   async function compactContext() {
     const entry = activeEntry.value, state = entry.state, runtime = entry.runtime
@@ -578,7 +581,16 @@ export function createAuthoringKnowledgeAssistant({
     let succeeded = false
     try {
       let checkpoint
-      if (agentEngine) {
+      const desktop = selectedRuntime.value
+      if (desktop) {
+        const summarize = createAssistantContextSummarizer({
+          async runGenerationTask({ baseMessages, signal }) {
+            const result = await runDesktopAssistant('compact', desktop, { messages: baseMessages }, signal, messageId('compact'))
+            return { content: result.text }
+          }
+        })
+        checkpoint = await summarize(state.messages, state.contextCheckpoint, { signal: controller.signal })
+      } else if (agentEngine) {
         if (!agentEngine.compact) throw new Error('运行器尚未支持会话压缩，请更新运行器；原对话已保留。')
         const result = await agentEngine.compact(state.agentTaskId, { bookId: entry.projectId, modelConfig: resolveSelectedTextProviderConfig(), signal: controller.signal })
         if (result?.ok !== true) throw new Error(result?.error?.message || result?.message || '上下文压缩未完成，原对话已保留。')
@@ -593,7 +605,7 @@ export function createAuthoringKnowledgeAssistant({
       state.contextCompactedAt = Date.now()
       if (persistConversation(entry)?.ok !== true) {
         Object.assign(state, previous); syncSession(entry)
-        throw new Error(agentEngine ? '上下文已压缩，但本地状态未能保存；原消息仍保留。' : '摘要未能保存，原上下文保持不变。')
+        throw new Error(agentEngine && !desktop ? '上下文已压缩，但本地状态未能保存；原消息仍保留。' : '摘要未能保存，原上下文保持不变。')
       }
       succeeded = true
       return true
@@ -677,16 +689,16 @@ export function createAuthoringKnowledgeAssistant({
     }, 320)
   }
 
-  async function ask(payload = {}, { appendUser = true } = {}) {
+  async function ask(payload = {}, { appendUser = true, attachSelections = appendUser } = {}) {
     const entry = activeEntry.value
     const state = entry.state
     const runtime = entry.runtime
-    const question = normalizedText(typeof payload === 'string' ? payload : payload.question ?? state.draft)
+    const draftQuestion = normalizedText(typeof payload === 'string' ? payload : payload.question ?? state.draft)
     const intent = String(typeof payload === 'object' ? payload.intent || state.selectedIntent : state.selectedIntent)
     const project = entry.projectId
     const sampling = payload?.sampling ? normalizeAssistantSampling(payload.sampling) : null
     if (payload?.sampling && (!sampling || !agentEngine)) { state.error = '重答参数无效或当前助手不支持参数重答。'; return false }
-    if (!editorAttached() || !project || !question || state.busy || state.agentAdoptionBusy || batchAdoptionBusy.value || disposed) return false
+    if (!editorAttached() || !project || !draftQuestion || state.busy || state.agentAdoptionBusy || batchAdoptionBusy.value || disposed) return false
     const initialSessionId = state.activeSessionId
     if (runtime.cancellation || state.agentStopPending) {
       if (!await confirmTaskStopped(entry) || entry !== activeEntry.value || state.activeSessionId !== initialSessionId || disposed || state.busy) return false
@@ -696,15 +708,21 @@ export function createAuthoringKnowledgeAssistant({
       if (entry !== activeEntry.value || state.activeSessionId !== initialSessionId || disposed || state.busy) return false
     }
     if (payload?.projectId && normalizedText(payload.projectId) !== project) return false
+    const passages = attachSelections ? state.agentRefs.filter(ref => ref.type === 'selection' && ref.text) : []
+    const question = attachSelections ? questionWithSelections(draftQuestion, state.agentRefs) : draftQuestion
+    if (attachSelections) state.agentRefs = state.agentRefs.filter(ref => ref.type !== 'selection')
+    const desktopRuntime = selectedRuntime.value
     const requestPermission = cloneQueryInput(state.agentPermission)
     const requestModel = cloneQueryInput(resolveSelectedTextProviderConfig())
     const requestSessionId = state.activeSessionId
+    const previousReply = state.messages.at(-1)
+    const previousMessageId = appendUser && previousReply?.role === 'assistant' && previousReply.status === 'completed' ? previousReply.id : null
     const providerQuestion = assistantQuestionWithContext(question, state.messages, state.contextCheckpoint)
     const editDecisions = assistantEditDecisions(state.messages, project, id => getItem(`assistant_edit_receipt:${id}`, null))
     const token = ++runtime.token
     let turnSucceeded = false
     const requestAttachment = attachmentRevision()
-    const requestEngine = agentEngine?.capture?.() || agentEngine
+    const requestEngine = desktopRuntime ? null : agentEngine?.capture?.() || agentEngine
     runtime.requestEngine = requestEngine
     runtime.staleToken += 1
     const controller = new AbortController()
@@ -724,11 +742,74 @@ export function createAuthoringKnowledgeAssistant({
       state.messages.push({ id: messageId('question'), role: 'user', question, intent, createdAt: Date.now() })
     }
     // 只清掉实际发送的草稿；等待期间作者可以继续输入下一问。
-    if (state.draft.trim() === question) state.draft = ''
+    if (state.draft.trim() === draftQuestion) state.draft = ''
     persistConversation(entry)
     persistDraft(entry)
 
     try {
+      if (desktopRuntime) {
+        const id = messageId('agent')
+        const context = desktopContext?.()
+        const canRequestDesktopEdit = desktopRuntime.name === 'agy' && context?.chapterId && requestPermission.mode !== 'read'
+        const preparedEdit = canRequestDesktopEdit
+          ? agentEngine?.captureDesktopEdit?.(project, context.chapterId, requestPermission, requestSessionId)
+          : null
+        runtime.desktopTurn = id
+        runtime.agentMessageId = id
+        const message = reactive({ id, role: 'assistant', kind: 'agent', status: 'running', projectId: project,
+          chapterId: context?.chapterId || '', text: '', tools: [], toolResults: [], createdAt: Date.now() })
+        state.messages.push(message)
+        try {
+          const passageRefs = passages.map(ref => ({ chapterId: ref.sourceDocumentId, locator: ref.sourceLocator, text: ref.text }))
+          let rawDesktopText = ''
+          const reply = await askDesktopAssistant(desktopRuntime, { ...context, permission: preparedEdit?.permission, sessionId: requestSessionId, previousMessageId, contextCompactedAt: state.contextCompactedAt, hasSelection: question !== draftQuestion, passages: passageRefs }, question, providerQuestion, controller.signal, id, progress => {
+            if (token !== runtime.token || disposed || controller.signal.aborted) return
+            if (preparedEdit && (typeof progress.text === 'string' || typeof progress.delta === 'string')) {
+              rawDesktopText = typeof progress.text === 'string' ? progress.text : rawDesktopText + progress.delta
+              updateDesktopReply(message, { ...progress, text: desktopEditAnswerText(rawDesktopText, true), delta: undefined })
+            } else updateDesktopReply(message, progress)
+          })
+          if (token !== runtime.token || disposed) return false
+          message.text = preparedEdit ? desktopEditAnswerText(reply.text) : reply.text
+          if (preparedEdit && reply.edits?.length) {
+            try {
+              const proposal = await agentEngine.prepareDesktopProposal(reply.edits, preparedEdit, id)
+              if (token !== runtime.token || disposed || controller.signal.aborted) return false
+              const auto = preparedEdit.permission.mode === 'auto' && entry === activeEntry.value &&
+                editorAttached() && attachmentRevision() === requestAttachment && agentEngine.destination().chapterId === context.chapterId
+              // Automatic changes go straight to the save path. Until it finishes,
+              // there is no pending review to show or focus in the editor.
+              message.applyingDesktopEdit = auto
+              message.proposal = { ...proposal, desktopManuscript: true }
+              if (auto) {
+                reviewedMessageId.value = id
+                try { await applyAgentProposal({ automatic: true, permission: requestPermission }) }
+                finally { message.applyingDesktopEdit = false }
+              }
+            } catch (error) {
+              message.outcome = 'desktop_edit_unverified'
+              message.failureReason = '原稿修改无法核对：' + errorMessage(error)
+              state.error = message.failureReason
+            }
+          }
+          message.status = 'completed'
+          state.status = 'completed'
+          state.hasUnread = true
+          state.lastRequest = null
+          if (message.proposal && entry === activeEntry.value) reviewedMessageId.value = id
+          turnSucceeded = true
+          return true
+        } catch (error) {
+          if (token === runtime.token && !disposed) {
+            message.status = 'failed'
+            message.failureReason = errorMessage(error)
+          }
+          throw error
+        } finally {
+          if (runtime.desktopTurn === id) runtime.desktopTurn = null
+          if (runtime.agentMessageId === id) runtime.agentMessageId = ''
+        }
+      }
       if (agentEngine) {
         // runAuthoringAgentTurn captures the context before its first await.
         const requestId = messageId('agent')
@@ -883,11 +964,33 @@ export function createAuthoringKnowledgeAssistant({
     // retain their edits, but never join a new "accept all" implicitly.
     return state.messages.filter(message => message.proposal)
   })
-  const editProposals = computed(() => assistantConversationWorkingSet(allProposalMessages.value.filter(reviewableProposal), id => getItem(`assistant_edit_receipt:${id}`)))
-  const pendingProposals = computed(() => editProposals.value.filter(proposal => proposal.changes.some(change => pendingAssistantEdit(proposal, change))))
+  const editReceiptRevision = ref(0)
+  const editProposals = computed(() => {
+    void editReceiptRevision.value
+    return assistantConversationWorkingSet(allProposalMessages.value.filter(reviewableProposal), id => getItem(`assistant_edit_receipt:${id}`))
+  })
+  const pendingProposals = computed(() => {
+    const writing = new Set(allProposalMessages.value.filter(message => message.applyingDesktopEdit).map(message => message.id))
+    return editProposals.value.filter(proposal => !writing.has(proposal.messageId) && proposal.changes.some(change => pendingAssistantEdit(proposal, change)))
+  })
   const proposalReview = computed(() => activeEntry.value.state.messages.find(message => message.id === reviewedMessageId.value && reviewableProposal(message))?.proposal || null)
-  const canUndoProposal = computed(() => agentEngine?.canUndoProposal?.(proposalReview.value) || false)
-  function reviewProposal(id, { locate = true } = {}) {
+  const chapterUndo = computed(() => {
+    void editReceiptRevision.value
+    let latest = null
+    for (const message of [...allProposalMessages.value].reverse()) {
+      const proposal = resolveAssistantEditReview(message.proposal, id => getItem(`assistant_edit_receipt:${id}`))
+      const undo = agentEngine?.chapterUndoTarget?.(proposal)
+      if (undo && (!latest || undo.adoptedAt > latest.adoptedAt)) latest = { ...undo, messageId: message.id }
+    }
+    return latest
+  })
+  const canUndoProposal = computed(() => Boolean(chapterUndo.value))
+  function undoChapterProposal() {
+    const target = chapterUndo.value
+    if (!target || !reviewProposal(target.messageId, { locate: false })) return false
+    return applyAgentProposal({ undo: true, changeIds: target.changeIds })
+  }
+  function reviewProposal(id, { locate = true, changeId } = {}) {
     const state = activeEntry.value.state
     if (state.agentAdoptionBusy) { state.error = '正在保存修改，请稍候。'; return false }
     let message = state.messages.find(item => item.id === id)
@@ -901,7 +1004,11 @@ export function createAuthoringKnowledgeAssistant({
     const stored = resolveAssistantEditReview(message.proposal, id => getItem(`assistant_edit_receipt:${id}`))
     if (stored) message.proposal = stored
     reviewedMessageId.value = id
-    if (locate) onReviewProposal?.(message.proposal.changes.find(change => !change.status || change.status === 'pending') || message.proposal.changes[0])
+    if (locate) onReviewProposal?.(
+      message.proposal.changes.find(change => change.changeId === changeId) ||
+      message.proposal.changes.find(change => !change.status || change.status === 'pending') ||
+      message.proposal.changes[0], message.proposal.id
+    )
     return true
   }
   async function adoptSettingsProposal(id) {
@@ -956,7 +1063,11 @@ export function createAuthoringKnowledgeAssistant({
       }
       const result = await agentEngine.applyProposal(proposal, { undo, discard, changeIds: selectedIds, acknowledge })
       if (!result.ok) entry.state.error = result.error
-      else { entry.state.error = ''; if (!automatic && !undo && !discard && !acknowledge) manualAdoptionCount.value++ }
+      else {
+        editReceiptRevision.value++
+        entry.state.error = ''
+        if (!automatic && !undo && !discard && !acknowledge) manualAdoptionCount.value++
+      }
       return result.ok
     } catch (error) { entry.state.error = error.message || '修改未保存，建议已保留。'; return false }
     finally { entry.state.agentAdoptionBusy = false; persistConversation(entry) }
@@ -1030,19 +1141,22 @@ export function createAuthoringKnowledgeAssistant({
    * 只钉引用，不代替作者提问，也不发请求；出处与字符区间一并带上，模型知道引用的是哪一段。
    */
   function quoteSelectionAsReference({ text = '', sourceRef = '', documentId = '', label = '', locator = '' } = {}) {
-    const body = String(text || '').trim()
-    if (!body) return { ok: false, reason: 'empty-selection' }
+    const body = String(text || '')
+    if (!body.trim()) return { ok: false, reason: 'empty-selection' }
     const refs = activeEntry.value.state.agentRefs || []
-    if (refs.length >= 8) return { ok: false, reason: 'too-many-refs' }
     const reference = {
-      id: `selection:${sourceRef}:${locator || body.slice(0, 16)}`,
+      id: messageId('selection'),
       type: 'selection',
       title: `${label || '正文'}·选段`,
-      summary: body.slice(0, 300),
+      text: body,
       sourceRefs: sourceRef ? [sourceRef] : [],
       sourceDocumentId: String(documentId || ''),
       sourceLocator: locator
     }
+    const existing = refs.find(ref => ref.type === 'selection' && ref.sourceDocumentId === reference.sourceDocumentId &&
+      ref.sourceLocator === locator && ref.text === body)
+    if (existing) return { ok: true, reference: existing }
+    if (refs.length >= 8) return { ok: false, reason: 'too-many-refs' }
     setAgentReferences([...refs, reference])
     return { ok: true, reference }
   }
@@ -1064,7 +1178,7 @@ export function createAuthoringKnowledgeAssistant({
   }
   return Object.freeze({
     inputCandidate,
-    undoAgentProposal, canUndoProposal, editProposals, pendingProposals, proposalReview, reviewProposal, adoptSettingsProposal, adoptAllPending, applyAllProposalEdits, applyProposalEditsByGroup, applyWorkingSetEdits: applyProposalEditsByGroup, closeProposal: () => { reviewedMessageId.value = '' }, applyAgentProposal, actOnProposal,
+    undoAgentProposal, undoChapterProposal, canUndoProposal, editProposals, pendingProposals, proposalReview, reviewProposal, adoptSettingsProposal, adoptAllPending, applyAllProposalEdits, applyProposalEditsByGroup, applyWorkingSetEdits: applyProposalEditsByGroup, closeProposal: () => { reviewedMessageId.value = '' }, applyAgentProposal, actOnProposal,
     setAgentPermission, quoteSelectionAsReference, sessions, selectSession, newConversation, editQuestion, continueFromMessage, regenerateAnswer, answerVersionInfo, selectAnswerVersion, renameConversation, archiveConversation, rateMessage, conversationDetails, deleteConversation, agentState, agentContext, agentChapterOptions, setAgentReferences, setAgentSkills, newAgentTask, adoptAgentAnswer,
     messages, draft, selectedIntent, busy, error, lastRequest, canSubmit, compacting, contextCompacted, canCompactContext, compactContext,
     persistenceError, hasUnread, status,

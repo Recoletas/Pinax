@@ -3,6 +3,7 @@ import { mount } from '@vue/test-utils'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import AuthoringSceneRail from '../components/authoring/AuthoringSceneRail.vue'
+import AuthoringRehearsalScene from '../components/authoring/AuthoringRehearsalScene.vue'
 import AuthoringOutlinePanel from '../components/authoring/AuthoringOutlinePanel.vue'
 import AuthoringInspectorDetail from '../components/authoring/AuthoringInspectorDetail.vue'
 import AuthoringExceptionReview from '../components/authoring/AuthoringExceptionReview.vue'
@@ -17,6 +18,7 @@ import {
   toggleAuthoringInspectorDual
 } from '../services/authoring/authoringInspectorRoute.js'
 import { buildAuthoringCaretContext, buildAuthoringSettingContext, extractAuthoringCaretWindow } from '../services/authoring/authoringSettingContext.js'
+import { deriveAuthoringSceneClues, recognizeAuthoringSceneMentions } from '../services/agents/authoring/authoringSceneRecognition.js'
 import { normalizeWritingAnnotation } from '../services/writing/writingAnnotations.js'
 import { resolveWritingWorldbookReference } from '../services/writing/writingWorldbookReferences.js'
 import { buildWritingWorldbookMentions } from '../services/writing/writingWorldbookMentions.js'
@@ -334,8 +336,8 @@ describe('authoring scene rail — current scene index (Task 8)', () => {
     const caretContext = buildAuthoringCaretContext(document, { nodeId: 'n4', cursorLocalOffset: 1 })
     const context = buildAuthoringSettingContext({ worldbook, document, caretContext, sceneProjection: makeProjection(), limit: 12 })
     expect(context.total).toBeLessThanOrEqual(12)
-    expect(context.groups[0].label).toBe('正在写这里')
-    expect(context.groups.flatMap((group) => group.items.map((item) => item.id))).toEqual(expect.arrayContaining(['char_lina', 'place-tax-office', 'rule-1']))
+    expect(context.groups[0]).toMatchObject({ key: 'paragraph', label: '当前文本块', items: [{ id: 'place-tax-office' }] })
+    expect(context.groups.flatMap((group) => group.items.map((item) => item.id))).toEqual(['place-tax-office', 'rule-1'])
     expect(context.groups.flatMap((group) => group.items.map((item) => item.id))).not.toContain('extra-20')
 
     const caretText = extractAuthoringCaretWindow({
@@ -347,7 +349,114 @@ describe('authoring scene rail — current scene index (Task 8)', () => {
     const caretIds = buildAuthoringSettingContext({ worldbook, document: localDocument, caretContext: localCaret }).groups
       .flatMap((group) => group.items.map((item) => item.id))
     expect(caretIds).toContain('char_lina')
-    expect(caretIds).not.toContain('place-tax-office')
+    expect(caretIds).toContain('place-tax-office')
+
+    const clueWorld = { id: 'wb-clue', entries: [
+      { id: 'books', type: 'location', name: '钟表街书屋' },
+      { id: 'well', type: 'location', name: '北坡四号井' },
+      { id: 'school', type: 'organization', name: '圣吉莫教会学校' },
+      { id: 'lina', type: 'character', name: '莉娜' },
+      { id: 'fork', type: 'item', name: '纯银音叉' },
+      { id: 'fire', type: 'event', name: '旧港大火' },
+      { id: 'law', type: 'rule', name: '禁火令' },
+      { id: 'map', type: 'source', name: '码头手册' }
+    ] }
+    const hint = (blocks, anchor = {}) => deriveAuthoringSceneClues({
+      unitId: 'live-unit', sceneBlocks: blocks.map(text => ({ text }))
+    }, clueWorld, { worldbookId: 'wb-clue', ...anchor }).location
+    expect(hint(['他走进钟表街的书屋。'])).toMatchObject({ id: 'books', name: '钟表街书屋', located: true })
+    expect(hint(['老板低头数着书。', '他走进钟表街的书屋。'])).toMatchObject({ distance: 1, id: 'books' })
+    expect(hint(['他想起北坡四号井，也想起钟表街书屋。'])).toBeNull()
+    expect(hint(['他走进书房。'])).toMatchObject({ id: '', name: '书房' })
+    expect(hint(['他走进圣吉莫教会学校。'])).toMatchObject({ id: '', relatedEntryId: 'school', name: '圣吉莫教会学校' })
+    expect(hint(['他走进钟表街的书屋。'], { anchorStatus: 'explicit', location: { id: 'well', name: '北坡四号井' } })).toBeNull()
+    expect(hint(['他走进钟表街的书屋。'], { anchorStatus: 'worldbook-mismatch' })).toBeNull()
+    const allClues = deriveAuthoringSceneClues({
+      unitId: 'live-unit',
+      sceneBlocks: [{ text: '莉娜拿起银音叉，读了码头手册，随后谈起圣吉莫教会学校、旧港大火和禁火令。' }]
+    }, clueWorld, { worldbookId: 'wb-clue' })
+    expect(new Set(allClues.related.map(clue => clue.kind))).toEqual(new Set(['character', 'item', 'event', 'rule', 'organization', 'source']))
+    expect(allClues.location).toBeNull()
+    const sceneLines = { unitId: 'live-unit', sceneBlocks: [
+      { text: '他想起昨日的傍晚，也提到北坡四号井。' },
+      { text: '清晨，莉娜拿起银音叉，走进钟表街的书屋。' }
+    ] }
+    const sceneClues = deriveAuthoringSceneClues(sceneLines, clueWorld, { worldbookId: 'wb-clue' })
+    expect(sceneClues.time).toMatchObject({ name: '清晨' })
+    expect(sceneClues.location).toMatchObject({ name: '钟表街书屋' })
+    expect(sceneClues.people.map(person => person.name)).toEqual(['莉娜'])
+    expect(deriveAuthoringSceneClues(sceneLines, clueWorld, {
+      worldbookId: 'wb-clue', time: { label: '暮时' }, presentCharacters: [{ id: 'lina', name: '莉娜' }]
+    })).toMatchObject({ time: null, people: [] })
+    const projectionWithClues = makeProjection({ time: null, location: null, presentCharacters: [], viewpointCharacter: null, dialogueTarget: null })
+    const clueRail = mount(AuthoringSceneRail, { props: { projection: projectionWithClues, sceneClues } })
+    try {
+      expect(clueRail.get('.scene-rail__status').text()).toBe('钟表街书屋（线索）')
+      expect(clueRail.text()).not.toContain('相关：')
+      await clueRail.get('.scene-rail__toggle').trigger('click')
+      const rows = clueRail.get('.scene-rail__expanded').text()
+      for (const label of ['清晨（线索）', '莉娜（线索）', '钟表街书屋（线索）']) expect(rows).toContain(label)
+      expect(clueRail.find('.scene-rail__status').exists()).toBe(false)
+    } finally { clueRail.unmount() }
+
+    expect(recognizeAuthoringSceneMentions({
+      blocks: [{ text: '他走进圣吉莫教会学校。' }], worldbook: clueWorld
+    })).toEqual([])
+
+
+    const scopedDocument = { content: [
+      { attrs: { unitId: 'previous-scene' }, content: [{ attrs: { nodeId: 'old' }, text: '税务所还开着。' }] },
+      { attrs: { unitId: 'current-scene' }, content: [
+        { attrs: { nodeId: 'one' }, text: '施法之后，北门仍关闭。' },
+        { attrs: { nodeId: 'two' }, text: '艾德加守在灰塔，港口关闭。' },
+        { attrs: { nodeId: 'three' }, text: '背景20发生在后面。' }
+      ] }
+    ] }
+    worldbook.entries.push(
+      { id: 'person', name: '艾德加', type: 'character' },
+      { id: 'gate', name: '北门', type: 'location' },
+      { id: 'tower-a', name: '灰塔', type: 'location' },
+      { id: 'tower-b', name: '灰塔', type: 'organization' },
+      { id: 'port', name: '港口', type: 'location' },
+      { id: 'always', name: '用第一人称', type: 'style', injection: { mode: 'constant' } }
+    )
+    const options = { sceneAnchors: [{ id: 'next', unitId: 'current-scene' }] }
+    const includeEntry = entry => entry.type !== 'character'
+    const idsFor = state => state.groups.flatMap(group => group.items.map(item => item.id))
+    const current = (selection, extra = {}) => buildAuthoringSettingContext({
+      worldbook, document: scopedDocument, includeEntry,
+      caretContext: buildAuthoringCaretContext(scopedDocument, selection, options), ...extra
+    })
+    expect(idsFor(current({ nodeId: 'one', cursorLocalOffset: 0 }))).toEqual(['rule-1', 'gate', 'always'])
+    expect(current({ nodeId: 'two', cursorLocalOffset: 0 }).groups.map(group => group.key)).toEqual(['paragraph', 'nearby', 'ambiguous', 'constraints'])
+    expect(idsFor(current({ nodeId: 'two', cursorLocalOffset: 0 }))).toEqual(['port', 'gate', 'rule-1', 'tower-a', 'tower-b', 'always'])
+    const across = current({ startNodeId: 'one', endNodeId: 'two', selectionLocalStart: 5, selectionLocalEnd: 9, empty: false })
+    expect(idsFor(across)).toEqual(['gate', 'tower-a', 'tower-b', 'always'])
+    const crossScene = { startNodeId: 'old', endNodeId: 'two', selectionLocalStart: 0, selectionLocalEnd: 8, empty: false }
+    expect(buildAuthoringCaretContext(scopedDocument, crossScene)).toMatchObject({ unitId: 'current-scene', nodeId: 'two' })
+    expect(buildAuthoringCaretContext(scopedDocument, { ...crossScene, focusNodeId: 'old' })).toMatchObject({ unitId: 'previous-scene', nodeId: 'old' })
+    expect(buildAuthoringCaretContext(scopedDocument, { nodeId: 'one', hasExplicitPosition: false })).toMatchObject({ unitId: '', blocks: [] })
+    expect(buildAuthoringCaretContext({ ...scopedDocument, revision: 3 }, { nodeId: 'one', documentRevision: 2 })).toMatchObject({ unitId: '', blocks: [] })
+
+    const projected = makeProjection({ activeUnitId: 'current-scene' })
+    const rail = mountRail(projected)
+    const rehearsal = mount(AuthoringRehearsalScene, { props: { projection: projected } })
+    try {
+      expect(rail.attributes('data-current-scene-unit')).toBe('current-scene')
+      expect(rehearsal.attributes('data-current-scene-unit')).toBe('current-scene')
+      const unplaced = makeProjection({ activeUnitId: null, location: null, time: null, presentCharacters: [] })
+      await rail.setProps({ projection: unplaced })
+      await rehearsal.setProps({ projection: unplaced })
+      expect(rail.get('.scene-rail__status').text()).toBe('尚未定位正文')
+      expect(rehearsal.get('summary').text()).toContain('尚未定位正文')
+    } finally { rail.unmount(); rehearsal.unmount() }
+
+    expect(idsFor(current({ nodeId: 'two', cursorLocalOffset: 0 }, {
+      sceneProjection: makeProjection({ activeUnitId: 'previous-scene', worldbookId: 'wb-1' })
+    }))).not.toContain('place-tax-office')
+    expect(current({ nodeId: 'one', cursorLocalOffset: 0 }, {
+      sceneProjection: makeProjection({ activeUnitId: 'current-scene', worldbookId: 'wb-1' })
+    }).groups.find(group => group.key === 'scene')).toMatchObject({ key: 'scene', items: [{ id: 'place-tax-office' }] })
 
     const mentions = buildWritingWorldbookMentions({
       content: [{ attrs: { unitId: 'u1' }, content: [{ attrs: { nodeId: 'n1' }, text: '莉娜走进旧港税务所。' }] }]

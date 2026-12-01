@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, session } from 'electron'
 import { dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createCacheManager } from './cache/cacheManager.mjs'
+import { registerHarness } from './harness/register.mjs'
 import { registerProjectHandlers } from './ipc/registerProjectHandlers.mjs'
 import { createLegacyMigrationService } from './migration/legacyMigrationService.mjs'
 import { createProjectService } from './projects/projectService.mjs'
@@ -71,6 +72,12 @@ app.whenReady().then(async () => {
         !isTrustedApplicationUrl(event.senderFrame?.url)) return
     mainWindow.setTitleBarOverlay({ color: dark ? '#242421' : '#f7f6f3', symbolColor: dark ? '#e4e2dd' : '#292925', height: 48 })
   })
+  ipcMain.handle('pinax:paste-into-editor', event => {
+    if (!mainWindow?.isFocused() || event.senderFrame !== mainWindow.webContents.mainFrame ||
+        !isTrustedApplicationUrl(event.senderFrame.url)) return false
+    event.sender.paste()
+    return true
+  })
   session.defaultSession.setPermissionCheckHandler(() => false)
   session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
   projectService = createProjectService()
@@ -89,6 +96,9 @@ app.whenReady().then(async () => {
   ipcMain.handle(DESKTOP_CHANNELS.COLLABORATION_GET_PUBLIC_CONFIG, event => {
     if (!isTrustedApplicationUrl(event.senderFrame.url)) throw new Error('untrusted-collaboration-config-request')
     return collaborationConfig
+  })
+  registerHarness({ ipcMain, app, dialog, project: projectService,
+    trusted: event => event.senderFrame === mainWindow?.webContents.mainFrame && isTrustedApplicationUrl(event.senderFrame?.url)
   })
   registerProjectHandlers({
     ipcMain,

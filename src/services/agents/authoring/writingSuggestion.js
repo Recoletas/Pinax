@@ -8,7 +8,7 @@ export function extractWritingSuggestionWindow(content, cursorPos, options = {})
   const upstream = Math.max(0, Number(options.upstream) || 900)
   const downstream = Math.max(0, Number(options.downstream) || 180)
   const beforeRaw = text.slice(Math.max(0, safeCursor - upstream), safeCursor)
-  const paragraphBoundary = beforeRaw.lastIndexOf('\n\n')
+  const paragraphBoundary = options.includePreviousParagraphs ? -1 : beforeRaw.lastIndexOf('\n\n')
   const before = paragraphBoundary >= 0 ? beforeRaw.slice(paragraphBoundary + 2) : beforeRaw
   const after = text.slice(safeCursor, safeCursor + downstream)
   return { before, after, contextText: before + after, cursorPos: safeCursor }

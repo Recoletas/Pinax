@@ -17,7 +17,7 @@ const VALID_SECTIONS = new Set(['writing', 'appearance', 'models', 'ai', 'media'
 
 function open(section = 'models', kind = null) {
   worldModelBookId.value = ''
-  if (['text', 'image', 'video'].includes(kind)) modelKind.value = kind
+  if (['text', 'image', 'video', 'assistant'].includes(kind)) modelKind.value = kind
   else if (section === 'ai') modelKind.value = 'text'
   else if (section === 'media') modelKind.value = 'image'
   activeSection.value = ['ai', 'media'].includes(section) ? 'models' : VALID_SECTIONS.has(section) ? section : 'models'

@@ -1,5 +1,5 @@
 <template>
-  <router-link class="book-card" :to="{ name: 'authoring', query: { bookId: book.id } }" :aria-label="tr('打开《{value0}》', { value0: book.title || '未命名书稿' })">
+  <router-link class="book-card" :to="workspaceTo || { name: 'authoring', query: { bookId: book.id } }" :aria-label="tr('打开《{value0}》', { value0: book.title || '未命名书稿' })">
     <div class="book-card__cover" aria-hidden="true">
       <strong>{{ book.title || tr('未命名书稿') }}</strong>
     </div>
@@ -17,7 +17,7 @@ import { tr, uiLocale } from '../../i18n/index.js'
 import { countWritingText } from '../../../shared/writingTextMetrics.js'
 import { getChapterMarkdown } from '../../services/writing/writingDocumentSchema.js'
 import { computed } from 'vue'
-const props = defineProps({ book: { type: Object, required: true } })
+const props = defineProps({ book: { type: Object, required: true }, workspaceTo: { type: Object, default: null } })
 const wordCount = computed(() => (props.book.chapters || []).reduce((sum, chapter) => {
   const count = countWritingText(getChapterMarkdown(chapter), props.book.manuscriptLanguage)
   return sum + (Number.isFinite(count) ? Math.max(0, count) : 0)

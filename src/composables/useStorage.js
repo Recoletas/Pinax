@@ -32,6 +32,7 @@ export const STORAGE_KEYS = {
   WRITING_BLOCK_HISTORY: 'writing_block_history_v1',
   WRITING_RECOVERY_DRAFTS: 'writing_recovery_drafts_v1',
   WRITING_TYPOGRAPHY: 'writing_typography',
+  WRITING_INLINE_SUGGESTIONS: 'writing_inline_suggestions_enabled',
   WRITING_DOCK_PREFERENCES: 'writing_dock_preferences_v1',
   WORKSPACE_EXTENSION_PREFERENCES: 'pinax_workspace_extension_preferences_v1',
   LOCAL_MIRROR_SETTINGS: 'local_mirror_settings_v1',

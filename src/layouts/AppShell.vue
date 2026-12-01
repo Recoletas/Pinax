@@ -12,6 +12,7 @@ import WorkspaceContentGroups from '../components/workbench/WorkspaceContentGrou
 import { builtinWorkspaceRenderers } from '../components/workbench/workspaceBuiltinViews.js'
 import WorkspaceReferenceMenu from '../components/workbench/WorkspaceReferenceMenu.vue'
 import { useWorkspaceProjectActions } from '../composables/useWorkspaceProjectActions.js'
+import { provideGlobalAssistant } from '../composables/useGlobalAssistant.js'
 import { provideComposableWorkspace } from '../composables/useWorkspaceHost.js'
 import { useSettingsPopup } from '../composables/useSettingsPopup'
 import { useTheme } from '../composables/useTheme'
@@ -28,14 +29,17 @@ function selectProjectSurface(surface) {
 }
 const route = useRoute()
 const router = useRouter()
-const contentWorkspace = provideComposableWorkspace(route, { renderers: builtinWorkspaceRenderers, returnToPrimary: async ({ bookId }) => {
-  const { loadWritingBooks } = await import('../services/writing/writingBooksRepository.js')
-  const chapters = loadWritingBooks().find(book => String(book.id) === bookId)?.chapters || []
-  const remembered = contentWorkspace.primaryReturnResource.value
-  const chapterId = chapters.find(chapter => remembered?.bookId === bookId && String(chapter.id) === remembered.id)?.id || chapters[0]?.id
-  const failure = await router.replace({ name: 'authoring', query: { bookId, ...(chapterId ? { chapterId: String(chapterId) } : {}) } })
+const globalAssistant = provideGlobalAssistant({ router })
+const contentWorkspace = provideComposableWorkspace(route, { renderers: builtinWorkspaceRenderers, returnToPrimary: async ({ bookId, resource }) => {
+  const query = resource
+    ? { bookId, [resource.type === 'exploration' ? 'explorationId' : 'chapterId']: resource.id }
+    : { bookId, view: 'workspace' }
+  const failure = await router.replace({ name: 'authoring', query })
+  if (isNavigationFailure(failure) && !isNavigationFailure(failure, NavigationFailureType.duplicated)) return false
   await nextTick()
-  return !isNavigationFailure(failure) || route.name === 'authoring' && route.query.bookId === bookId
+  const primary = contentWorkspace.primaryChapter.value?.resource
+  return route.name === 'authoring' && route.query.bookId === bookId &&
+    (resource ? primary?.id === resource.id && primary?.type === resource.type : !primary && route.query.view === 'workspace')
 }, openChapter: async ({ bookId, id, type }) => {
   const failure = await router.push({ name: 'authoring', query: { bookId, [type === 'exploration' ? 'explorationId' : 'chapterId']: id } })
   if (isNavigationFailure(failure) && !isNavigationFailure(failure, NavigationFailureType.duplicated)) return false
@@ -57,7 +61,7 @@ const contentWorkspace = provideComposableWorkspace(route, { renderers: builtinW
   return contentWorkspace.hide()
 } })
 const projectActions = useWorkspaceProjectActions({ route, router, host: contentWorkspace, onError: message => { projectNavigationError.value = message } })
-const removeContentGuard = router.beforeEach((to, from) => to.fullPath === from.fullPath ? true : contentWorkspace.prepareLeave(to, from))
+const removeContentGuard = router.beforeEach((to, from) => to.fullPath === from.fullPath ? true : !globalAssistant.canLeave() ? false : contentWorkspace.prepareLeave(to, from))
 onBeforeUnmount(removeContentGuard)
 const baseUrl = import.meta.env.BASE_URL
 
@@ -148,8 +152,7 @@ function handleGlobalKeydown(e) {
 
 async function openHome() {
   closeDrawer()
-  if (contentWorkspace.scope.value.bookId) await contentWorkspace.openHome()
-  else if (await contentWorkspace.prepareOpen('main')) { contentWorkspace.hide(); await router.push({ name: 'welcome' }) }
+  await router.push({ name: 'welcome' })
 }
 
 function closeDrawer() {
@@ -181,6 +184,7 @@ onBeforeUnmount(() => {
       <div class="shell-tab-actions">
         <button v-if="(contentWorkspace.activeDirectorySurface.value || route.name === 'authoring' && contentWorkspace.scope.value.bookId || route.name === 'welcome') && contentWorkspace.state.narrow" data-workspace-directory-toggle type="button" :aria-label="tr('目录')" :aria-expanded="contentWorkspace.navigationDirectory.value.expanded.value" @click="contentWorkspace.navigationDirectory.value.toggle()"><WorkbenchIcon name="panel-left" :size="18" /></button>
         <WorkspaceReferenceMenu />
+        <button type="button" data-test="global-assistant-entry" :aria-label="tr('助手')" :title="tr('助手')" :aria-pressed="route.name === 'assistant'" @click="globalAssistant.open(route.query.bookId || '')"><WorkbenchIcon name="assistant" :size="18" /></button>
         <button v-for="task in contentWorkspace.taskSummaries.value.filter(task => !String(task.viewId).startsWith('assistant:'))" :key="task.viewId" class="shell-assistant-task" type="button" :aria-label="tr(task.label)" :title="tr(task.label)" @click="task.open?.()"><WorkbenchIcon :name="task.icon || 'film'" :size="16" /><span>{{ tr(task.label) }}</span></button>
         <button v-if="contentWorkspace.state.hidden && contentWorkspace.activeView.value" type="button" :aria-label="tr('返回已打开内容')" :title="tr('返回已打开内容')" @click="contentWorkspace.activate(contentWorkspace.state.activeId)"><WorkbenchIcon name="columns" :size="18" /></button>
         <button v-if="contentWorkspace.assistantSummary.value" class="shell-assistant-task" type="button" :aria-label="tr(contentWorkspace.assistantSummary.value.label)" :title="tr(contentWorkspace.assistantSummary.value.label)" @click="contentWorkspace.assistantSummary.value.open()"><WorkbenchIcon name="message-square" :size="16" /><span>{{ tr(contentWorkspace.assistantSummary.value.label) }}</span></button>

@@ -16,7 +16,7 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'pinax-mcp-conformance-'))
 const projectRoot = path.join(temp, '项目')
 const appData = path.join(temp, 'appdata')
 const results = []
-const EXPECTED_TOOL_COUNT = 20
+const EXPECTED_TOOL_COUNT = 21
 function check(name, ok, detail = '') {
   results.push({ name, ok: Boolean(ok), detail: String(detail).slice(0, 600) })
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ` — ${String(detail).slice(0, 240)}` : ''}`)
@@ -125,7 +125,7 @@ async function checkStdio() {
       const annotations = tool.annotations || {}
       return ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint'].every((key) => annotations[key] === undefined || typeof annotations[key] === 'boolean')
     }))
-    const writeTools = ['pinax_chapter_write', 'pinax_project_init', 'pinax_rule_write', 'pinax_worldbook_write', 'pinax_chapter_import', 'pinax_project_import', 'pinax_project_index', 'pinax_project_catalog']
+    const writeTools = ['pinax_chapter_review_submit', 'pinax_chapter_write', 'pinax_project_init', 'pinax_rule_write', 'pinax_worldbook_write', 'pinax_chapter_import', 'pinax_project_import', 'pinax_project_index', 'pinax_project_catalog']
     check('写类工具 readOnlyHint=false', tools.filter((tool) => writeTools.includes(tool.name)).every((tool) => tool.annotations?.readOnlyHint === false), tools.filter((tool) => writeTools.includes(tool.name)).map((tool) => `${tool.name}:${tool.annotations?.readOnlyHint}`).join(','))
     check('只读工具 readOnlyHint=true', tools.filter((tool) => !writeTools.includes(tool.name)).every((tool) => tool.annotations?.readOnlyHint === true), tools.filter((tool) => !writeTools.includes(tool.name) && tool.annotations?.readOnlyHint !== true).map((tool) => tool.name).join(','))
 

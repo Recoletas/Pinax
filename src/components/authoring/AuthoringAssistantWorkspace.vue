@@ -11,6 +11,7 @@
           ref="knowledgeRef"
           :project-id="projectId"
           :project-title="projectTitle"
+          :chapter-id="chapterId"
           :document-title="documentTitle"
           :expanded="expanded"
           :empty-book="emptyBook"
@@ -74,6 +75,7 @@ const props = defineProps({
   reviewWorkflow: { type: Object, default: null },
   projectTitle: { type: String, default: '' },
   documentTitle: { type: String, default: '' },
+  chapterId: String,
   projectId: { type: String, default: '' },
   emptyBook: Boolean,
   expanded: Boolean,
@@ -141,6 +143,8 @@ function openOriginal() {
   if (!preview.value || preview.value.projectId !== props.projectId) return
   emit('open-evidence', preview.value)
 }
+
+defineExpose({ focusDraft: () => knowledgeRef.value?.focusDraft() })
 
 function authorityLabel(authority) {
   return ({ manuscript: '正文', worldbook: '世界设定', outline: '大纲意图', history: '历史', scene: '当前', memory: '相关记忆', suggestion: '速记' })[authority] || '项目资料'

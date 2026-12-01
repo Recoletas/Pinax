@@ -6,6 +6,7 @@ import { pipeline } from 'node:stream/promises'
 import { DESKTOP_ERROR_CODES, validateRelativeProjectPath } from '../../shared/desktopProjectContract.js'
 import { checkDatabaseIntegrity, closeProjectDatabase, openProjectDatabase, snapshotProjectDatabase } from './projectDatabase.mjs'
 import { readProjectText } from './projectFiles.mjs'
+import { resolveProjectPath } from './projectPaths.mjs'
 import { readProjectManifest } from './projectManifest.mjs'
 import { syncDirectory } from './fsDurability.mjs'
 
@@ -40,7 +41,7 @@ export async function createManagedBackup(project, deps = {}) {
     }
     await mkdir(staging)
     ownsStaging = true
-    const sourceFiles = await collectBackupFiles(source)
+    const sourceFiles = await collectBackupFiles(source, project.database)
     const files = []
     for (const relativePath of sourceFiles) {
       const from = join(source, ...relativePath.split('/'))
@@ -89,7 +90,7 @@ export async function createManagedBackup(project, deps = {}) {
   }
 }
 
-async function collectBackupFiles(root) {
+async function collectBackupFiles(root, database) {
   const required = ['.pinax/project.json', '.pinax/project.sqlite']
   const files = []
   for (const relativePath of required) {
@@ -100,6 +101,12 @@ async function collectBackupFiles(root) {
   }
   await collectTree(root, 'manuscript', files, (path) => extname(path).toLowerCase() === '.txt')
   await collectTree(root, 'reference', files, (path) => extname(path).toLowerCase() === '.txt')
+  for (const item of database.listTextItems()) {
+    if (!item.relativePath.includes('/')) {
+      await resolveProjectPath(root, item.relativePath)
+      files.push(item.relativePath)
+    }
+  }
   await collectTree(root, 'assets', files, (path) => ACCEPTED_ASSET_EXTENSIONS.has(extname(path).toLowerCase()))
   return [...new Set(files)].sort()
 }

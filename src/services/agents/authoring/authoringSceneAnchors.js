@@ -177,7 +177,7 @@ export function removeSceneAnchor({ anchors, unitId, expectedDocumentRevision, l
 // - move：unitId 不变，无需改写。
 export function reconcileSceneAnchorsForUnitTransition({ anchors, transition }) {
   const type = transition?.type
-  if (type === 'move') {
+  if (type === 'move' || type === 'join-paragraphs') {
     return { ok: true, anchors: normalizeSceneAnchors(anchors) }
   }
   const current = normalizeSceneAnchors(anchors)
@@ -210,10 +210,10 @@ export function reconcileSceneAnchorsForUnitTransition({ anchors, transition }) 
     return { ok: true, anchors: nextAnchors }
   }
 
-  if (type === 'delete') {
-    const removedUnitId = stableString(transition.removedUnitId)
+  if (type === 'delete' || type === 'delete-range') {
+    const removedUnitIds = new Set((transition.removedUnitIds || [transition.removedUnitId]).map(stableString).filter(Boolean))
     const nextAnchors = current.map((anchor) => (
-      anchor.unitId === removedUnitId
+      removedUnitIds.has(anchor.unitId)
         ? { ...anchor, status: 'stale', staleReason: 'unit-deleted' }
         : anchor
     ))

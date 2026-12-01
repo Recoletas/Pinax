@@ -3,14 +3,20 @@ import { sceneTimeLabel } from '../../services/agents/authoring/authoringSceneAn
 import { ref, watch, computed } from 'vue'
 import { tr } from '../../i18n/index.js'
 import WorkbenchIcon from '../workbench/WorkbenchIcon.vue'
-const props = defineProps({ projection: { type: Object, default: () => ({}) }, detailOpen: Boolean, recognitionPending: Boolean })
+const props = defineProps({ projection: { type: Object, default: () => ({}) }, sceneClues: { type: Object, default: null }, detailOpen: Boolean, recognitionPending: Boolean })
 const expanded = ref(false)
 const people = computed(() => (props.projection.presentCharacters || []).map(person => person.name).filter(Boolean).join('、'))
+function clueLabel(name) { return name ? tr('{name}（线索）', { name }) : '' }
+const summary = computed(() => [
+  props.projection.location?.name || clueLabel(props.sceneClues?.location?.name),
+  sceneTimeLabel(props.projection.time, tr('故事序号')) || clueLabel(props.sceneClues?.time?.name),
+  people.value || clueLabel((props.sceneClues?.people || []).map(person => person.name).join('、'))
+].filter(Boolean).join(' · ') || tr(props.projection.activeUnitId ? '设置地点、时间和在场人物' : '尚未定位正文'))
 watch(() => [props.detailOpen, props.recognitionPending], ([detail, pending], previous = []) => { if (detail || pending) expanded.value = true; else if (previous.some(Boolean)) expanded.value = false }, { immediate: true })
 </script>
 <template>
-  <details class="rehearsal-current-scene" :open="expanded" data-test="rehearsal-current-scene" @toggle="expanded = $event.currentTarget.open">
-    <summary><span><strong>{{ tr('当前') }}</strong><span class="rehearsal-current-scene__summary">{{ [projection.location?.name, sceneTimeLabel(projection.time, tr('故事序号')), people].filter(Boolean).join(' · ') || tr('设置地点、时间和在场人物') }}</span></span><WorkbenchIcon name="chevron-down" :size="15" /></summary>
+  <details class="rehearsal-current-scene" :open="expanded" data-test="rehearsal-current-scene" :data-current-scene-unit="projection.activeUnitId || undefined" @toggle="expanded = $event.currentTarget.open">
+    <summary><span><strong>{{ tr('当前') }}</strong><span class="rehearsal-current-scene__summary">{{ summary }}</span></span><WorkbenchIcon name="chevron-down" :size="15" /></summary>
     <div class="rehearsal-current-scene__content"><slot /></div>
   </details>
 </template>

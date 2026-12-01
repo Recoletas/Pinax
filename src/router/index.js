@@ -22,6 +22,12 @@ const DocsPage = () => import('../pages/DocsPage.vue')
 
 const workbenchChildren = [
   {
+    path: 'assistant',
+    name: 'assistant',
+    component: () => import('../pages/GlobalAssistant.vue'),
+    meta: { title: '助手', hideGlobalMemory: true }
+  },
+  {
     path: 'docs/:chapterId?',
     name: 'docs',
     component: DocsPage,

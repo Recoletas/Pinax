@@ -202,6 +202,47 @@ function splitUnitTransaction(state, dispatch, idFactory = makeId) {
   return true
 }
 
+function combinedOriginRefs(left, right) {
+  return [...(left.attrs.originRefs || []), ...(right.attrs.originRefs || [])]
+    .filter((ref, index, refs) => refs.findIndex(item => JSON.stringify(item) === JSON.stringify(ref)) === index)
+}
+
+// Remove exactly the break between two prose paragraphs, even when the
+// document groups them into different writing units. Leave all later
+// paragraphs in their original unit with its scene and annotation identity.
+export function joinParagraphsAtUnitBoundary(view, backward) {
+  const { state } = view
+  const caret = state.selection.$cursor
+  if (!view.editable || caret?.depth !== 2 || caret.parent.type.name !== 'paragraph'
+    || caret.node(1).type.name !== 'writingUnit'
+    || caret.parentOffset !== (backward ? 0 : caret.parent.content.size)
+    || caret.index(1) !== (backward ? 0 : caret.node(1).childCount - 1)) return false
+
+  const boundary = backward ? caret.before(1) : caret.after(1)
+  const { nodeBefore: left, nodeAfter: right } = state.doc.resolve(boundary)
+  const before = left?.lastChild
+  const after = right?.firstChild
+  if (before?.type.name !== 'paragraph' || after?.type.name !== 'paragraph') return false
+
+  const removeUnit = right.childCount === 1
+  const seam = boundary - 2
+  const tr = state.tr
+  if (removeUnit) tr.delete(boundary, boundary + right.nodeSize)
+  else tr.delete(boundary + 1, boundary + 1 + after.nodeSize)
+  tr.insert(seam, after.content)
+  tr.setNodeMarkup(boundary - left.nodeSize, undefined, {
+    ...left.attrs,
+    originRefs: combinedOriginRefs(left, right),
+    unitRevision: Number(left.attrs.unitRevision || 0) + 1
+  })
+  const transition = createTransition(removeUnit ? 'merge' : 'join-paragraphs', left.attrs.unitId, null,
+    removeUnit ? right.attrs.unitId : null, [tr.doc.child(caret.index(0) - (backward ? 1 : 0))])
+  transition.joinedNode = { from: after.attrs.nodeId, to: before.attrs.nodeId, offset: before.content.size }
+  tr.setMeta('writingUnitTransition', transition)
+  dispatchStructuralTransaction(view.dispatch.bind(view), tr, seam)
+  return true
+}
+
 function mergeUnitTransaction(state, dispatch, direction = 'previous') {
   if (!state.selection.empty) return false
   const current = currentUnit(state)
@@ -214,8 +255,7 @@ function mergeUnitTransaction(state, dispatch, direction = 'previous') {
   const merged = unitFrom(left, {
     ...left.attrs,
     unitRevision: Math.max(Number(left.attrs?.unitRevision || 0), Number(right.attrs?.unitRevision || 0)) + 1,
-    originRefs: [...(left.attrs?.originRefs || []), ...(right.attrs?.originRefs || [])]
-      .filter((ref, index, refs) => refs.findIndex((item) => JSON.stringify(item) === JSON.stringify(ref)) === index)
+    originRefs: combinedOriginRefs(left, right)
   }, left.content.content.concat(right.content.content))
   const from = Math.min(current.unitPos, neighbor.pos)
   const to = Math.max(current.unitPos + current.node.nodeSize, neighbor.pos + neighbor.node.nodeSize)

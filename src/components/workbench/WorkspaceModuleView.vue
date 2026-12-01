@@ -37,8 +37,7 @@ async function navigate(target, replace = false) {
       if (!failure || router.currentRoute.value.fullPath === router.resolve(target).fullPath) host.hide()
       return failure
     }
-    if (!host.openResource({ type, bookId: props.resource.bookId, worldbookId: props.resource.worldbookId, pageId: target.query?.pageId || '', panelId: target.query?.panelId || '', assetId: target.query?.assetId || '', workspace: target.query?.workspace || '', entryId: target.query?.entryId || '', placeId: target.query?.placeId || '', historyNodeId: target.query?.historyNodeId || '', sessionId: target.query?.sessionId || '', messageId: target.query?.messageId || '' })) throw Error('工作台暂时无法打开')
-    host.move(true)
+    if (!await host.openAt({ type, bookId: props.resource.bookId, worldbookId: props.resource.worldbookId, pageId: target.query?.pageId || '', panelId: target.query?.panelId || '', assetId: target.query?.assetId || '', workspace: target.query?.workspace || '', entryId: target.query?.entryId || '', placeId: target.query?.placeId || '', historyNodeId: target.query?.historyNodeId || '', sessionId: target.query?.sessionId || '', messageId: target.query?.messageId || '' }, 'main')) throw Error(host.state.notice || '工作台暂时无法打开')
     return undefined
   }
   return replace ? router.replace(target) : router.push(target)

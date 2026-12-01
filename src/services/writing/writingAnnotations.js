@@ -585,6 +585,11 @@ function applySplitTransitionToRange(annotation, document, splitNode) {
   }
   const mappedStart = mapPoint(range.start, 'start')
   const mappedEnd = mapPoint(range.end, 'end')
+  return relocateTransitionRange(annotation, document, mappedStart, mappedEnd, 'split-offset')
+}
+
+function relocateTransitionRange(annotation, document, mappedStart, mappedEnd, resolution) {
+  const range = annotation.range
   if (!mappedStart || !mappedEnd) {
     return { ...annotation, status: 'orphaned', resolution: 'range-missing-node', updatedAt: now() }
   }
@@ -636,13 +641,35 @@ function applySplitTransitionToRange(annotation, document, splitNode) {
       ...(endSelector ? { endSelector } : {})
     },
     status: annotation.status === 'resolved' ? 'resolved' : 'open',
-    resolution: 'split-offset',
+    resolution,
     updatedAt: now()
   }
 }
 
 function applyTransition(annotation, document, transition) {
   const nodeId = annotation.target.nodeId
+  const joined = transition?.joinedNode
+  if (joined?.from && joined.to) {
+    const range = annotation.range
+    if (range && [range.start.nodeId, range.end.nodeId, ...range.nodeIds].includes(joined.from)) {
+      const endpoint = point => ({
+        location: findNode(document, point.nodeId === joined.from ? joined.to : point.nodeId),
+        offset: point.offset + (point.nodeId === joined.from ? joined.offset : 0)
+      })
+      const start = endpoint(range.start), end = endpoint(range.end)
+      return relocateTransitionRange(annotation, document, start.location && start, end.location && end, 'join-offset')
+    }
+    if (nodeId === joined.from) {
+      const location = findNode(document, joined.to)
+      if (location) {
+        const start = joined.offset + annotation.target.start
+        const end = joined.offset + annotation.target.end
+        return { ...annotation, target: { ...pointFromLocation(location, start), start, end },
+          selector: createWritingSelector({ text: location.text.slice(start, end), start, end, fullText: location.text }),
+          resolution: 'join-offset', updatedAt: now() }
+      }
+    }
+  }
   if (['clear', 'replace-all'].includes(String(transition?.type || ''))) {
     const affectedUnitIds = new Set([
       ...(Array.isArray(transition?.affectedUnitIds) ? transition.affectedUnitIds : []),
@@ -730,6 +757,7 @@ function applyTransition(annotation, document, transition) {
 export function reconcileWritingAnnotations(annotations, document, chapterId = null, previousDocument = null, transition = null) {
   return normalizeWritingAnnotations(annotations, chapterId, previousDocument).map((annotation) => {
     const transitioned = applyTransition(annotation, document, transition)
+    if (transition?.joinedNode && transitioned !== annotation && transitioned.resolution === 'join-offset') return transitioned
     if ([
       'split-offset',
       'split-boundary',

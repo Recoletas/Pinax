@@ -1,3 +1,4 @@
+import { reviewTools } from './tools/reviewTools.js'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import {
   CallToolRequestSchema,
@@ -17,7 +18,7 @@ import { knowledgeTools } from './tools/knowledgeTools.js'
 import { catalogTools } from './tools/catalogTools.js'
 
 export const MCP_SERVER_NAME = 'pinax-local'
-export const MCP_SERVER_VERSION = '0.6.0'
+export const MCP_SERVER_VERSION = '0.7.0'
 
 export const tools = [
   ...projectTools,
@@ -27,11 +28,15 @@ export const tools = [
   ...agentTools,
   ...expertTools,
   ...writeTools,
+  ...reviewTools,
   ...importTools,
   ...knowledgeTools,
   ...catalogTools
 ]
-const toolsByName = new Map(tools.map((tool) => [tool.name, tool]))
+const reviewOnlyTools = tools.filter(tool =>
+  tool.name === 'pinax_chapter_review_submit' ||
+  (tool.annotations.readOnlyHint && /^(pinax_project_(list|open|context)|pinax_(chapter|worldbook)_(list|read)|pinax_outline_read)$/.test(tool.name))
+)
 
 const INSTRUCTIONS = [
   'Pinax 本地 MCP：只服务本地项目文件夹（含 .pinax/project.json）。',
@@ -125,13 +130,15 @@ function textResult(payload, isError = false) {
   }
 }
 
-export function createPinaxMcpServer({ name = MCP_SERVER_NAME, version = MCP_SERVER_VERSION, advisorBaseUrl } = {}) {
+export function createPinaxMcpServer({ name = MCP_SERVER_NAME, version = MCP_SERVER_VERSION, advisorBaseUrl, reviewOnly = false } = {}) {
+  const available = reviewOnly ? reviewOnlyTools : tools
+  const toolsByName = new Map(available.map(tool => [tool.name, tool]))
   const server = new Server(
     { name, version },
-    { capabilities: { tools: {} }, instructions: INSTRUCTIONS }
+    { capabilities: { tools: {} }, instructions: reviewOnly ? '读取已指定的作品、章节和设定，以章节 contentHash 提交核对报告。' : INSTRUCTIONS }
   )
 
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: tools.map(publicTool) }))
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: available.map(publicTool) }))
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const tool = toolsByName.get(request.params?.name)

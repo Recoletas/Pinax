@@ -37,19 +37,37 @@ export function workspaceResourceKey(resource) {
   return ref ? JSON.stringify([ref.type, ref.bookId, isWorkspaceModule(ref.type) || ['chapter', 'exploration', 'asset', 'comic', 'video'].includes(ref.type) ? '' : ref.worldbookId, ref.id, ref.type === 'video' ? ref.versionId || '' : '']) : ''
 }
 
+// The main tab strip has one manuscript and one settings tab per workspace.
+export function mainTabKind(type) {
+  if (type === 'chapter') return 'chapter'
+  if (['entry', 'settings-editor', 'entries-editor'].includes(type)) return 'settings'
+  return ''
+}
+
 export function normalizeWorkspaceLayout(value, scope) {
   if (value?.version !== 1 || !Array.isArray(value.views)) return null
   const seen = new Set()
   const seenInstances = new Set()
-  const views = value.views.slice(0, WORKSPACE_VIEW_LIMIT).flatMap(raw => {
+  const restored = value.views.slice(0, WORKSPACE_VIEW_LIMIT).flatMap(raw => {
     const resource = normalizeWorkspaceResource(raw?.resource)
-    if (!resource || (scope.bookId ? resource.bookId !== scope.bookId : resource.bookId || resource.worldbookId !== scope.worldbookId)) return []
+    if (!resource || resource.type === 'home' || (scope.bookId ? resource.bookId !== scope.bookId : resource.bookId || resource.worldbookId !== scope.worldbookId)) return []
     const key = workspaceResourceKey(resource)
     const id = typeof raw.id === 'string' && raw.id.length <= 4096 && raw.id ? raw.id : key
     if (seen.has(key) || seenInstances.has(id)) return []
     seen.add(key)
     seenInstances.add(id)
-    return [{ id, resource, pinned: Boolean(raw.pinned), group: raw.group === 'main' || id === value.mainModuleId || (value.expanded && id === value.activeId) ? 'main' : 'side' }]
+    return [{ id, resource, ...(typeof raw.title === 'string' && raw.title ? { title: raw.title.slice(0, 240) } : {}), pinned: Boolean(raw.pinned), group: raw.group === 'main' || id === value.mainModuleId || (value.expanded && id === value.activeId) ? 'main' : 'side' }]
+  })
+  const retained = new Map()
+  for (const view of restored) {
+    const kind = view.group === 'main' && mainTabKind(view.resource.type)
+    if (!kind) continue
+    const previous = retained.get(kind)
+    if (!previous || view.id === value.mainModuleId || (previous.id !== value.mainModuleId && previous.id !== value.activeId)) retained.set(kind, view)
+  }
+  const views = restored.filter(view => {
+    const kind = view.group === 'main' && mainTabKind(view.resource.type)
+    return !kind || retained.get(kind) === view
   })
   const mainModuleId = views.find(view => view.group === 'main' && view.id === (value.mainModuleId || (value.expanded ? value.activeId : '')))?.id || views.find(view => view.group === 'main')?.id || ''
   const sideActiveId = views.find(view => view.group === 'side' && view.id === (value.sideActiveId || value.activeId))?.id || views.find(view => view.group === 'side')?.id || ''

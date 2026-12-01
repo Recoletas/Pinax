@@ -13,10 +13,27 @@ import { persistAssistantEdits, withAssistantJournalLock } from '../../storage/a
 import { getItem, STORAGE_KEYS } from '../../../composables/useStorage.js'
 import { buildAssistantWorkspaceItems } from './assistantWorkspaceContext.js'
 import { createStoryAgentEngine } from './agentEngine.js'
-import { getChapterMarkdown } from '../../writing/writingDocumentSchema.js'
+import { getChapterMarkdown, getWritingBlockAtPosition, getWritingDocumentNodes } from '../../writing/writingDocumentSchema.js'
 import { resolveAssistantEditReview } from '../authoring/assistantEditReviewState.js'
 
-export function createAuthoringStoryAgent({ projectId, getBook, getChapter, getWorldbook, readWorldbookSnapshot, getLiveText, getLiveDocument, getSelection, getNotes, getOutline, persistCurrent, readBooks, saveBooks, publishBooks, protectCurrent, protectChanges, observeAdoption, publishWorldbook, publishRepository, generateNarrative } = {}) {
+import { locateAssistantChapterEdit } from '../authoring/assistantChangeDiff.js'
+
+export function refreshAssistantChapterAnchors(proposal, book, selectedChanges) {
+  const selected = new Set(selectedChanges.map(change => change.changeId))
+  const changes = proposal.changes.map(change => {
+    if (!selected.has(change.changeId) || change.kind !== 'chapter' || change.field !== 'content' || !change.anchor?.nodeId) return change
+    const chapter = book.chapters?.find(item => String(item.id) === change.targetId)
+    const document = chapter?.editorDocument
+    if (!document || getWritingDocumentNodes(document).some(({ node }) => node.attrs.nodeId === change.anchor.nodeId)) return change
+    const location = locateAssistantChapterEdit(getChapterMarkdown(chapter), change)
+    if (location < 0) return change
+    const block = getWritingBlockAtPosition(document, location)
+    return { ...change, anchor: { ...change.anchor, nodeId: block?.nodeId || '', unitId: block?.unitId || '' } }
+  })
+  return { ...proposal, changes }
+}
+
+export function createAuthoringStoryAgent({ projectId, getBook, getChapter, getWorldbook, readWorldbookSnapshot, getLiveText, getLiveDocument, getSelection, getNotes, getOutline, persistCurrent, readBooks, saveBooks, publishBooks, readDesktopAssistantChapter, persistDesktopAssistantEdit, protectCurrent, protectChanges, observeAdoption, publishWorldbook, publishRepository, generateNarrative } = {}) {
   let bridge
   let currentPermission = null
   let permissionEpoch = 0
@@ -110,9 +127,17 @@ export function createAuthoringStoryAgent({ projectId, getBook, getChapter, getW
       const previous = currentPermission; currentPermission = null
       if (previous) void requestAssistantPolicy('revoke', previous).catch(() => {})
     },
-    canUndoProposal(proposal) {
-      const last = [...(proposal?.receipt?.changes || [])].reverse().find(change => change.kind === 'chapter' && change.targetId === String(getChapter?.()?.id) && change.field === 'content')
-      return Boolean(last && String(getLiveText?.() || '') === last.applied)
+    chapterUndoTarget(proposal) {
+      const destination = this.destination()
+      if (!destination.chapterId || destination.bookId !== proposal?.bookId) return null
+      const receipts = (proposal.receipt?.changes || []).filter(change =>
+        change.kind === 'chapter' && change.field === 'content' && change.targetId === destination.chapterId)
+      const last = receipts.at(-1)
+      if (!last || String(getLiveText?.() || '') !== last.applied) return null
+      return {
+        adoptedAt: last.adoptedAt || proposal.receipt.adoptedAt || 0,
+        changeIds: last.adoptionId ? receipts.filter(change => change.adoptionId === last.adoptionId).map(change => change.changeId) : [last.changeId]
+      }
     },
     destination: () => ({ bookId: String(getBook?.()?.id || ''), chapterId: String(getChapter?.()?.id || '') }),
     async enrichPrepared(prepared, { text, signal }) {
@@ -133,6 +158,38 @@ export function createAuthoringStoryAgent({ projectId, getBook, getChapter, getW
       prepared.writingReferences = sources.filter(source => source.pinned || source.score > 0)
       prepared.index.byDomain.world = [...prepared.index.byDomain.world.filter(item => item.type !== 'source').slice(0, 96), ...sources]
       return prepared
+    },
+    captureDesktopEdit(bookId, chapterId, preference, sessionId) {
+      const book = getBook?.()
+      if (String(book?.id || '') !== bookId || this.destination().chapterId !== chapterId) throw new Error('正文或作品已切换。')
+      const snapshot = JSON.parse(JSON.stringify(book))
+      const target = snapshot.chapters.find(item => String(item.id) === chapterId)
+      if (!target) throw new Error('当前章节已不存在。')
+      const liveText = getLiveText?.()
+      if (typeof liveText === 'string') {
+        target.content = liveText
+        target.editorDocument = getLiveDocument?.() || null
+      }
+      return {
+        bookId, chapterId,
+        permission: normalizeAssistantPermission(preference, { bookId, chapterId, sessionId }),
+        editBaseline: { book: snapshot, worldbook: null }
+      }
+    },
+    async prepareDesktopProposal(changes, prepared, runId) {
+      if (this.destination().bookId !== prepared.bookId) throw new Error('作品已切换。')
+      assertAssistantPermission(prepared.permission, changes, prepared.bookId)
+      const chapters = prepared.editBaseline.book.chapters
+      for (const chapterId of new Set(changes.map(change => change.targetId))) {
+        if (chapterId === prepared.chapterId || chapterId === this.destination().chapterId) continue
+        const index = chapters.findIndex(chapter => String(chapter.id) === chapterId)
+        const chapter = index >= 0 && readDesktopAssistantChapter?.(prepared.bookId, chapterId)
+        if (!chapter) throw new Error('未能载入待修改的原稿章节。')
+        chapters[index] = chapter
+      }
+      const { prepareLocatedDesktopEdits } = await import('./assistantEditTransaction.js')
+      const proposal = prepareLocatedDesktopEdits(changes, { ...prepared.editBaseline, runId })
+      return { ...proposal, permission: prepared.permission }
     },
     async prepareProposal(input, prepared, runId) {
       const { prepareAssistantProposal } = await import('./assistantEditTransaction.js')
@@ -208,11 +265,18 @@ export function createAuthoringStoryAgent({ projectId, getBook, getChapter, getW
         const linked = targetBook.worldbookId && (readWorldbookSnapshot ? readWorldbookSnapshot(targetBook.worldbookId) : getWorldbook?.())
         const target = { book: targetBook, worldbook: linked && String(linked.id) === String(targetBook.worldbookId) ? linked : null }
         if (resolveConflicts) executionProposal = resolveConflicts(executionProposal, acknowledge.resolutions, target, changeIds)
+        if (!undo) executionProposal = refreshAssistantChapterAnchors(executionProposal, targetBook, selectedChanges)
         const result = applyAssistantProposal(executionProposal, { ...target, undo, discard, changeIds })
         const nextBooks = latest.map(item => String(item.id) === proposal.bookId ? result.book : item)
         const usesWorldbook = (undo ? selectedChanges : result.changes).some(change => change.kind === 'worldbook')
         const undoneIds = new Set(selectedChanges.map(change => change.changeId))
-        const receipt = { proposalId: proposal.id, changes: undo ? (proposal.receipt?.changes || []).filter(change => !undoneIds.has(change.changeId)) : [...(proposal.receipt?.changes || []), ...result.changes], createdWorldbook: result.createdWorldbook || proposal.receipt?.createdWorldbook, worldbookId: result.book.worldbookId, adoptedAt: undo ? proposal.receipt.adoptedAt : Date.now() }
+        const adoptedAt = Date.now()
+        const adoptionId = undo ? '' : globalThis.crypto.randomUUID()
+        const receiptChanges = undo
+          ? (proposal.receipt.changes || []).filter(change => !undoneIds.has(change.changeId))
+          : [...(proposal.receipt?.changes || []), ...result.changes.map(change => ({ ...change, adoptionId, adoptedAt }))]
+        const receipt = { proposalId: proposal.id, changes: receiptChanges, createdWorldbook: result.createdWorldbook || proposal.receipt?.createdWorldbook,
+          worldbookId: result.book.worldbookId, adoptedAt: undo ? proposal.receipt.adoptedAt : adoptedAt }
         const reviewedTargets = (savedReceipt?.reviewedTargets || proposal.reviewedTargets || []).filter(key => !result.changes.some(change => key === `${change.kind}:${change.targetId}`))
         const nextProposal = { ...executionProposal, changes: result.proposalChanges, status: result.status, receipt, reviewedTargets }
         const writesBook = selectedChanges.some(change => ['chapter', 'outline'].includes(change.kind)) || String(result.book.worldbookId || '') !== String(targetBook.worldbookId || '')
@@ -227,11 +291,15 @@ export function createAuthoringStoryAgent({ projectId, getBook, getChapter, getW
         }
         writes.push({ key: `assistant_edit_receipt:${proposal.id}`, after: nextProposal })
         if (!undo && protectChanges?.(result.protectionSnapshots, proposal.id) === false) return { ok: false, error: '修改前的版本未能保存，建议已保留。' }
-        persistAssistantEdits(writes, proposal.id)
+        const commit = () => persistAssistantEdits(writes, proposal.id)
+        if (proposal.desktopManuscript && writesBook) {
+          if (!persistDesktopAssistantEdit) throw new Error('原稿写入通道不可用，修改建议已保留。')
+          persistDesktopAssistantEdit(targetBook, result.book, selectedChanges, commit)
+        } else commit()
         Object.assign(proposal, nextProposal)
         if (writesBook) {
           publishRepository?.(nextBooks)
-          publishBooks(nextBooks, this.destination().chapterId || result.changes.find(change => change.kind === 'chapter' && change.created)?.targetId || '')
+          publishBooks(nextBooks, this.destination().chapterId || result.changes.find(change => change.kind === 'chapter' && change.created)?.targetId || '', { preserveViewport: proposal.desktopManuscript })
         }
         if (usesWorldbook) publishWorldbook?.(result.worldbook)
         return { ok: true, receipt, status: proposal.status }

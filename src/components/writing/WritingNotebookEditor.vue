@@ -7,8 +7,10 @@
     aria-label="实时 Markdown 写作编辑器"
     @compositionstart.capture="handleCompositionStart"
     @compositionend.capture="handleCompositionEnd"
+    @copy.capture="handleClipboardCopy"
+    @cut.capture="handleClipboardCopy"
     @paste.capture="handlePaste"
-    @beforeinput.capture="handleDestructiveBeforeInput"
+    @beforeinput.capture="handleNotebookBeforeInput"
     @keydown.capture="handleNotebookHistoryKeydown"
   >
     <EditorContent
@@ -18,6 +20,9 @@
       class="writing-notebook-editor__surface"
       @contextmenu="handleContextMenu"
     />
+
+    <WritingMentionPreview v-if="worldbookMentions.length" :surface="notebookRoot" :entries="worldbookEntries"
+      :mentions="worldbookMentions" @open="emit('worldbook-mention-click', $event)" />
 
     <div
       v-if="currentLineOverlay.visible"
@@ -127,6 +132,7 @@
 </template>
 
 <script setup>
+import WritingMentionPreview from './WritingMentionPreview.vue'
 import { tr, uiLocale } from '../../i18n/index.js'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
@@ -134,11 +140,13 @@ import { useWritingTypographyStore } from '../../stores/writingTypographyStore.j
 import StarterKit from '@tiptap/starter-kit'
 import { UniqueID } from '@tiptap/extension-unique-id'
 import { Extension, getMarkRange } from '@tiptap/core'
-import { Fragment, Slice } from '@tiptap/pm/model'
+import { marked } from 'marked'
+import { DOMParser as ProseMirrorDOMParser, Fragment, Slice } from '@tiptap/pm/model'
 import { createAssistantEditDecorations, assistantEditDecorationKey } from '../../services/writing/assistantEditDecorations.js'
 import { AllSelection, NodeSelection, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { closeHistory, isHistoryTransaction, redoNoScroll, undoNoScroll } from '@tiptap/pm/history'
+import { AddMarkStep, RemoveMarkStep } from '@tiptap/pm/transform'
 import {
   Heading2,
   ChevronRight,
@@ -162,6 +170,7 @@ import {
 } from '../../services/writing/writingAuthoringTurnImport.js'
 import {
   MediaReferenceNode,
+  joinParagraphsAtUnitBoundary,
   WritingDocumentNode,
   WritingNodeAttributes,
   WritingUnitNode
@@ -170,7 +179,6 @@ import { normalizeParagraphsTransaction } from '../../services/writing/writingPa
 import {
   canOpenWritingCommandMenu,
   getLiveMarkdownPrefix,
-  getLiveMarkdownMarkSpec,
   resolveCurrentLineOverlayGeometry,
   resolveWritingCommandMenuPosition,
   resolveWritingCommandMenuKey,
@@ -191,6 +199,7 @@ const props = defineProps({
   document: { type: Object, default: null },
   editable: { type: Boolean, default: true },
   annotations: { type: Array, default: () => [] },
+  worldbookEntries: { type: Array, default: () => [] },
   worldbookMentions: { type: Array, default: () => [] },
   activeAnnotationId: { type: String, default: null },
   inlineSuggestion: { type: String, default: '' },
@@ -213,7 +222,7 @@ const props = defineProps({
   blockGapId: { type: String, default: 'authoring-block-gap' }
 })
 
-const emit = defineEmits(['update:modelValue', 'update:document', 'selection-change', 'unit-transition', 'input', 'context-menu', 'annotation-click', 'worldbook-mention-click', 'writing-command', 'open-block-composer', 'open-intervention', 'accept-block-preview', 'dismiss-block-preview', 'accept-inline-suggestion', 'dismiss-inline-suggestion', 'cycle-inline-suggestion', 'retry-inline-suggestion', 'history-command', 'command-menu-change', 'composition-change', 'writing-paste', 'blocked-structure-edit', 'editor-focus', 'editor-blur', 'scroll-owner', 'ready', 'assistant-edit-action'])
+const emit = defineEmits(['update:modelValue', 'update:document', 'selection-change', 'unit-transition', 'input', 'context-menu', 'annotation-click', 'worldbook-mention-click', 'writing-command', 'open-block-composer', 'open-intervention', 'accept-block-preview', 'dismiss-block-preview', 'accept-inline-suggestion', 'dismiss-inline-suggestion', 'cycle-inline-suggestion', 'retry-inline-suggestion', 'history-command', 'command-menu-change', 'composition-change', 'writing-paste', 'editor-focus', 'editor-blur', 'scroll-owner', 'ready', 'assistant-edit-action'])
 
 const initialDocument = props.document || createWritingDocument(props.modelValue)
 const notebookRoot = ref(null)
@@ -232,7 +241,7 @@ let hasExplicitPosition = false
 let lastCommandMenuGeometry = null
 let compositionRefreshTimer = null
 let componentUnmounting = false
-let allSelectionCompositionActive = false
+let structuralCompositionSelection = null
 // U42：selectAll() 命令的作者意图标记。PM 在 writingUnit 包裹的文档中
 // 可能将全选映射为 TextSelection 而非 AllSelection（DOM 选区不含结构边界），
 // 导致 handleCompositionStart 的 instanceof 检查失败。此标记在 selectAll()
@@ -286,14 +295,12 @@ const activeWritingCommands = computed(() => activeWritingSection.value?.childre
 const annotationPluginKey = new PluginKey('writingAnnotationDecorations')
 const worldbookMentionPluginKey = new PluginKey('writingWorldbookMentionDecorations')
 const liveMarkdownPluginKey = new PluginKey('writingLiveMarkdownDecorations')
-const chinesePunctuationPluginKey = new PluginKey('writingChinesePunctuationDecorations')
 const inlineSuggestionPluginKey = new PluginKey('writingInlineSuggestion')
 const blockGapPluginKey = new PluginKey('writingBlockGap')
 const focusParagraphPluginKey = new PluginKey('writingFocusParagraphDecorations')
 const writingUnitIntegrityPluginKey = new PluginKey('writingUnitIntegrity')
 const inlineSuggestionAnchor = ref(null)
 let commandMenuLiteralBypass = ''
-let lastTopologyWarningAt = 0
 
 function isInlineSuggestionLayerBlocked() {
   return interactionComposing.value
@@ -317,15 +324,47 @@ function protectDestructiveSelection(operation = 'delete-selection') {
     operation,
     document: document ? JSON.parse(JSON.stringify(document)) : null,
     markdown: getWritingDocumentMarkdown(document),
-    selectionText: String(getSelection()?.text || '')
+    selectionText: String(getSelection()?.text || ''),
+    wholeDocument: coversWritingDocument(currentEditor.state)
   }) !== false
 }
 
-function handleDestructiveBeforeInput(event) {
-  if (event?.defaultPrevented || event?.isComposing || interactionComposing.value || compositionSettling.value) return
-  if (!['deleteByCut', 'deleteByDrag', 'deleteContentBackward', 'deleteContentForward'].includes(String(event?.inputType || ''))) return
-  if (protectDestructiveSelection(event.inputType)) return
+function coversWritingDocument({ selection, doc }) {
+  if (selection instanceof AllSelection) return true
+  const first = TextSelection.atStart(doc).from
+  const last = TextSelection.atEnd(doc).to
+  return !selection.empty && selection.from <= first && selection.to >= last
+}
+
+function flushEditorSelection(view) {
+  view.domObserver.forceFlush()
+  view.domObserver.flush()
+}
+
+function handleNotebookBeforeInput(event) {
+  if (!eventBelongsToCanonicalEditor(event) || event.defaultPrevented) return
+  const pendingSelection = structuralCompositionSelection
+  const currentEditor = editor.value
+  // Chromium can commit as plain insertText after its provisional text was
+  // rejected, with no compositionend when it already left the editing DOM.
+  if (pendingSelection && currentEditor?.isEditable && event.cancelable && event.data &&
+      (event.inputType === 'insertFromComposition' || event.inputType === 'insertText' && !event.isComposing) &&
+      pendingSelection.$from.doc === currentEditor.state.doc) {
+    stopHandledKey(event)
+    currentEditor.view.dispatch(currentEditor.state.tr.setSelection(pendingSelection))
+    insertPlainText(event.data)
+    cancelPendingComposition('committed')
+    refreshInlineSuggestionLayer()
+    return
+  }
+  if (event.isComposing ||
+      interactionComposing.value || compositionSettling.value) return
+  if (!['deleteByCut', 'deleteByDrag', 'deleteContentBackward', 'deleteContentForward'].includes(event.inputType)) return
+  if (!currentEditor?.isEditable || currentEditor.view.composing) return
+  flushEditorSelection(currentEditor.view)
+  if (currentEditor.state.selection.empty || !event.cancelable) return
   stopHandledKey(event)
+  deleteSelection()
 }
 
 function isDirectWritingUnitParagraph($position) {
@@ -336,9 +375,32 @@ function isDirectWritingUnitParagraph($position) {
   )
 }
 
+let plainPasteShortcutAt = -Infinity
 function handleNotebookHistoryKeydown(event) {
+  plainPasteShortcutAt = (event.ctrlKey || event.metaKey) && event.shiftKey && event.key?.toLowerCase() === 'v'
+    ? performance.now() : -Infinity
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || interactionComposing.value || compositionSettling.value) return
-  if (event.target?.closest?.(blockGapSelector.value)) return
+  if (!eventBelongsToCanonicalEditor(event)) return
+  const currentEditor = editor.value
+  if (currentEditor?.isEditable && !currentEditor.view.composing && event.key === 'Enter' &&
+      !event.ctrlKey && !event.metaKey && !event.altKey) {
+    flushEditorSelection(currentEditor.view)
+    if (crossUnitTextSelection(currentEditor.state)) {
+      stopHandledKey(event)
+      insertPlainText('\n')
+      return
+    }
+  }
+  if (currentEditor?.isEditable && !currentEditor.view.composing && ['Backspace', 'Delete'].includes(event.key)) {
+    // Read the current mouse selection even when native selectionchange has
+    // not reached ProseMirror yet (e.g. release the mouse and press Delete).
+    flushEditorSelection(currentEditor.view)
+    if (!currentEditor.state.selection.empty) {
+      stopHandledKey(event)
+      deleteSelection()
+      return
+    }
+  }
   const modifier = event.ctrlKey || event.metaKey
   if (!modifier || event.altKey) return
   const key = String(event.key || '').toLowerCase()
@@ -367,34 +429,6 @@ function writingInputType(transaction) {
   }
   return transaction.getMeta('uiEvent') || 'input'
 }
-
-function createChinesePunctuationDecorations(doc) {
-  const decorations = []
-  doc.descendants((node, pos) => {
-    if (!node.isText || !node.text) return
-    for (const match of node.text.matchAll(/[“”‘’]/g)) {
-      const start = pos + Number(match.index || 0)
-      decorations.push(Decoration.inline(start, start + 1, { class: 'writing-cjk-quote' }))
-    }
-  })
-  return DecorationSet.create(doc, decorations)
-}
-
-const ChinesePunctuationDecorations = Extension.create({
-  name: 'writingChinesePunctuationDecorations',
-  addProseMirrorPlugins() {
-    return [new Plugin({
-      key: chinesePunctuationPluginKey,
-      state: {
-        init: (_, state) => createChinesePunctuationDecorations(state.doc),
-        apply: (transaction, previous) => transaction.docChanged
-          ? createChinesePunctuationDecorations(transaction.doc)
-          : previous
-      },
-      props: { decorations: (state) => chinesePunctuationPluginKey.getState(state) }
-    })]
-  }
-})
 
 function createBlockGapDecorations(state) {
   if (!props.blockComposerEnabled) return DecorationSet.empty
@@ -693,17 +727,6 @@ function createLiveMarkdownDecorations(state) {
       'data-markdown-prefix': prefix
     }))
     break
-  }
-
-  const markSpec = getLiveMarkdownMarkSpec($from.marks().map((mark) => mark.type.name))
-  const markType = markSpec ? state.schema.marks[markSpec.type] : null
-  const markRange = markType ? getMarkRange($from, markType) : null
-  if (markSpec && markRange && markRange.from < markRange.to) {
-    decorations.push(Decoration.inline(markRange.from, markRange.to, {
-      class: 'is-live-markdown-mark',
-      'data-markdown-open': markSpec.open,
-      'data-markdown-close': markSpec.close
-    }))
   }
 
   return decorations.length
@@ -1346,11 +1369,7 @@ function createWorldbookMentionDecorations(doc) {
     decorations.push(Decoration.inline(from, to, {
       class: `writing-worldbook-mention is-${mention.entryType || 'general'}`,
       'data-worldbook-entry-id': mention.entryId,
-      'data-worldbook-entry-ids': (mention.entryIds || [mention.entryId]).filter(Boolean).join(','),
-      'data-worldbook-node-id': mention.nodeId,
-      'data-worldbook-start': String(start),
-      'data-worldbook-end': String(end),
-      title: mention.ambiguous ? `${mention.label || mention.text} · 选择来源` : `${mention.label || mention.text} · 打开设定`
+      'data-worldbook-entry-ids': JSON.stringify(mention.entryIds || [mention.entryId])
     }, { worldbookEntryId: mention.entryId }))
   }
   return DecorationSet.create(doc, decorations)
@@ -1370,19 +1389,7 @@ const WorldbookMentionDecorations = Extension.create({
         )
       },
       props: {
-        decorations: (state) => worldbookMentionPluginKey.getState(state),
-        handleClick: (_view, _pos, event) => {
-          const marker = event.target?.closest?.('[data-worldbook-entry-id]')
-          if (!marker) return false
-          emit('worldbook-mention-click', {
-            entryId: marker.dataset.worldbookEntryId,
-            entryIds: String(marker.dataset.worldbookEntryIds || '').split(',').filter(Boolean),
-            nodeId: marker.dataset.worldbookNodeId,
-            start: Number(marker.dataset.worldbookStart) || 0,
-            end: Number(marker.dataset.worldbookEnd) || 0
-          })
-          return true
-        }
+        decorations: (state) => worldbookMentionPluginKey.getState(state)
       }
     })]
   }
@@ -1442,6 +1449,10 @@ function selectedWritingUnitIds(state) {
   return ids
 }
 
+function crossUnitTextSelection(state) {
+  return state.selection instanceof TextSelection && !state.selection.empty && selectedWritingUnitIds(state).length > 1
+}
+
 function hasSameWritingUnitTopology(before, after) {
   const beforeIds = writingUnitIds(before)
   const afterIds = writingUnitIds(after)
@@ -1449,12 +1460,6 @@ function hasSameWritingUnitTopology(before, after) {
     && beforeIds.every((id, index) => id && id === afterIds[index])
 }
 
-function warnBlockedStructureEdit(reason = 'implicit-topology-change') {
-  const now = Date.now()
-  if (now - lastTopologyWarningAt < 250) return
-  lastTopologyWarningAt = now
-  emit('blocked-structure-edit', { reason })
-}
 
 // 点击稿件面空白区域（段落下方/行尾之外的留白）：把 caret 放到离点击
 // 最近的文本块末尾，而不是让 DOM 选区落在根容器上与 PM state 脱节。
@@ -1524,6 +1529,49 @@ const SelectAllHandler = Extension.create({
   }
 })
 
+// A pasted plain-text Markdown span still has real delimiter characters.
+function literalEmphasisAt(tokens, offset, caret, backward) {
+  for (const token of tokens) {
+    const end = offset + token.raw.length
+    if ((token.type === 'strong' || token.type === 'em') && offset <= caret && caret <= end) {
+      const width = token.type === 'strong' ? 2 : 1
+      if (token.raw.startsWith('*') && caret === (backward ? end : offset)) {
+        return { from: offset, to: end, width }
+      }
+      const nested = literalEmphasisAt(token.tokens || [], offset + width, caret, backward)
+      if (nested) return nested
+    }
+    offset = end
+  }
+}
+
+function removeEmphasisAtCaret(view, event) {
+  const { state } = view
+  const caret = state.selection.$cursor
+  if (!caret || !view.editable || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false
+  const backward = event.key === 'Backspace'
+  const adjacent = backward ? caret.nodeBefore : caret.nodeAfter
+  if (!adjacent?.isText || adjacent.marks.some(mark => mark.type.name === 'code')) return false
+  const transaction = state.tr
+  if ((backward ? adjacent.text.at(-1) : adjacent.text[0]) === '*') {
+    const text = caret.parent.textBetween(0, caret.parent.content.size, '', '\uFFFC')
+    const span = literalEmphasisAt(marked.Lexer.lexInline(text), caret.start(), caret.pos, backward)
+    if (!span) return false
+    transaction.delete(span.to - span.width, span.to).delete(span.from, span.from + span.width)
+  } else {
+    for (const mark of adjacent.marks) {
+      if (!['bold', 'italic'].includes(mark.type.name)) continue
+      const range = getMarkRange(caret, mark.type)
+      if (!range || (backward ? range.to : range.from) !== caret.pos) continue
+      transaction.removeMark(range.from, range.to, mark).removeStoredMark(mark)
+      break
+    }
+    if (!transaction.docChanged) return false
+  }
+  view.dispatch(closeHistory(transaction))
+  return true
+}
+
 // writingUnit 是正文、当前场、批注和来源共同使用的稳定边界。任何没有
 // typed transition 的 transaction 都不得增删/重排这些顶层节点；这样即使
 // 浏览器或 StarterKit 新增了键盘路径，也不会静默吞掉 unitId/originRefs。
@@ -1535,7 +1583,7 @@ const WritingUnitIntegrity = Extension.create({
       key: writingUnitIntegrityPluginKey,
       filterTransaction(transaction, state) {
         if (
-          allSelectionCompositionActive
+          structuralCompositionSelection
           && transaction.docChanged
           && !transaction.getMeta('writingUnitTransition')
           && !isHistoryTransaction(transaction)
@@ -1547,7 +1595,6 @@ const WritingUnitIntegrity = Extension.create({
           || transaction.getMeta('writingAgentInsert')
           || isHistoryTransaction(transaction)
         ) return writingUnitIds(transaction.doc).every(Boolean)
-        warnBlockedStructureEdit()
         return false
       },
       props: {
@@ -1559,15 +1606,18 @@ const WritingUnitIntegrity = Extension.create({
             || interactionComposing.value
             || compositionSettling.value
           ) return false
-          if (!(view.state.selection instanceof AllSelection)) return false
           if (!['Backspace', 'Delete'].includes(event.key)) return false
+          if (!(view.state.selection instanceof AllSelection)) {
+            if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false
+            return joinParagraphsAtUnitBoundary(view, event.key === 'Backspace') || removeEmphasisAtCaret(view, event)
+          }
           stopHandledKey(event)
           return replaceWholeWritingDocument('', { origin: 'structure' })
         },
         handleTextInput(view, _from, _to, text) {
           if (view.composing || interactionComposing.value || compositionSettling.value) return false
-          if (!(view.state.selection instanceof AllSelection)) return false
-          return replaceWholeWritingDocument(text, { origin: 'structure' })
+          if (!coversWritingDocument(view.state) && !crossUnitTextSelection(view.state)) return false
+          return insertPlainText(text)
         },
         handleDOMEvents: {
           beforeinput(view, event) {
@@ -1579,27 +1629,22 @@ const WritingUnitIntegrity = Extension.create({
             ) return false
             const inputType = String(event.inputType || '')
             if (!inputType.startsWith('insert') && !inputType.startsWith('delete')) return false
-            if (view.state.selection instanceof AllSelection) {
-              if (inputType.startsWith('insert')) {
-                const transferredText = event.dataTransfer?.getData?.('text/plain')
-                const replacement = typeof event.data === 'string'
-                  ? event.data
-                  : (typeof transferredText === 'string' ? transferredText : '')
-                // paste/drop/yank 等 beforeinput 往往只有 inputType、没有 payload。
-                // 缺失文本不是“用户输入了空串”，更不能被解释为清空整章；
-                // paste 的明确纯文本由 capture handler 原子接管，其余交回原生链路。
-                if (!replacement && !['insertParagraph', 'insertLineBreak'].includes(inputType)) return false
-                event.preventDefault()
-                return replaceWholeWritingDocument(replacement, { origin: 'structure' })
-              }
+            if (event.cancelable && ['deleteContentBackward', 'deleteContentForward'].includes(inputType)
+              && joinParagraphsAtUnitBoundary(view, inputType === 'deleteContentBackward')) {
               event.preventDefault()
-              return replaceWholeWritingDocument('', { origin: 'structure' })
+              return true
             }
-            const unitIds = selectedWritingUnitIds(view.state)
-            if (unitIds.length <= 1) return false
+            if (!coversWritingDocument(view.state) && !crossUnitTextSelection(view.state)) return false
+            if (!event.cancelable) return false
+            if (inputType.startsWith('delete')) {
+              event.preventDefault()
+              return deleteSelection()
+            }
+            const replacement = event.data ?? event.dataTransfer?.getData('text/plain')
+            const lineBreak = ['insertParagraph', 'insertLineBreak'].includes(inputType)
+            if (!replacement && !lineBreak) return false
             event.preventDefault()
-            warnBlockedStructureEdit('cross-unit-selection')
-            return true
+            return insertPlainText(lineBreak ? '\n' : replacement)
           }
         }
       }
@@ -1820,6 +1865,7 @@ function buildSelectionSnapshot(currentEditor) {
     selectionBookmark: currentEditor.state.selection.getBookmark(),
     documentRevision: Number(currentDocument.value?.revision || 0),
     nodeRevision: startTarget.nodeRevision,
+    focusNodeId: currentEditor.state.selection.head === from ? startTarget.nodeId : endTarget.nodeId,
     startNodeId: startTarget.nodeId,
     startNodeRevision: startTarget.nodeRevision,
     endUnitId: endTarget.unitId,
@@ -1876,14 +1922,13 @@ const editor = useEditor({
     SelectAllHandler,
     AnnotationDecorations,
     WorldbookMentionDecorations,
-    ChinesePunctuationDecorations,
     BlockGapDecorations,
     FocusParagraphDecorations,
     LiveMarkdownInput,
     LiveMarkdownDecorations,
     WritingCommandMenu,
     InlineSuggestionDecorations,
-    createAssistantEditDecorations({ getReview: () => props.assistantReview, getDocument: () => currentDocument.value, act: (action, changeId) => emit('assistant-edit-action', { action, changeId }) }),
+    createAssistantEditDecorations({ getReview: () => props.assistantReview, getDocument: () => currentDocument.value, act: payload => emit('assistant-edit-action', payload) }),
     UniqueID.configure({
       types: ['paragraph', 'heading', 'horizontalRule', 'blockquote', 'mediaReference'],
       attributeName: 'nodeId',
@@ -1920,7 +1965,7 @@ const editor = useEditor({
       }
     }
     const transition = transaction.getMeta('writingUnitTransition') || null
-    emitDocument(currentEditor, transition)
+    emitDocument(currentEditor, transition, transaction)
     // Tiptap 会先发 selectionUpdate、再发 update。文本事务若在前一个事件里
     // 发布选区，markdown 偏移仍会按旧 document 计算。文档真源更新后在这里
     // 统一发布一次；父页随后处理 input 时拿到的也是同一 revision 的选区。
@@ -2018,8 +2063,39 @@ function updateCurrentLineOverlay() {
   }
 }
 
-function emitDocument(currentEditor, transition = null) {
-  const nextDocument = editorContentToWritingDocument(currentEditor.getJSON(), currentDocument.value)
+// A character-format edit preserves the imported paragraph's own line ending.
+// The Markdown renderer otherwise supplies one even when the next block owns it.
+function preserveMarkEditSpacing(previous, next) {
+  next.content.forEach((unit, unitIndex) => {
+    unit.content.forEach((node, nodeIndex) => {
+      const old = previous.content[unitIndex]?.content[nodeIndex]
+      if (!old || old.attrs.nodeId !== node.attrs.nodeId) return
+      node.attrs.leadingMarkdown = old.attrs.leadingMarkdown
+      if (node.type !== 'paragraph' || old.attrs.rawMarkdown == null || node.attrs.rawMarkdown != null) return
+      const body = getWritingDocumentMarkdown({ content: [{ content: [node] }] })
+        .slice((node.attrs.leadingMarkdown || '').length).replace(/\n$/u, '')
+      const ending = old.attrs.rawMarkdown.match(/[\r\n]*$/u)[0]
+      node.attrs.rawMarkdown = body + ending
+      node.attrs.originalText = old.attrs.originalText
+    })
+  })
+}
+
+function emitDocument(currentEditor, transition, transaction) {
+  const historyBaseline = transaction.getMeta('writingHistoryBaseline')
+  const baseline = historyBaseline ? { ...historyBaseline, revision: currentDocument.value.revision } : currentDocument.value
+  const nextDocument = editorContentToWritingDocument(currentEditor.getJSON(), baseline)
+  if (historyBaseline) {
+    for (const [unitIndex, unit] of nextDocument.content.entries()) {
+      for (const [nodeIndex, node] of unit.content.entries()) {
+        const previous = historyBaseline.content[unitIndex]?.content[nodeIndex]
+        if (previous?.attrs.nodeId === node.attrs.nodeId) node.attrs.leadingMarkdown = previous.attrs.leadingMarkdown
+      }
+    }
+  }
+  if (transaction.steps.length && transaction.steps.every(step => step instanceof AddMarkStep || step instanceof RemoveMarkStep)) {
+    preserveMarkEditSpacing(currentDocument.value, nextDocument)
+  }
   currentDocument.value = nextDocument
   if (currentEditor.storage) currentEditor.storage.writingDocument = nextDocument
   // 结构 transaction 的新文档与 transition 必须同拍交给父层。若父层先按
@@ -2080,12 +2156,12 @@ function eventBelongsToCanonicalEditor(event) {
 function cancelPendingComposition(reason = 'cancelled') {
   const owned = interactionComposing.value
     || compositionSettling.value
-    || allSelectionCompositionActive
+    || structuralCompositionSelection
     || Boolean(compositionRefreshTimer)
   compositionSessionToken += 1
   if (compositionRefreshTimer) clearTimeout(compositionRefreshTimer)
   compositionRefreshTimer = null
-  allSelectionCompositionActive = false
+  structuralCompositionSelection = null
   selectAllIntentActive = false
   interactionComposing.value = false
   compositionSettling.value = false
@@ -2100,20 +2176,13 @@ function handleCompositionStart(event) {
   }
   compositionSessionToken += 1
   compositionSettling.value = false
-  // 全选后的 provisional IME DOM 不得提前清空正文。compositionend 有最终
-  // 文本时再提交一次 typed replace-all；取消候选（空 data）保持原稿不变。
-  // U42：不依赖 instanceof AllSelection——PM 在 writingUnit 包裹的文档中
-  // 可能把全选映射为跨全文档的 TextSelection 而非 AllSelection。
-  // 改为检查选区是否覆盖整个文档内容。
-  // U42：优先检查 selectAll 意图标记（不依赖 PM 选区类型——writingUnit
-  // 结构下 PM 可能将全选同步为 TextSelection）。标记在 compositionend 后清除。
-  const compSel = editor.value?.state.selection
-  const compDocSize = editor.value.state.doc.content.size
-  const coversWholeDoc = compSel && (
-    compSel instanceof AllSelection
-    || (compSel instanceof TextSelection && compSel.from <= 1 && compSel.to >= compDocSize - 1)
-  )
-  allSelectionCompositionActive = selectAllIntentActive || coversWholeDoc
+  const view = editor.value?.view
+  if (view && !view.composing) flushEditorSelection(view)
+  const state = view?.state
+  // Keep the structural range until the IME commits its final text.
+  structuralCompositionSelection = state && (selectAllIntentActive || coversWritingDocument(state) || crossUnitTextSelection(state))
+    ? (selectAllIntentActive ? new AllSelection(state.doc) : state.selection)
+    : null
   selectAllIntentActive = false
   interactionComposing.value = true
   closeCommandMenu()
@@ -2124,8 +2193,9 @@ function handleCompositionEnd(event) {
   if (!eventBelongsToCanonicalEditor(event)) return
   interactionComposing.value = false
   compositionSettling.value = true
-  const replaceAllAfterComposition = allSelectionCompositionActive
-  const committedCompositionText = replaceAllAfterComposition ? String(event?.data || '') : ''
+  const pendingSelection = structuralCompositionSelection
+  const selectAll = Boolean(pendingSelection && coversWritingDocument({ selection: pendingSelection, doc: pendingSelection.$from.doc }))
+  const committedCompositionText = pendingSelection ? String(event?.data || '') : ''
   const settledSessionToken = compositionSessionToken
   const settledDocumentGeneration = editorDocumentGeneration
   // capture 回调先于 ProseMirror 的 compositionend 处理。等当前事件与 Vue
@@ -2145,10 +2215,14 @@ function handleCompositionEnd(event) {
         || editorDocumentGeneration !== settledDocumentGeneration
       ) return
       editor.value?.view?.domObserver?.flush?.()
-      if (replaceAllAfterComposition && committedCompositionText) {
-        replaceWholeWritingDocument(committedCompositionText, { origin: 'structure' })
+      if (pendingSelection && committedCompositionText && pendingSelection.$from.doc === editor.value?.state.doc) {
+        if (selectAll) replaceWholeWritingDocument(committedCompositionText, { origin: 'structure' })
+        else {
+          editor.value.view.dispatch(editor.value.state.tr.setSelection(pendingSelection))
+          insertPlainText(committedCompositionText)
+        }
       }
-      allSelectionCompositionActive = false
+      structuralCompositionSelection = null
       compositionSettling.value = false
       refreshInlineSuggestionLayer()
       // 直到 DOMObserver/final transaction 已完成才交还交互 owner。父层会在
@@ -2159,27 +2233,76 @@ function handleCompositionEnd(event) {
   })
 }
 
+function selectionClipboardContent() {
+  const currentEditor = editor.value
+  const text = getSelection()?.text
+  if (!text || !currentEditor) return null
+  if (!writingPreferences.copyWithFormatting) return { text }
+  const { dom } = currentEditor.view.serializeForClipboard(currentEditor.state.selection.content())
+  // Only publish the selected content and its semantic HTML. Internal IDs and
+  // originalText/rawMarkdown attributes belong to the source document.
+  for (const element of dom.querySelectorAll('*')) {
+    for (const attribute of Array.from(element.attributes)) element.removeAttribute(attribute.name)
+  }
+  return { text, html: dom.innerHTML }
+}
+
+function handleClipboardCopy(event) {
+  if (!event.clipboardData || !eventBelongsToCanonicalEditor(event)) return
+  if (editor.value && !editor.value.view.composing) flushEditorSelection(editor.value.view)
+  const content = selectionClipboardContent()
+  if (!content) return
+  event.preventDefault()
+  event.clipboardData.setData('text/plain', content.text)
+  if (content.html) event.clipboardData.setData('text/html', content.html)
+  if (event.type === 'cut' && editor.value?.isEditable) deleteSelection()
+}
+
+function pasteClipboardContent({ text, html }) {
+  const currentEditor = editor.value
+  if (!currentEditor?.isEditable || (!text && !html)) return false
+  const { state, view } = currentEditor
+  const all = coversWritingDocument(state)
+  const crossesUnits = crossUnitTextSelection(state)
+  if (html && (!text || writingPreferences.pasteWithFormatting)) {
+    const body = new DOMParser().parseFromString(html, 'text/html').body
+    for (const el of body.querySelectorAll('*')) {
+      for (const key of ['nodeId', 'data-id', 'rawMarkdown', 'originalText', 'leadingMarkdown', 'nodeKind', 'nodeRevision']) el.removeAttribute(key)
+    }
+    if (writingPreferences.pasteWithFormatting && !all && !crossesUnits) return view.pasteHTML(body.innerHTML)
+    const slice = ProseMirrorDOMParser.fromSchema(state.schema).parseSlice(body)
+    if ((all || crossesUnits) && writingPreferences.pasteWithFormatting) {
+      const blocks = []
+      const append = (node) => {
+        if (node.type.name === 'writingUnit') node.forEach(append)
+        else if (node.isBlock) blocks.push(node.type.create({ ...node.attrs, nodeId: crypto.randomUUID() }, node.content))
+        else if (node.isInline) {
+          const last = blocks.at(-1)
+          if (last?.isTextblock) blocks[blocks.length - 1] = last.copy(last.content.append(Fragment.from(node)))
+          else blocks.push(state.schema.nodes.paragraph.create({ nodeId: crypto.randomUUID() }, node))
+        }
+      }
+      slice.content.forEach(append)
+      if (blocks.length && crossesUnits && !all) return replaceAcrossWritingUnits(Slice.maxOpen(Fragment.fromArray(blocks)), blocks)
+      if (blocks.length) return replaceWholeWritingDocument(text || body.textContent, { blocks, origin: 'structure' })
+    }
+    text ||= slice.content.textBetween(0, slice.content.size, '\n')
+  }
+  return Boolean(text && insertPlainText(text))
+}
+
 function handlePaste(event) {
-  // Composer / editable draft physically live inside the PM widget, but paste
-  // belongs to their textarea. Never inspect or mutate the frozen PM selection.
-  if (!eventBelongsToCanonicalEditor(event)) return
+  if (!eventBelongsToCanonicalEditor(event) || !editor.value) return
+  if (!editor.value.view.composing) flushEditorSelection(editor.value.view)
   closeCommandMenu()
   emit('writing-paste', event)
-  const currentEditor = editor.value
-  if (!currentEditor) return
-  if (currentEditor.state.selection instanceof AllSelection) {
-    const text = event.clipboardData?.getData?.('text/plain')
-    // 文件剪贴板、无 text/plain 或读取失败都保持原稿；只有拿到明确的
-    // 非空纯文本时才把“全选 + 粘贴”解释为 typed replace-all。
-    if (typeof text !== 'string' || !text) return
-    event.preventDefault()
-    replaceWholeWritingDocument(text, { origin: 'structure' })
-    return
-  }
-  const unitIds = selectedWritingUnitIds(currentEditor.state)
-  if (unitIds.length <= 1) return
+  const text = event.clipboardData?.getData?.('text/plain')
+  const html = event.clipboardData?.getData?.('text/html')
+  if (!text && !html) return
+  const plainShortcut = performance.now() - plainPasteShortcutAt < 1000
+  plainPasteShortcutAt = -Infinity
   event.preventDefault()
-  warnBlockedStructureEdit('cross-unit-paste')
+  pasteClipboardContent({ text, html: plainShortcut && text ? '' : html })
 }
 
 function handleScrollOwnerScroll() {
@@ -2275,27 +2398,20 @@ function applyExternalWritingDocument(nextDocument) {
   scrollTypewriterIntoView()
 }
 
-watch(() => props.document, (nextDocument) => {
-  if (!nextDocument || !editor.value) return
-  // revision 只在单文档内单调；切章时两个不同文档完全可能同为 revision 0。
-  // 仅凭 revision 跳过会留下上一章的 ProseMirror doc 与稳定节点 ID。
-  if (nextDocument === currentDocument.value) return
-  // 编辑器自己发出的事务会经页面回写再回来（保存边界、批注 reconcile 会
-  // 产生同 revision 的克隆对象）。内容一致时 setContent 重放会打断撤销栈
-  // 并把光标摔到文末；只有 markdown 投影真正不同才是外部文档切换。
-  // 同内容克隆（保存边界/批注 reconcile 产生的引用替换）：直接跳过。
-  // setContent 重放会打断撤销栈（V1 修复的 P0）；克隆与编辑器自身的文档
-  // 内容完全一致，编辑器持有的 currentDocument 就是内容真源，任何书账
-  // 替换都会让采用事务的候选校验拿到另一份引用而误判 stale。
-  if (getWritingDocumentMarkdown(nextDocument) === getWritingDocumentMarkdown(currentDocument.value)) return
-  applyExternalWritingDocument(nextDocument)
-})
-
-watch(() => props.modelValue, (nextMarkdown) => {
+watch(() => [props.document, props.modelValue], ([nextDocument, nextMarkdown], [previousDocument, previousMarkdown]) => {
   if (!editor.value) return
-  const nextDocument = createWritingDocument(nextMarkdown)
-  if (getWritingDocumentMarkdown(currentDocument.value) === nextMarkdown) return
-  applyExternalWritingDocument(nextDocument)
+  const documentMarkdown = nextDocument && getWritingDocumentMarkdown(nextDocument)
+  const structured = nextDocument && (documentMarkdown === nextMarkdown
+    || (nextDocument !== previousDocument && nextMarkdown === previousMarkdown))
+  if (structured && nextDocument === currentDocument.value) return
+  const currentMarkdown = getWritingDocumentMarkdown(currentDocument.value)
+  if (currentMarkdown === (structured ? documentMarkdown : nextMarkdown)) {
+    // A TXT projection can have identical source bytes with different
+    // paragraph boundaries. Ordinary save-time document clones can be skipped.
+    const blockCount = document => document?.content?.reduce((count, unit) => count + unit.content.length, 0)
+    if (!structured || blockCount(nextDocument) === blockCount(currentDocument.value)) return
+  }
+  applyExternalWritingDocument(structured ? nextDocument : createWritingDocument(nextMarkdown))
 })
 
 watch(() => [props.annotations, props.activeAnnotationId], () => {
@@ -2322,7 +2438,11 @@ watch(() => [props.blockComposerOpen, props.blockComposerTarget, props.blockPrev
   refreshInlineSuggestionLayer()
 })
 
-watch(() => props.assistantReview, () => { if (editor.value && !editor.value.isDestroyed) editor.value.view.dispatch(editor.value.state.tr.setMeta(assistantEditDecorationKey, true).setMeta('addToHistory', false)) }, { deep: true })
+watch(() => [props.assistantReview, props.assistantReview && currentDocument.value, interactionComposing.value, compositionSettling.value], () => {
+  if (editor.value && !editor.value.isDestroyed && !interactionComposing.value && !compositionSettling.value) {
+    editor.value.view.dispatch(editor.value.state.tr.setMeta(assistantEditDecorationKey, true).setMeta('addToHistory', false))
+  }
+}, { deep: true, flush: 'post' })
 
 watch(
   () => [props.inlineSuggestionVisible, props.inlineSuggestion, props.inlineSuggestionGenerating, props.inlineSuggestionError, props.interactionOwner],
@@ -2433,7 +2553,7 @@ function replaceWholeWritingDocument(text = '', options = {}) {
   if (!unitType || !firstUnit) return false
   const previousUnitIds = writingUnitIds(state.doc)
   const unitId = String(firstUnit.attrs?.unitId || `unit-editor-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`)
-  const paragraphs = createPlainTextParagraphs(state, text)
+  const paragraphs = options.blocks || createPlainTextParagraphs(state, text)
   if (!paragraphs.length) return false
   const replacementUnit = unitType.create({
     ...firstUnit.attrs,
@@ -2469,13 +2589,12 @@ function insertPlainText(text, options = {}) {
   const origin = options.origin === 'writing-agent' ? 'writing-agent' : 'input'
   const normalized = value.replace(/\r\n?/g, '\n')
   const { state } = currentEditor
-  const selectedUnitIds = selectedWritingUnitIds(state)
-  if (state.selection instanceof AllSelection) {
+  if (coversWritingDocument(state)) {
     return replaceWholeWritingDocument(normalized, { origin })
   }
-  if (selectedUnitIds.length > 1) {
-    warnBlockedStructureEdit('cross-unit-insert')
-    return false
+  if (crossUnitTextSelection(state)) {
+    const paragraphs = createPlainTextParagraphs(state, normalized)
+    return replaceAcrossWritingUnits(Slice.maxOpen(Fragment.fromArray(paragraphs)), paragraphs)
   }
   const transaction = state.tr.setMeta('writingInputOrigin', origin)
   if (normalized.includes('\n')) {
@@ -2912,20 +3031,23 @@ function restoreWritingUnitSnapshot({ unitId, snapshot } = {}) {
   return { ok: true, unitId }
 }
 
-function runHistoryWithoutScroll(command) {
+function runHistoryWithoutScroll(command, baseline) {
   const currentEditor = editor.value
   if (!currentEditor) return false
-  const changed = command(currentEditor.state, currentEditor.view.dispatch)
+  const changed = command(currentEditor.state, transaction => {
+    if (baseline) transaction.setMeta('writingHistoryBaseline', baseline)
+    currentEditor.view.dispatch(transaction)
+  })
   if (changed) currentEditor.commands.focus(undefined, { scrollIntoView: false })
   return Boolean(changed)
 }
 
-function undo() {
-  return runHistoryWithoutScroll(undoNoScroll)
+function undo(baseline) {
+  return runHistoryWithoutScroll(undoNoScroll, baseline)
 }
 
-function redo() {
-  return runHistoryWithoutScroll(redoNoScroll)
+function redo(baseline) {
+  return runHistoryWithoutScroll(redoNoScroll, baseline)
 }
 
 function toggleMark(mark) {
@@ -3215,14 +3337,70 @@ function clearMarks() {
   return editor.value.chain().focus(undefined, { scrollIntoView: false }).unsetAllMarks().run()
 }
 
-function deleteSelection() {
-  if (!editor.value) return false
-  if (!protectDestructiveSelection('delete-selection')) return false
-  if (editor.value.state.selection instanceof AllSelection) return replaceWholeWritingDocument('', { origin: 'structure' })
-  if (selectedWritingUnitIds(editor.value.state).length > 1) {
-    warnBlockedStructureEdit('cross-unit-delete')
-    return false
+function replaceAcrossWritingUnits(replacement = null, replacementBlocks = null) {
+  if (!editor.value?.isEditable || !protectDestructiveSelection(replacement ? 'replace-selection' : 'delete-selection')) return false
+  const { state, view } = editor.value
+  const { selection } = state
+  if (!(selection instanceof TextSelection) || selection.empty) return false
+  const { $from, $to } = selection
+  // A complete paragraph selection includes its surrounding block boundary.
+  // Exclude the empty shells that a text-only delete would leave at its ends.
+  const from = isDirectWritingUnitParagraph($from) && $from.parentOffset === 0 ? $from.before() : selection.from
+  const to = isDirectWritingUnitParagraph($to) && $to.parentOffset === $to.parent.content.size ? $to.after() : selection.to
+  const transaction = state.tr
+  const selectedUnits = []
+  state.doc.forEach((unit, pos) => {
+    if (pos < to && pos + unit.nodeSize > from) selectedUnits.push({ unit, pos })
+  })
+  const removedUnitIds = []
+  // Work right to left so unit offsets stay valid. Cutting each unit keeps
+  // the identities of surviving paragraphs and the scenes they belong to.
+  for (const { unit, pos } of selectedUnits.reverse()) {
+    const contentStart = pos + 1
+    const start = Math.max(0, from - contentStart)
+    const end = Math.min(unit.content.size, to - contentStart)
+    const remaining = unit.content.cut(0, start).append(unit.content.cut(end))
+    if (remaining.size) transaction.replaceWith(pos, pos + unit.nodeSize, unit.copy(remaining))
+    else {
+      removedUnitIds.push(unit.attrs.unitId)
+      transaction.delete(pos, pos + unit.nodeSize)
+    }
   }
+  if (!transaction.docChanged) return false
+  if (!writingUnitIds(transaction.doc).every(Boolean)) return false
+  const cursor = Math.min(from, transaction.doc.content.size)
+  transaction.setSelection(TextSelection.near(transaction.doc.resolve(cursor), 1))
+  if (replacement) {
+    if ($from.parentOffset === 0 && $to.parentOffset === $to.parent.content.size && replacementBlocks) {
+      const head = transaction.selection.$head
+      const boundary = head.depth >= 2 ? (head.parentOffset ? head.after(2) : head.before(2)) : head.pos
+      transaction.insert(boundary, replacementBlocks)
+      const end = boundary + Fragment.fromArray(replacementBlocks).size
+      transaction.setSelection(TextSelection.near(transaction.doc.resolve(end), -1))
+    } else {
+      transaction.replaceSelection(replacement)
+    }
+  }
+  const nodeUnitMap = {}
+  transaction.doc.forEach(unit => unit.forEach(node => {
+    if (node.attrs.nodeId) nodeUnitMap[node.attrs.nodeId] = unit.attrs.unitId
+  }))
+  transaction.setMeta('writingInputOrigin', 'structure')
+  transaction.setMeta('writingUnitTransition', {
+    transitionId: crypto.randomUUID(),
+    type: 'delete-range',
+    removedUnitIds,
+    nodeUnitMap
+  })
+  view.dispatch(closeHistory(transaction).scrollIntoView())
+  return true
+}
+
+function deleteSelection() {
+  if (!editor.value?.isEditable) return false
+  if (crossUnitTextSelection(editor.value.state) && !coversWritingDocument(editor.value.state)) return replaceAcrossWritingUnits()
+  if (!protectDestructiveSelection('delete-selection')) return false
+  if (coversWritingDocument(editor.value.state)) return replaceWholeWritingDocument('', { origin: 'structure' })
   return editor.value.chain().focus(undefined, { scrollIntoView: false }).deleteSelection().run()
 }
 
@@ -3269,10 +3447,10 @@ function getCommandAvailability() {
   const textSelection = selection instanceof TextSelection
   const nodeSelection = selection instanceof NodeSelection
   const selectedUnits = selectedWritingUnitIds(currentEditor.state)
-  const crossesProtectedUnitBoundary = !allSelection && selectedUnits.length > 1
+  const crossesUnitBoundary = !allSelection && selectedUnits.length > 1
   const selectedPlainText = hasSelection ? String(getSelection()?.text || '') : ''
   const hasSerializableText = Boolean(selectedPlainText) && (textSelection || allSelection) && !nodeSelection
-  const canDeleteSelection = hasSelection && !crossesProtectedUnitBoundary
+  const canDeleteSelection = hasSelection && (!crossesUnitBoundary || textSelection)
   const startBlock = textSelection
     ? resolveEditorBlockSelection(currentEditor, selection.from)
     : null
@@ -3285,21 +3463,22 @@ function getCommandAvailability() {
       if (node.isText && node.marks?.length) selectedTextHasMarks = true
     })
   }
-  // 自定义剪贴板目前只序列化纯文本；只有单一、无 marks 的 prose 段落
-  // 能做到 Cut→Paste 无损。标题、引用、全章/unit 编排仍可 Copy 为纯文本，
-  // 但不提供会永久降级结构的 Cut。
+  // 无样式正文可通过纯文本剪贴板往返，标题和引用继续提供复制。
+  let selectedPlainProse = true
+  if (crossesUnitBoundary && textSelection) currentEditor.state.doc.nodesBetween(selection.from, selection.to, node => {
+    if (node.isBlock && !['writingUnit', 'paragraph'].includes(node.type.name)) selectedPlainProse = false
+  })
   const canLosslesslyCut = hasSerializableText
     && canDeleteSelection
     && !allSelection
-    && startBlock?.pos === endBlock?.pos
-    && startBlock?.node?.type?.name === 'paragraph'
+    && (crossesUnitBoundary ? selectedPlainProse : startBlock?.pos === endBlock?.pos && startBlock?.node?.type?.name === 'paragraph')
     && !selectedTextHasMarks
   return {
     undo: Boolean(commands.undo?.()),
     redo: Boolean(commands.redo?.()),
     cut: canLosslesslyCut,
     copy: hasSerializableText,
-    paste: !crossesProtectedUnitBoundary && !nodeSelection,
+    paste: !nodeSelection,
     deleteSelection: canDeleteSelection,
     selectAll: currentEditor.state.doc.content.size > 0,
     splitUnit: Boolean(commands.splitWritingUnit?.()),
@@ -3333,12 +3512,24 @@ function restoreSelectionBookmark(bookmark, options = {}) {
   }
 }
 
+function focusAssistantEdit(changeId, proposalId) {
+  const edit = [...(notebookRoot.value?.querySelectorAll('.assistant-inline-edit') || [])]
+    .find(item => item.dataset.changeId === changeId && (!proposalId || item.dataset.proposalId === proposalId))
+  if (!edit) return false
+  edit.scrollIntoView({ block: 'center' })
+  edit.querySelector('button:not(:disabled)')?.focus({ preventScroll: true })
+  return true
+}
+
 defineExpose({
+  focusAssistantEdit,
   editor,
   focus,
   blur,
   insertText,
   insertPlainText,
+  pasteClipboardContent,
+  selectionClipboardContent,
   insertAsNewWritingUnit,
   insertMediaReference,
   insertWritingUnitBatch,
@@ -3412,17 +3603,17 @@ defineExpose({
   font-style: var(--notebook-font-style, normal);
   line-height: var(--notebook-line-height, 1.92);
   text-decoration: var(--notebook-text-decoration, none);
-  letter-spacing: 0;
+  /* 中文正文：略加字距、正文色比纯黑浅一档，长时间阅读更松弛。 */
+  letter-spacing: 0.03em;
+  /* Keep full-width punctuation stable as IME text enters or leaves a pair. */
+  text-spacing-trim: space-all;
+  text-autospace: no-autospace;
+  color: color-mix(in srgb, var(--text-primary) 86%, var(--notebook-paper, transparent));
   white-space: pre-wrap;
   line-break: strict;
   word-break: normal;
   overflow-wrap: break-word;
   font-kerning: normal;
-}
-
-.writing-notebook-editor__surface .writing-cjk-quote {
-  font-family: "LXGW WenKai", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  font-variant-east-asian: proportional-width;
 }
 
 .writing-notebook-editor__surface .ProseMirror::selection,
@@ -3690,25 +3881,7 @@ defineExpose({
   }
 }
 
-.writing-notebook-editor__surface .ProseMirror-focused .is-live-markdown-mark::before,
-.writing-notebook-editor__surface .ProseMirror-focused .is-live-markdown-mark::after {
-  color: color-mix(in srgb, var(--archive-olive, #1f4d7a) 72%, var(--notebook-muted));
-  font-family: inherit;
-  font-size: 0.84em;
-  font-style: normal;
-  font-weight: 550;
-  letter-spacing: 0;
-  opacity: 0.78;
-  white-space: nowrap;
-}
 
-.writing-notebook-editor__surface .ProseMirror-focused .is-live-markdown-mark::before {
-  content: attr(data-markdown-open);
-}
-
-.writing-notebook-editor__surface .ProseMirror-focused .is-live-markdown-mark::after {
-  content: attr(data-markdown-close);
-}
 
 .writing-notebook-editor__surface .ProseMirror .writing-annotation-anchor {
   background: color-mix(in srgb, var(--archive-gold, #7d97b0) 9%, transparent);
@@ -3767,13 +3940,12 @@ defineExpose({
 }
 
 .writing-notebook-editor__surface .ProseMirror .writing-worldbook-mention {
-  border-bottom: 1px solid color-mix(in srgb, var(--archive-olive, #1f4d7a) 42%, transparent);
-  background: linear-gradient(to top, color-mix(in srgb, var(--archive-olive, #1f4d7a) 7%, transparent) 34%, transparent 34%);
-  cursor: pointer;
+  border-bottom: 1px dotted color-mix(in srgb, var(--archive-olive, #1f4d7a) 34%, transparent);
+  cursor: text;
 }
 
 .writing-notebook-editor__surface .ProseMirror .writing-worldbook-mention.is-character {
-  border-bottom-color: color-mix(in srgb, var(--accent, #1677ff) 52%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--accent, #1677ff) 40%, transparent);
 }
 
 .writing-notebook-editor__surface .ProseMirror .writing-worldbook-mention.is-rule,
@@ -4043,17 +4215,61 @@ defineExpose({
 </style>
 
 <style>
-.assistant-edit-original-range { text-decoration: line-through; color: var(--text-secondary); text-decoration-color: var(--text-secondary); }
-.assistant-inline-edit { display: block; margin: 8px 0 20px; padding: 0; background: transparent; color: var(--text-primary); white-space: normal; }
-.assistant-inline-edit::before { content: attr(data-label); display: block; margin-bottom: 8px; color: var(--accent); font: 500 12px/1.5 var(--font-sans); }
-.assistant-inline-edit__content { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: inherit; background: color-mix(in srgb, var(--accent) 4%, transparent); }
-.assistant-inline-edit__content p { margin: 0 0 var(--notebook-paragraph-gap, 1.05em); text-indent: var(--notebook-first-line-indent, 2em); }
-.assistant-inline-edit__content p:last-child { margin-bottom: 0; }
-.assistant-inline-edit__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; font: 12px/1.5 var(--font-sans); }
-.assistant-inline-edit__actions span { color: var(--text-secondary); }
-.assistant-inline-edit__actions button { border: 1px solid var(--hairline-soft); border-radius: var(--radius-control); padding: 4px 10px; background: var(--surface-workbench); color: var(--text-primary); cursor: pointer; }
-.assistant-inline-edit__actions button:first-child { color: var(--accent); }
-.assistant-inline-edit__actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.assistant-edit-original-range { text-decoration: line-through; text-decoration-color: var(--danger); background: color-mix(in srgb, var(--danger) 13%, transparent); }
+.assistant-inline-edit {
+  position: relative;
+  display: block;
+  margin: 4px 0 12px;
+  color: var(--text-primary);
+  white-space: normal;
+}
+.assistant-inline-edit.is-deletion { min-block-size: 3px; margin-block: 0; }
+.assistant-inline-edit__added {
+  max-block-size: 8em;
+  overflow-y: auto;
+  border-inline-start: 2px solid var(--success);
+  padding: 4px 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+}
+.assistant-inline-edit__actions {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: -14px;
+  inset-inline-end: 4px;
+  display: inline-flex;
+  gap: 1px;
+  padding: 2px;
+  border: 1px solid var(--hairline-soft);
+  border-radius: var(--radius-control);
+  background: var(--surface-workbench-raised);
+  box-shadow: var(--shadow-workbench-float);
+  opacity: 0;
+  pointer-events: none;
+}
+.assistant-inline-edit:is(:hover, :focus-within, .is-hovered) .assistant-inline-edit__actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.assistant-inline-edit__actions button {
+  display: grid;
+  place-items: center;
+  inline-size: 25px;
+  block-size: 25px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+.assistant-inline-edit__adopt { color: var(--success); }
+.assistant-inline-edit__discard { color: var(--danger); }
+.assistant-inline-edit__actions button:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.assistant-inline-edit__actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .assistant-inline-edit__actions button:disabled { opacity: .5; cursor: default; }
-@media(max-width:720px) { .assistant-inline-edit__actions button { min-height: 44px; } }
+.assistant-inline-edit__conflict { color: var(--text-secondary); font: 12px/1.5 var(--font-sans); }
+@media (hover: none) {
+  .assistant-inline-edit .assistant-inline-edit__actions { opacity: 1; pointer-events: auto; }
+}
 </style>

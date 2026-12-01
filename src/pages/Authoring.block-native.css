@@ -1163,7 +1163,8 @@
   outline: 0;
   background: transparent;
   color: var(--text-primary);
-  font: 600 24px/1.35 var(--font-display, var(--font-serif));
+  font: 500 26px/1.35 var(--font-display, var(--font-serif));
+  letter-spacing: 0.02em;
   /* 章名是单行 input(既有编辑语义):非聚焦时以省略号提示截断,
      全名通过悬停 title 与屏幕阅读器可达;聚焦后可左右滚动查看。 */
   text-overflow: ellipsis;
@@ -1173,7 +1174,8 @@
 .theme-legacy .writing-page .wall__chapter-ordinal {
   flex: 0 0 auto;
   color: var(--text-primary);
-  font: 600 24px/1.35 var(--font-display, var(--font-serif));
+  font: 500 26px/1.35 var(--font-display, var(--font-serif));
+  letter-spacing: 0.02em;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }

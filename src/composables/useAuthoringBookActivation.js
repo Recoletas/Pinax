@@ -1,5 +1,5 @@
 import { loadWritingBooks, loadWritingChapter, persistWritingChapterChange, publishWritingBooks, saveWritingBooksDurable } from '../services/writing/writingBooksRepository'
-import { desktopManuscript, manuscriptText } from '../services/writing/desktopManuscript.js'
+import { ORIGINAL_MANUSCRIPT_LAYOUT_VERSION, desktopManuscript, manuscriptText, originalManuscriptHeading, originalManuscriptLayout } from '../services/writing/desktopManuscript.js'
 import { tr } from '../i18n/index.js'
 import { chapterRevision } from '@pinax/core'
 import { mergeWritingBookChanges } from '../services/writing/mergeWritingBookChanges.js'
@@ -71,14 +71,34 @@ export function useAuthoringBookActivation({
       const file = desktopManuscript({ action: 'read', bookId, chapterId })
       if (!file && manuscriptFiles.has(key)) { notify?.(tr('请先重新打开此作品的项目文件夹。')); return null }
       if (file) {
-        if (manuscriptText(stored).replace(/\n+$/, '') !== file.text.replace(/\n+$/, '')) {
-          // Keep the editor metadata whenever its text still matches. External
-          // text must replace old node data before the editor reads the chapter.
+        const textChanged = manuscriptText(stored).replace(/\n+$/, '') !== file.text.replace(/\n+$/, '')
+        const heading = originalManuscriptHeading(file)
+        const headingChanged = heading && (stored.desktopSourceHeading?.projectId !== file.projectId || stored.desktopSourceHeading?.title !== heading)
+        const layout = textChanged || stored.desktopSourceLayout?.projectId !== file.projectId ||
+            stored.desktopSourceLayout?.version !== ORIGINAL_MANUSCRIPT_LAYOUT_VERSION
+          ? originalManuscriptLayout(file, heading, stored.desktopSourceLayout, stored.editorDocument)
+          : null
+        if (textChanged || headingChanged || layout) {
           const edited = JSON.stringify(local[localIndex])
           if (edited !== before && edited !== JSON.stringify(stored)) { rejectConcurrentChange(); return null }
-          const changed = { ...stored, content: file.text, contentFormat: 'md', revision: chapterRevision(stored) + 1 }
-          delete changed.editorDocument
-          delete changed.editorDocumentSchemaVersion
+          const changed = { ...stored, revision: chapterRevision(stored) + 1 }
+          if (headingChanged) {
+            changed.title = heading
+            changed.desktopSourceHeading = { projectId: file.projectId, title: heading }
+          }
+          if (layout) {
+            changed.content = file.text.slice(layout.source.headingLine.length)
+            changed.contentFormat = 'md'
+            changed.editorDocument = layout.document
+            changed.editorDocumentSchemaVersion = layout.document.schemaVersion
+            changed.desktopSourceLayout = layout.source
+          } else if (textChanged) {
+            changed.content = file.text
+            changed.contentFormat = 'md'
+            delete changed.editorDocument
+            delete changed.editorDocumentSchemaVersion
+            delete changed.desktopSourceLayout
+          }
           if (!persistWritingChapterChange({ bookId, original: stored, chapter: changed, updatedAt: findBook(books.value)?.updatedAt })) {
             const fresh = loadWritingBooks()
             const target = findBook(fresh)
@@ -104,6 +124,44 @@ export function useAuthoringBookActivation({
     }
     chapters.value = local
     return local[localIndex]
+  }
+
+  function persistDesktopAssistantEdit(before, after, changes, commit) {
+    const bookId = String(before.id)
+    const pending = [...new Set(changes.filter(change => change.kind === 'chapter').map(change => change.targetId))]
+      .map(chapterId => {
+        const original = before.chapters.find(chapter => String(chapter.id) === chapterId)
+        const updated = after.chapters.find(chapter => String(chapter.id) === chapterId)
+        const file = desktopManuscript({ action: 'read', bookId, chapterId })
+        if (!original || !updated || !file || manuscriptText(original).replace(/\n+$/u, '') !== file.text.replace(/\n+$/u, '')) {
+          throw new Error('原稿文件已变化，请重新打开相关章节后再采用。')
+        }
+        return { chapterId, file, text: manuscriptText(updated) }
+      })
+    function write(chapterId, file, text) {
+      const result = desktopManuscript({ action: 'write', bookId, chapterId, projectId: file.projectId,
+        revision: file.revision, contentHash: file.contentHash, text })
+      if (!result) throw new Error('原稿未能保存。')
+      const current = { ...file, ...result }
+      manuscriptFiles.set(fileKey(bookId, chapterId), current)
+      return current
+    }
+    const written = []
+    try {
+      for (const edit of pending) {
+        if (edit.text === edit.file.text) continue
+        written.push({ ...edit, saved: write(edit.chapterId, edit.file, edit.text) })
+      }
+      return commit()
+    } catch (error) {
+      const failures = []
+      for (const edit of written.reverse()) {
+        try { write(edit.chapterId, edit.saved, edit.file.text) }
+        catch { failures.push(edit.file.relativePath) }
+      }
+      if (failures.length) throw new Error('原稿回滚失败，请核对文件：' + failures.join('、'), { cause: error })
+      throw error
+    }
   }
 
   function saveChapterChange(fresh, { bookId, chapterId, method, expectedRevision }) {
@@ -205,7 +263,11 @@ export function useAuthoringBookActivation({
       notify(queryExplorationId ? '指定速记已不存在或不属于这本书，请从目录重新选择。' : '指定章节已不存在或不属于这本书，请从目录重新选择。')
       return
     }
-    openBook(preferred.id, { fromInitialLoad: true, chapterId: validChapter ? queryChapterId : '' })
+    openBook(preferred.id, {
+      fromInitialLoad: true,
+      chapterId: validChapter ? queryChapterId : '',
+      empty: route.query.view === 'workspace' && !queryChapterId && !queryExplorationId
+    })
   }
 
   function activateBook(bookId, { savePrevious = true } = {}) {
@@ -290,6 +352,7 @@ export function useAuthoringBookActivation({
     loadBooks,
     acceptPageBooks,
     refreshChapterForSelection,
+    persistDesktopAssistantEdit,
     saveBooks,
     ensureInitialBookSelection,
     activateBook,

@@ -19,7 +19,7 @@
       </div>
     </details>
     <button v-if="state.taskId" type="button" :disabled="busy || state.adoptionBusy" :title="tr('开始空白对话，旧消息保留在对话列表中')" @click="assistant.newAgentTask()">{{ tr('重新开始') }}</button>
-    <button v-for="reference in state.refs || []" :key="reference.type + ':' + reference.id" type="button" class="agent-tools__reference" :disabled="busy" :aria-label="tr('移除参考 {title}', { title: reference.title })" :title="reference.title" @click="assistant.setAgentReferences(state.refs.filter(ref => !(ref.id === reference.id && ref.type === reference.type)))"><span>{{ reference.title }}</span><WorkbenchIcon name="close" :size="12" /></button>
+    <button v-for="reference in (state.refs || []).filter(ref => ref.type !== 'selection')" :key="reference.type + ':' + reference.id" type="button" class="agent-tools__reference" :disabled="busy" :aria-label="tr('移除参考 {title}', { title: reference.title })" :title="reference.title" @click="assistant.setAgentReferences(state.refs.filter(ref => !(ref.id === reference.id && ref.type === reference.type)))"><span>{{ reference.title }}</span><WorkbenchIcon name="close" :size="12" /></button>
     <button v-for="skill in state.skills || []" :key="skill.id" type="button" class="agent-tools__reference" :disabled="busy" :aria-label="tr('移除技法') + ' ' + tr(skill.label)" @click="assistant.setAgentSkills(state.skills.filter(item => item.id !== skill.id))"><span>{{ tr(skill.label) }}</span><WorkbenchIcon name="close" :size="12" /></button>
   </div>
 </template>

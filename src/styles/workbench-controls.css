@@ -25,7 +25,7 @@
   --control-radius: var(--radius-control, 12px);
 }
 
-/* Retain native pickers and keyboard behavior; only the closed control is styled. */
+/* Retain native select semantics, including keyboard and type-ahead support. */
 .theme-legacy .app-shell select:not([multiple]):not([size]) {
   appearance: none;
   background-image: var(--control-select-indicator);
@@ -33,6 +33,54 @@
   background-position: right 10px center;
   background-size: 16px;
   padding-inline-end: 32px;
+}
+.theme-legacy .app-shell select :is(option, optgroup) {
+  background-color: var(--surface-workbench-overlay);
+  color: var(--text-primary);
+}
+.theme-legacy .app-shell select option:disabled {
+  color: var(--text-muted);
+}
+
+/* Authoring panels can open a themed picker even when the OS uses light mode. */
+@supports (appearance: base-select) and selector(::picker(select)) {
+  @media (forced-colors: none) {
+    .theme-legacy .app-shell select.workbench-select:not([multiple]):not([size]),
+    .theme-legacy .app-shell select.workbench-select::picker(select) {
+      appearance: base-select;
+    }
+    .theme-legacy .app-shell select.workbench-select::picker-icon { display: none; }
+    .theme-legacy .app-shell select.workbench-select::picker(select) {
+      max-block-size: min(54vh, 24rem);
+      margin-block: 4px;
+      padding: 4px;
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      background: var(--surface-workbench-overlay);
+      color: var(--text-primary);
+      box-shadow: var(--shadow-workbench-float);
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
+      scrollbar-color: var(--text-muted) transparent;
+    }
+    .theme-legacy .app-shell select.workbench-select option {
+      min-block-size: 30px;
+      padding: 4px 8px;
+      border-radius: 4px;
+      line-height: 1.45;
+      white-space: normal;
+    }
+    .theme-legacy .app-shell select.workbench-select option:checked {
+      background: var(--workbench-selected);
+    }
+    .theme-legacy .app-shell select.workbench-select option:is(:focus, :hover) {
+      background: var(--nav-hover);
+    }
+    .theme-legacy .app-shell select.workbench-select option:focus-visible {
+      outline: 1px solid var(--workbench-focus);
+      outline-offset: -1px;
+    }
+  }
 }
 .theme-legacy .app-shell input:is([type='checkbox'], [type='radio']) {
   accent-color: var(--accent);
@@ -211,4 +259,35 @@
 html.theme-dark .game-page.game-page .ws-codex-section__body :is(.mini-btn.primary, .toolbar-text-btn.primary, .status-rail-detail-btn.primary) {
   background: color-mix(in srgb, var(--archive-olive-strong) 62%, #000);
   color: #fff;
+}
+
+/* 液态玻璃：只用于浮层（提示、菜单、弹出面板），正文与工作面保持实底。
+   半透明底 + 背景模糊 + 内高光描边；不支持 backdrop-filter 时退回实底。 */
+:root {
+  --glass-bg: color-mix(in srgb, var(--surface-workbench-raised, #fff) 72%, transparent);
+  --glass-border: color-mix(in srgb, #fff 55%, var(--hairline-soft, rgb(0 0 0 / .08)));
+  --glass-highlight: inset 0 1px 0 rgb(255 255 255 / .55);
+  --glass-shadow: 0 12px 32px -10px rgb(15 23 42 / .22), 0 2px 6px rgb(15 23 42 / .06);
+  --glass-filter: blur(18px) saturate(1.6);
+}
+html.theme-dark {
+  --glass-bg: color-mix(in srgb, var(--surface-workbench-raised, #222) 68%, transparent);
+  --glass-border: rgb(255 255 255 / .1);
+  --glass-highlight: inset 0 1px 0 rgb(255 255 255 / .08);
+  --glass-shadow: 0 14px 36px -10px rgb(0 0 0 / .6);
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .workbench-tooltip,
+  .directory-create > div,
+  .writing-page .font-panel,
+  .writing-page .context-menu,
+  .directory-tools-menu,
+  [role="menu"] {
+    background: var(--glass-bg) !important;
+    border-color: var(--glass-border) !important;
+    box-shadow: var(--glass-highlight), var(--glass-shadow) !important;
+    -webkit-backdrop-filter: var(--glass-filter);
+    backdrop-filter: var(--glass-filter);
+  }
+  .workbench-tooltip { border-radius: 8px; }
 }

@@ -6,7 +6,7 @@
         <input v-model="selected[question.id]" type="radio" :name="`${groupId}-${question.id}`" :value="option.label" @change="custom[question.id] = ''" />
         <span><span>{{ option.label }}</span><small v-if="option.description">{{ option.description }}</small></span>
       </label>
-      <textarea v-model="custom[question.id]" rows="1" maxlength="4000" :aria-label="`${question.question} — ${tr('自行填写')}`" :placeholder="tr(question.options.length ? '也可以直接写下你的想法' : '写下你的回答')" @input="selected[question.id] = ''" />
+      <textarea spellcheck="false" v-model="custom[question.id]" rows="1" maxlength="4000" :aria-label="`${question.question} — ${tr('自行填写')}`" :placeholder="tr(question.options.length ? '也可以直接写下你的想法' : '写下你的回答')" @input="selected[question.id] = ''" />
     </fieldset>
     <button type="submit" :disabled="busy || !ready">{{ tr('继续') }}<WorkbenchIcon name="arrow-right" :size="15" /></button>
   </form>

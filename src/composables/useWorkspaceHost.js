@@ -1,8 +1,9 @@
 import { computed, onScopeDispose, provide, reactive, shallowReactive, shallowRef, unref, watch } from 'vue'
-import { WORKSPACE_MODULE_ROUTES, WORKSPACE_VIEW_LIMIT, isWorkspaceModule, normalizeWorkspaceLayout, normalizeWorkspaceResource, workspaceResourceKey } from '../services/workspace/workspaceViewContract.js'
+import { WORKSPACE_MODULE_ROUTES, WORKSPACE_VIEW_LIMIT, isWorkspaceModule, mainTabKind, normalizeWorkspaceLayout, normalizeWorkspaceResource, workspaceResourceKey } from '../services/workspace/workspaceViewContract.js'
 import { COMPOSABLE_WORKSPACE_CONTEXT } from './useComposableWorkspace.js'
 import { createWorkspaceAssistantSessions } from './useWorkspaceAssistantSessions.js'
 import { useWorkspaceDirectory } from './useWorkspaceDirectory.js'
+import { chooseCloseNeighbor } from '../services/workspace/workspaceTabContract.js'
 import { workspaceExtensions } from '../services/workspace/workspaceExtensions.js'
 
 // One host owns placement. Domain components continue to own their data/tasks.
@@ -30,8 +31,7 @@ export function provideComposableWorkspace(route, { openAssistant, openChapter, 
   }))
   const scope = computed(() => explicitScope.value?.routeName === route.name ? unref(explicitScope.value.value)
     : { bookId: typeof route.query.bookId === 'string' ? route.query.bookId : '', worldbookId: typeof route.query.worldbookId === 'string' ? route.query.worldbookId : '' })
-  const libraryVisible = computed(() => route.name === 'welcome' || (!state.hidden &&
-    state.views.some(view => view.id === state.mainModuleId && view.resource.type === 'home')))
+  const libraryVisible = computed(() => route.name === 'welcome')
   const directory = useWorkspaceDirectory({ state, scope, libraryVisible })
   // Route-owned navigation uses the same shell without changing project preferences.
   const directorySurface = shallowRef(null)
@@ -104,18 +104,18 @@ export function provideComposableWorkspace(route, { openAssistant, openChapter, 
     return !disposed && ticket === revision
   }
   async function openAt(raw, group = 'side') {
+    if (group === 'main' && mainTabKind(raw?.type)) {
+      const resource = normalizeWorkspaceResource(raw)
+      if (!resource || disposed || !accepts(resource)) return false
+      const key = workspaceResourceKey(resource)
+      const existing = state.views.find(view => workspaceResourceKey(view.resource) === key)
+      const id = existing?.id || (state.views.some(view => view.id === key) ? `${key}:${++revision}` : key)
+      return selectMain(id, resource)
+    }
     if (!['main', 'side'].includes(group) || !openResource(raw, { focus: false })) return false
     const key = workspaceResourceKey(raw)
     const view = state.views.find(view => workspaceResourceKey(view.resource) === key)
     return view ? await move(group === 'main', view.id) : false
-  }
-  async function openHome() {
-    const bookId = scope.value.bookId
-    if (!bookId || !await prepareOpen('main') || scope.value.bookId !== bookId) return false
-    const resource = { type: 'home', bookId }
-    if (!openResource(resource, { pinned: true, focus: false })) return false
-    const view = state.views.find(item => workspaceResourceKey(item.resource) === workspaceResourceKey(resource))
-    return view ? move(true, view.id) : false
   }
   function activate(id) {
     if (!state.views.some(view => view.id === id)) return false
@@ -186,19 +186,40 @@ export function provideComposableWorkspace(route, { openAssistant, openChapter, 
     }
     if (disposed || ticket !== revision || !state.views.includes(view) || state.composingViewId === id) { state.notice = '内容位置刚发生变化，请重新关闭。'; return false }
     if (taskSummaries.value.some(task => task.viewId === id)) { state.notice = '当前任务仍在运行，请先完成或停止任务。'; return false }
-    // Closing a route-backed host must not remount its native page (or reconnect).
-    if (hostedRoute.value?.id === id) {
-      try { if (!returnToPrimary || await returnToPrimary(view.resource) === false) { state.notice ||= '未能返回正文，工作台仍保留。'; return false } }
-      catch { state.notice = '未能返回正文，工作台仍保留。'; return false }
-      if (disposed || !accepts(view.resource) || !state.views.includes(view) || state.composingViewId === id || taskSummaries.value.some(task => task.viewId === id)) { state.notice = '页面或任务状态已变化，请重新关闭。'; return false }
-    }
+    const closingPrimary = primaryChapter.value?.id === id
+    const closingHosted = hostedRoute.value?.id === id
+    const closingMain = state.mainModuleId === id || (closingPrimary && !state.mainModuleId)
+    const mainViews = state.views.filter(item => item.group === 'main' && item.resource.type !== 'home')
+    const next = closingMain ? chooseCloseNeighbor(mainViews, id) : null
+    const nextDocument = next && ['chapter', 'exploration'].includes(next.resource.type) ? next.resource : null
+    if (view.group === 'main' && (closingPrimary || closingHosted)) {
+      const resource = nextDocument || (closingHosted && mainViews.some(item => item.id === primaryChapter.value?.id)
+        ? primaryChapter.value.resource : null)
+      try {
+        if (!returnToPrimary || await returnToPrimary({ bookId: view.resource.bookId, resource }) === false) {
+          state.notice ||= '无法关闭当前内容，请先处理未保存的修改。'
+          return false
+        }
+      } catch {
+        state.notice = '无法关闭当前内容，工作区仍保留。'
+        return false
+      }
+      if (disposed || !accepts(view.resource) || !state.views.includes(view) || state.composingViewId === id || taskSummaries.value.some(task => task.viewId === id)) {
+        state.notice = '页面或任务状态已变化，请重新关闭。'
+        return false
+      }
+    } else if (nextDocument && await selectMain(next.id) === false) return false
     revision += 1
     state.notice = ''
     const index = state.views.indexOf(view)
     state.views.splice(index, 1)
-    if (state.activeId === id) state.activeId = state.views[Math.min(index, state.views.length - 1)]?.id || ''
-    if (state.sideActiveId === id) state.sideActiveId = state.views.find(view => view.group !== 'main')?.id || ''
-    if (state.mainModuleId === id) state.mainModuleId = state.views.find(view => view.group === 'main' && !['chapter', 'exploration'].includes(view.resource.type))?.id || ''
+    delete viewTitles[id]
+    delete viewIcons[id]
+    if (state.sideActiveId === id) state.sideActiveId = state.views.find(item => item.group === 'side')?.id || ''
+    if (closingMain && (state.mainModuleId === id || state.mainModuleId === primaryChapter.value?.id || !state.mainModuleId)) {
+      state.mainModuleId = state.views.includes(next) ? next.id : ''
+      state.activeId = state.mainModuleId || state.sideActiveId
+    } else if (state.activeId === id) state.activeId = state.mainModuleId || state.sideActiveId
     if (!state.views.length) { state.expanded = false; returnFocus?.isConnected && returnFocus.focus?.({ preventScroll: true }); returnFocus = null }
     persist(); return true
   }
@@ -214,36 +235,74 @@ export function provideComposableWorkspace(route, { openAssistant, openChapter, 
     chapterNavigator = navigate
     return () => { if (chapterNavigator === navigate) chapterNavigator = null }
   }
-  async function selectMain(id) {
-    const view = state.views.find(view => view.id === id)
-    if (!view || state.composingViewId || state.primaryComposing) return false
-    if (['chapter', 'exploration'].includes(view.resource.type)) {
-      const ticket = revision
+  function previousMainTab(resource) {
+    const kind = mainTabKind(resource.type)
+    return kind && state.views.find(view => view.group === 'main' && mainTabKind(view.resource.type) === kind)
+  }
+  function placeMainView(view) {
+    const previous = previousMainTab(view.resource)
+    if (previous && previous.id !== view.id) {
+      const oldIndex = state.views.findIndex(item => item.id === view.id)
+      if (oldIndex >= 0) state.views.splice(oldIndex, 1)
+      state.views.splice(state.views.indexOf(previous), 1, view)
+      if (state.mainModuleId === previous.id) state.mainModuleId = view.id
+      if (state.activeId === previous.id) state.activeId = view.id
+      view.pinned ||= previous.pinned
+      delete viewTitles[previous.id]
+      delete viewIcons[previous.id]
+    } else if (!state.views.some(item => item.id === view.id)) {
+      state.views.push(view)
+    }
+    view.group = 'main'
+    if (state.sideActiveId === view.id) state.sideActiveId = state.views.find(item => item.group === 'side')?.id || ''
+  }
+  async function selectMain(id, requested = null) {
+    let view = state.views.find(view => view.id === id)
+    const target = requested || view?.resource
+    if (!target || state.composingViewId || state.primaryComposing) return false
+    const previous = previousMainTab(target)
+    if (!view && !previous && state.views.length >= WORKSPACE_VIEW_LIMIT) { state.notice = '请先关闭一份已打开的内容，再打开新的内容。'; return false }
+    const ticket = ++revision
+    if (mainTabKind(target.type) === 'settings') {
+      // The destination can be open in the background with unsaved edits.
+      for (const panel of new Set([previous, view])) {
+        if (!panel) continue
+        if (taskSummaries.value.some(task => task.viewId === panel.id) || (guards.has(panel.id) && await guards.get(panel.id)() === false)) {
+          state.notice = '请先保存当前修改，或处理待确认内容。'; return false
+        }
+      }
+      if (ticket !== revision) return false
+    }
+    if (['chapter', 'exploration'].includes(target.type)) {
       try {
-        const target = view.resource
         const navigate = route.name === 'authoring' && chapterNavigator ? chapterNavigator : openChapter
         if (!navigate || await navigate(target) === false) { state.notice = '未能切换章节，请先处理保存问题或未确认的草稿。'; return false }
-        // From a standalone map the editor registers its navigator during the route change.
         if (navigate === openChapter && target.nodeId && target.matchText) {
-          if (disposed || !accepts(target) || !state.views.includes(view) || route.name !== 'authoring'
-            || String(route.query.chapterId) !== target.id || (ticket !== revision && state.mainModuleId !== id)) return false
+          if (disposed || !accepts(target) || route.name !== 'authoring' || String(route.query.chapterId) !== target.id || ticket !== revision) return false
           if (!chapterNavigator || await chapterNavigator(target) === false) return false
         }
       } catch { state.notice = '未能打开章节，当前内容仍保留。'; return false }
-      // Route changes may report the accepted primary chapter. Check identity,
-      // never apply a late navigation result after switching projects/closing.
-      if (disposed || !accepts(view.resource) || !state.views.includes(view)) return false
-      if (ticket !== revision && state.mainModuleId !== id) return false
+      if (ticket !== revision) return false
     }
-    view.group = 'main'; state.mainModuleId = id; state.activeId = id
-    if (state.sideActiveId === id) state.sideActiveId = state.views.find(item => item.group !== 'main')?.id || ''
-    revision += 1; state.hidden = false; state.expanded = false; persist(); return true
+    if (disposed || !accepts(target) || state.primaryComposing || state.composingViewId) return false
+    // The editor can already have reported the accepted chapter while navigating.
+    view = state.views.find(item => item.id === id) || { id, resource: target, group: 'main', pinned: false }
+    if (requested) {
+      // Reopening the settings workspace resumes its last entry. An explicit
+      // location (including another worldbook) owns its own navigation state.
+      const resumeSettings = mainTabKind(target.type) === 'settings' && target.type !== 'entry'
+        && view.resource.worldbookId === target.worldbookId && !target.entryId && !target.settingsView && !target.settingsCategory
+      view.resource = resumeSettings ? { ...view.resource, ...target } : target
+    }
+    placeMainView(view)
+    state.mainModuleId = id; state.activeId = id
+    revision += 1; state.hidden = false; state.expanded = false; state.notice = ''; persist(); return true
   }
   function move(expanded, id = state.activeId) {
     if (state.composingViewId || state.primaryComposing) { state.notice = '请先完成当前输入，再移动内容。'; return false }
     const view = state.views.find(view => view.id === id)
     if (!view) return false
-    if (expanded && ['chapter', 'exploration'].includes(view.resource.type)) return selectMain(id)
+    if (expanded && (mainTabKind(view.resource.type) || view.resource.type === 'exploration')) return selectMain(id)
     view.group = expanded ? 'main' : 'side'
     state.activeId = id
     if (expanded) {
@@ -260,6 +319,10 @@ export function provideComposableWorkspace(route, { openAssistant, openChapter, 
     state.mainModuleId = state.views.find(view => view.group === 'main' && view.id === primaryChapter.value?.id)?.id || ''; state.activeId = state.mainModuleId; revision += 1; state.hidden = false; persist(); return true
   }
   function hide() { if (state.composingViewId) return false; revision += 1; state.hidden = true; state.expanded = false; state.mainModuleId = ''; persist(); return true }
+  function clearPrimaryChapter() {
+    primaryChapter.value = null
+    primaryReturnResource.value = null
+  }
   function trackPrimaryChapter(resource, title) {
     const normalized = normalizeWorkspaceResource(resource)
     if (!normalized || !['chapter', 'exploration'].includes(normalized.type) || !accepts(normalized)) return
@@ -267,16 +330,13 @@ export function provideComposableWorkspace(route, { openAssistant, openChapter, 
     let view = state.views.find(view => workspaceResourceKey(view.resource) === key)
     primaryChapter.value = { id: view?.id || key, resource: normalized, title }
     primaryReturnResource.value = normalized
-    // A chapter already open for comparison stays there until explicitly moved.
-    if (view?.group === 'side') {
+    if (view?.group === 'side' && !previousMainTab(normalized)) {
       if (['chapter', 'exploration'].includes(state.views.find(item => item.id === state.mainModuleId)?.resource.type)) state.mainModuleId = ''
       return
     }
-    if (!view) {
-      if (state.views.length >= WORKSPACE_VIEW_LIMIT) return
-      view = { id: key, resource: normalized, pinned: false, group: 'main' }
-      state.views.push(view)
-    }
+    if (!view && !previousMainTab(normalized) && state.views.length >= WORKSPACE_VIEW_LIMIT) return
+    view ||= { id: key, resource: normalized, pinned: false, group: 'main' }
+    placeMainView(view)
     view.title = title
     if (!state.mainModuleId || ['chapter', 'exploration'].includes(state.views.find(item => item.id === state.mainModuleId)?.resource.type)) state.mainModuleId = view.id
     persist()
@@ -323,7 +383,7 @@ export function provideComposableWorkspace(route, { openAssistant, openChapter, 
   })
   onScopeDispose(() => { disposed = true; revision += 1; assistantSessions.dispose(); guards.clear(); taskAdapters.clear() })
   const onlineMountAllowed = computed(() => route.name !== 'experience' && (route.name !== 'online-experience' || hostedRoute.value?.resource.type === 'online-editor'))
-  const host = { pendingRailSelection, activeDirectorySurface, navigationDirectory, bindDirectorySurface, extensions: workspaceExtensions, directory, bindSettingNameInserter, insertSettingName, openHome, tabsTarget, viewTitles, viewIcons, directoryTarget, directoryDocked, prepareOpen, primaryReturnResource, primaryTitle, primaryChapter, railTarget, railDocked, onlineMountAllowed, state, scope, activeView, moduleNavigation, hostedRoute, taskSummaries, bindChapterNavigator, reorderView, selectMain, showPrimary, trackPrimaryChapter, attachAssistant: assistantSessions.attach, assistantSummary: assistantSessions.summary, focusView, openAt, openResource, updateResource, activate, bindScope, registerGuard, registerTaskAdapter, prepareLeave, close, move, hide, pin, resize, resetLayout }
+  const host = { clearPrimaryChapter, pendingRailSelection, activeDirectorySurface, navigationDirectory, bindDirectorySurface, extensions: workspaceExtensions, directory, bindSettingNameInserter, insertSettingName, tabsTarget, viewTitles, viewIcons, directoryTarget, directoryDocked, prepareOpen, primaryReturnResource, primaryTitle, primaryChapter, railTarget, railDocked, onlineMountAllowed, state, scope, activeView, moduleNavigation, hostedRoute, taskSummaries, bindChapterNavigator, reorderView, selectMain, showPrimary, trackPrimaryChapter, attachAssistant: assistantSessions.attach, assistantSummary: assistantSessions.summary, focusView, openAt, openResource, updateResource, activate, bindScope, registerGuard, registerTaskAdapter, prepareLeave, close, move, hide, pin, resize, resetLayout }
   provide(COMPOSABLE_WORKSPACE_CONTEXT, host)
   return host
 }

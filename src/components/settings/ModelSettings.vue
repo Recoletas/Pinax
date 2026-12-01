@@ -1,4 +1,7 @@
 <script setup>
+import { computed } from 'vue'
+import AssistantRuntimeSettings from './AssistantRuntimeSettings.vue'
+import { desktopAssistantAvailable } from '../../composables/useDesktopAssistantRuntime.js'
 import { useSettingsPopup } from '../../composables/useSettingsPopup.js'
 import { useModelCatalog } from '../../composables/useModelCatalog.js'
 import ApiSettingsPanel from '../worldbook/ApiSettingsPanel.vue'
@@ -6,16 +9,18 @@ import ImageModelPicker from '../media/ImageModelPicker.vue'
 import VideoModelPicker from '../media/VideoModelPicker.vue'
 import { tr } from '../../i18n/index.js'
 const { modelKind } = useSettingsPopup()
-const catalog = useModelCatalog(modelKind)
-const kinds = [{ id:'text', label:'文本' }, { id:'image', label:'图片' }, { id:'video', label:'视频' }]
+const catalog = useModelCatalog(computed(() => modelKind.value === 'assistant' ? 'text' : modelKind.value))
+const activeKind = computed(() => desktopAssistantAvailable && modelKind.value === 'text' ? 'assistant' : modelKind.value)
+const kinds = [desktopAssistantAvailable ? { id:'assistant', label:'文本与助手' } : { id:'text', label:'文本' }, { id:'image', label:'图片' }, { id:'video', label:'视频' }]
 </script>
 <template>
   <div class="model-settings">
-    <nav :aria-label="tr('模型类型')" class="model-settings-kinds"><button v-for="kind in kinds" :key="kind.id" type="button" :aria-pressed="modelKind === kind.id" @click="modelKind = kind.id">{{ tr(kind.label) }}</button></nav>
-    <ApiSettingsPanel v-if="modelKind === 'text'" manage />
+    <nav :aria-label="tr('模型类型')" class="model-settings-kinds"><button v-for="kind in kinds" :key="kind.id" type="button" :aria-pressed="activeKind === kind.id" @click="modelKind = kind.id">{{ tr(kind.label) }}</button></nav>
+    <AssistantRuntimeSettings v-if="activeKind === 'assistant' && desktopAssistantAvailable" :open-api="modelKind === 'text'" />
+    <ApiSettingsPanel v-else-if="modelKind === 'text'" manage />
     <ImageModelPicker v-else-if="modelKind === 'image'" manage :model-value="catalog.selectedId.value" :configs="catalog.configs.value" @update:model-value="catalog.select" @configs-updated="catalog.refresh" />
     <VideoModelPicker v-else manage :model-value="catalog.selectedId.value" :configs="catalog.configs.value" @update:model-value="catalog.select" @configs-updated="catalog.refresh" />
-    <p v-if="catalog.error.value" role="alert">{{ tr(catalog.error.value) }}</p>
+    <p v-if="activeKind !== 'assistant' && catalog.error.value" role="alert">{{ tr(catalog.error.value) }}</p>
   </div>
 </template>
 <style scoped>

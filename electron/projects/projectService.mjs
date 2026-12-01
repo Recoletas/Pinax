@@ -152,6 +152,19 @@ export function createProjectService(deps = {}) {
         itemId, relativePath: item?.relativePath, expectedRevision: input.revision, text: input.text
       }, input.contentHash)
     },
+    async reviewChapters({ bookId, chapterId, projectId, directory }) {
+      const current = requireActive()
+      if (current.manifest.projectId !== projectId || current.root !== directory) throw desktopError(DESKTOP_ERROR_CODES.STALE_REVISION, '当前作品已切换')
+      const catalog = await operations.manuscript({ action: 'catalog' })
+      const chapters = catalog.find(book => book.id === bookId)?.chapters || []
+      const index = chapters.findIndex(chapter => chapter.id === chapterId)
+      if (index < 0) throw desktopError(DESKTOP_ERROR_CODES.INVALID_INPUT, '当前章节未绑定原稿')
+      return chapters.map(chapter => {
+        const itemId = current.chapterBindings.get(JSON.stringify([bookId, chapter.id]))
+        const item = current.database.getItemById(itemId)
+        return { id: chapter.id, title: chapter.title, file: item?.relativePath || null }
+      })
+    },
     async readText(input) {
       return requireActive().repository.readText(input.itemId)
     },

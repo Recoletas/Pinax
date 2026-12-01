@@ -1707,16 +1707,42 @@
   display: flex;
   flex-direction: column;
   justify-content: center;
-  align-items: flex-start;
-  gap: 18px;
-  width: min(620px, 100%);
+  align-items: center;
+  gap: 20px;
+  width: min(520px, 100%);
+  text-align: center;
+  animation: wall-empty-in 420ms cubic-bezier(.2, .8, .2, 1) both;
   margin: 0 auto;
   padding: 24px 18px 84px;
 }
 
 .writing-page .wall__empty-copy {
   display: grid;
-  gap: 7px;
+  gap: 8px;
+}
+
+.writing-page .wall__empty-mark {
+  border-radius: 12px;
+  opacity: .9;
+  box-shadow: 0 10px 30px -12px rgb(0 0 0 / .35);
+}
+
+.writing-page .wall__empty-hint {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.writing-page .wall__pin-cta--quiet {
+  border-color: var(--hairline-soft) !important;
+  background: transparent !important;
+  color: var(--text-secondary) !important;
+}
+
+@keyframes wall-empty-in {
+  from { opacity: 0; transform: translateY(6px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .writing-page .wall__dossier-empty { animation: none; }
 }
 
 .writing-page .wall__empty-kicker {
@@ -1730,7 +1756,7 @@
 .writing-page .wall__empty-copy strong {
   color: var(--archive-ink);
   font-family: var(--font-display);
-  font-size: 26px;
+  font-size: 22px;
   font-weight: 500;
   letter-spacing: 0;
 }

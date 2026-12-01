@@ -42,15 +42,29 @@ const HOME_TAB_ID = 'pinax-home'
 const homeTab = { id: HOME_TAB_ID, key: 'home', title: '首页', surface: 'home', pinned: true }
 const tabs = computed(() => {
   const grouped = groupWorkspaceProjectTabs(workspaceTabs.tabs, workspaceTabs.activeTabId)
-  const mainViews = contentWorkspace?.state.views.filter(view => view.group === 'main' && view.resource.type !== 'home') || []
-  const globalViews = mainViews.filter(view => !view.resource.bookId).map(view => ({ id: `content:${view.id}`, key: view.id, view, pinned: view.pinned, title: WORKSPACE_VIEW_TYPES[view.resource.type]?.title, icon: WORKSPACE_VIEW_TYPES[view.resource.type]?.icon }))
-  return [homeTab, ...grouped.flatMap(tab => tab.projectGrouped && tab.projectId === route.query.bookId && mainViews.length
-    ? mainViews.map(view => ({ id: `content:${view.id}`, key: view.id, view, pinned: view.pinned, title: contentWorkspace.viewTitles[view.id] || view.title || WORKSPACE_VIEW_TYPES[view.resource.type]?.title || '内容', icon: contentWorkspace.viewIcons[view.id] || WORKSPACE_VIEW_TYPES[view.resource.type]?.icon, projectId: tab.projectId, scope: 'project' })) : [tab]), ...globalViews]
+  const bookId = route.query.bookId
+  if (route.name === 'welcome') return [homeTab, ...grouped.filter(tab => tab.projectGrouped)]
+  const mainViews = contentWorkspace?.state.views.filter(view =>
+    view.group === 'main' && view.resource.type !== 'home' && view.resource.bookId === (bookId || '')
+  ) || []
+  const contentTabs = mainViews.map(view => ({
+    id: `content:${view.id}`, key: view.id, view, pinned: view.pinned,
+    title: contentWorkspace.viewTitles[view.id] || view.title || WORKSPACE_VIEW_TYPES[view.resource.type]?.title || '内容',
+    icon: contentWorkspace.viewIcons[view.id] || WORKSPACE_VIEW_TYPES[view.resource.type]?.icon,
+    projectId: bookId, scope: bookId ? 'project' : 'global'
+  }))
+  if (bookId) {
+    const current = grouped.find(tab => tab.projectGrouped && tab.projectId === bookId)
+    return [homeTab, ...(contentTabs.length ? contentTabs : current ? [{ ...current, closable: false }] : [])]
+  }
+  return [homeTab, ...grouped.filter(tab => tab.scope !== 'project'), ...contentTabs]
 })
 const activeTabId = computed(() => {
-  if (route.name === 'welcome' && !contentWorkspace?.state.mainModuleId || !contentWorkspace?.state.hidden && contentWorkspace?.state.views.find(view => view.id === contentWorkspace.state.mainModuleId)?.resource.type === 'home') return HOME_TAB_ID
-  const id = !contentWorkspace?.state.hidden && contentWorkspace?.state.mainModuleId || contentWorkspace?.primaryChapter.value?.id
-  return tabs.value.some(tab => tab.id === `content:${id}`) ? `content:${id}` : workspaceTabs.activeTabId
+  if (route.name === 'welcome') return HOME_TAB_ID
+  const id = (!contentWorkspace?.state.hidden && contentWorkspace?.state.mainModuleId) || contentWorkspace?.primaryChapter.value?.id
+  const contentId = `content:${id}`
+  if (tabs.value.some(tab => tab.id === contentId)) return contentId
+  return tabs.value.find(tab => tab.id === workspaceTabs.activeTabId || tab.closable === false)?.id || ''
 })
 async function revealActiveTab() {
   await nextTick()
@@ -112,8 +126,7 @@ async function activateTab(tabId) {
     await contentWorkspace.activate(content.id); return
   }
   if (tabId === HOME_TAB_ID) {
-    if (contentWorkspace?.scope.value.bookId) await contentWorkspace.openHome()
-    else if (await contentWorkspace?.prepareOpen('main')) { contentWorkspace.hide(); void router.push({ name: 'welcome' }) }
+    await router.push({ name: 'welcome' })
     return
   }
   const tab = workspaceTabs.tabs.find(tab => tab.id === tabId)
@@ -125,21 +138,13 @@ async function activateTab(tabId) {
 }
 
 async function closeTab(tabId) {
-  const content = tabs.value.find(tab => tab.id === tabId)?.view
+  const tab = tabs.value.find(item => item.id === tabId)
+  if (!tab || tab.pinned || tab.closable === false) return
+  const content = tab.view
   if (content) {
-    const current = activeTabId.value === tabId
-    if (await contentWorkspace.close(content.id)) {
-      delete contentWorkspace.viewTitles[content.id]; delete contentWorkspace.viewIcons[content.id]
-      if (current && !contentWorkspace.state.mainModuleId) {
-        const next = contentWorkspace.state.views.find(view => view.group === 'main')
-        if (next) await contentWorkspace.activate(next.id)
-      }
-      focusActiveTab()
-    }
+    if (await contentWorkspace.close(content.id)) focusActiveTab()
     return
   }
-  if (tabId === HOME_TAB_ID) return
-  const tab = tabs.value.find(item => item.id === tabId)
   const operation = tab?.projectGrouped ? closeWorkspaceProject(workspaceTabs, router, tab.projectId) : closeWorkspaceTab(workspaceTabs, router, tabId)
   void operation.then(() => {
     focusActiveTab()
@@ -267,7 +272,7 @@ onBeforeUnmount(() => {
           <span v-if="tab.dirty" class="ws-tab__dirty" :title="tr(&quot;有未保存更改&quot;)" :aria-label="tr(&quot;有未保存更改&quot;)"></span>
         </button>
         <button
-          v-if="!tab.pinned"
+          v-if="!tab.pinned && tab.closable !== false"
           class="ws-tab__close"
           type="button"
           :aria-label="tr('关闭 {value0}', { value0: displayTitle(tab) })"
@@ -490,4 +495,14 @@ onBeforeUnmount(() => {
   }
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .ws-tab.is-active :is(.ws-tab__icon, .ws-tab__brand) {
+    animation: workspace-icon-in 180ms ease-out both;
+  }
+}
+
+@keyframes workspace-icon-in {
+  from { opacity: .45; transform: translateY(2px) scale(.9); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
 </style>

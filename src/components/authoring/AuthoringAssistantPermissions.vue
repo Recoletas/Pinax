@@ -3,7 +3,7 @@ import { computed, nextTick, ref, unref, watch } from 'vue'
 import { createAssistantPermissionPreference } from '../../../shared/assistantPermission.js'
 import { tr } from '../../i18n/index.js'
 import WorkbenchIcon from '../workbench/WorkbenchIcon.vue'
-const props = defineProps({ assistant: Object, busy: Boolean })
+const props = defineProps({ assistant: Object, busy: Boolean, chapterOnly: Boolean })
 const emit = defineEmits(['resize'])
 const agentState = computed(() => unref(props.assistant?.agentState) || {})
 const policy = computed(() => agentState.value.permission || createAssistantPermissionPreference())
@@ -34,9 +34,9 @@ function selectChapter(id, selected) {
 </script>
 <template>
   <div class="assistant-permissions" data-test="assistant-permissions">
-    <button type="button" class="assistant-permissions__mode" :disabled="busy" @click="update({ mode: 'auto', scope: 'book' })"><span>{{ tr('全书自动修改，无需逐条确认') }}<small>{{ tr('正文、设定和大纲在授权范围内直接保存') }}</small></span><WorkbenchIcon v-if="policy.mode === 'auto' && policy.scope === 'book'" name="check" :size="15" /></button>
+    <button type="button" class="assistant-permissions__mode" :disabled="busy" @click="update({ mode: 'auto', scope: 'book' })"><span>{{ tr('全书自动修改，无需逐条确认') }}<small>{{ tr(chapterOnly ? '正文在授权范围内直接保存' : '正文、设定和大纲在授权范围内直接保存') }}</small></span><WorkbenchIcon v-if="policy.mode === 'auto' && policy.scope === 'book'" name="check" :size="15" /></button>
     <small v-if="agentState.permissionPending" class="assistant-permissions__pending" role="status">{{ tr('下次发送生效') }}</small>
-    <button v-for="mode in modes" :key="mode.id" class="assistant-permissions__mode" type="button" :aria-pressed="policy.mode === mode.id" :disabled="busy" @click="update({ mode: mode.id })"><span>{{ tr(mode.label) }}<small>{{ tr(mode.detail) }}</small></span><WorkbenchIcon v-if="policy.mode === mode.id" name="check" :size="15" /></button>
+    <button v-for="mode in modes" :key="mode.id" class="assistant-permissions__mode" type="button" :aria-pressed="policy.mode === mode.id" :disabled="busy" @click="update({ mode: mode.id })"><span>{{ tr(mode.label) }}<small>{{ tr(chapterOnly && mode.id !== 'read' ? (mode.id === 'auto' ? '正文在授权范围内直接保存' : '审阅后保存正文') : mode.detail) }}</small></span><WorkbenchIcon v-if="policy.mode === mode.id" name="check" :size="15" /></button>
     <div v-if="policy.mode !== 'read'" class="assistant-permissions__range" role="group" :aria-label="tr('正文章节范围')">
       <small class="assistant-permissions__scope-label">{{ tr('正文章节范围') }}</small>
       <div class="assistant-permissions__presets">

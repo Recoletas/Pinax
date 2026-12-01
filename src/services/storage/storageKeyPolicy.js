@@ -29,6 +29,7 @@ export const STORAGE_KEY_POLICY = Object.freeze({
   WRITING_BLOCK_HISTORY: 'project',
   WRITING_RECOVERY_DRAFTS: 'project',
   WRITING_TYPOGRAPHY: 'preference',
+  WRITING_INLINE_SUGGESTIONS: 'preference',
   LOCAL_MIRROR_SETTINGS: 'preference',
   LOCAL_MIRROR_RECEIPTS: 'disposable',
   AUTHORING_REVIEW_RUNS: 'project',

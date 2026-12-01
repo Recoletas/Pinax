@@ -188,8 +188,8 @@ onBeforeUnmount(() => { host.tabsTarget.value = null; host.railTarget.value = nu
 .workspace-tabs-host { flex: none; min-width: 0; }
 :global(html[data-pinax-desktop='windows'] .workspace-content-groups.has-reference .ws-tabs) { padding-inline-end: 8px; }
 /* The activity bar and sidebar are siblings of the editor, never its owners. */
-.workspace-activity-bar { display: flex; flex: 0 0 44px; flex-direction: column; align-items: stretch; padding-top: 4px; background: var(--workbench-chrome); border-inline-end: 1px solid transparent; }
-.workspace-activity-bar button { position: relative; display: grid; place-items: center; width: 44px; height: 46px; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--text-muted); cursor: pointer; }
+.workspace-activity-bar { display: flex; flex: 0 0 44px; flex-direction: column; align-items: center; gap: 4px; padding-top: 8px; background: var(--workbench-chrome); border-inline-end: 1px solid transparent; }
+.workspace-activity-bar button { position: relative; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 9px; background: transparent; color: var(--text-muted); cursor: pointer; transition: background-color 140ms ease, color 140ms ease; }
 .workspace-activity-bar .is-bottom { margin-top: auto; margin-bottom: 8px; }
 .workspace-activity-bar button:hover { color: var(--text-primary); background: var(--nav-hover); }
 .workspace-activity-bar button.active { color: var(--text-primary); background: var(--workbench-selected); }

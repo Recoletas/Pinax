@@ -1,5 +1,5 @@
-// Line-oriented patience diff. Unique common lines anchor separate edits so
-// unchanged paragraphs aren't reported as deleted and recreated.
+import { diffArrays, diffChars } from 'diff'
+
 const lines = text => {
   const value = String(text || '').replace(/\r\n/g, '\n')
   return value ? value.replace(/\n$/, '').split('\n') : []
@@ -8,38 +8,10 @@ export const assistantChangeGroup = change => change.kind === 'chapter' ? '正�
 export function assistantChangeDiff(change) {
   const before = lines(change.operation === 'insert' ? '' : change.before)
   const after = lines(change.after)
-  const output = []
-  function walk(a0, a1, b0, b1) {
-    while (a0 < a1 && b0 < b1 && before[a0] === after[b0]) { output.push({ type: 'context', text: before[a0++] }); b0++ }
-    let tail = 0
-    while (a0 < a1 - tail && b0 < b1 - tail && before[a1 - tail - 1] === after[b1 - tail - 1]) tail++
-    const ae = a1 - tail, be = b1 - tail
-    const positions = (list, from, to) => {
-      const map = new Map()
-      for (let i = from; i < to; i++) map.set(list[i], map.has(list[i]) ? -1 : i)
-      return map
-    }
-    const left = positions(before, a0, ae), right = positions(after, b0, be)
-    const pairs = [...left].filter(([text, index]) => index >= 0 && right.has(text) && right.get(text) >= 0).map(([text, index]) => [index, right.get(text)])
-    const tails = [], previous = []
-    for (let i = 0; i < pairs.length; i++) {
-      let low = 0, high = tails.length
-      while (low < high) { const middle = (low + high) >> 1; if (pairs[tails[middle]][1] < pairs[i][1]) low = middle + 1; else high = middle }
-      previous[i] = low ? tails[low - 1] : -1; tails[low] = i
-    }
-    const anchors = []
-    for (let i = tails.at(-1); i != null && i >= 0; i = previous[i]) anchors.push(pairs[i])
-    anchors.reverse()
-    if (anchors.length) {
-      for (const [ai, bi] of anchors) { walk(a0, ai, b0, bi); output.push({ type: 'context', text: before[ai] }); a0 = ai + 1; b0 = bi + 1 }
-      walk(a0, ae, b0, be)
-    } else {
-      for (let i = a0; i < ae; i++) output.push({ type: 'remove', text: before[i] })
-      for (let i = b0; i < be; i++) output.push({ type: 'add', text: after[i] })
-    }
-    for (let i = ae; i < a1; i++) output.push({ type: 'context', text: before[i] })
-  }
-  walk(0, before.length, 0, after.length)
+  const output = diffArrays(before, after).flatMap(part => {
+    const type = part.added ? 'add' : part.removed ? 'remove' : 'context'
+    return part.value.map(text => ({ type, text }))
+  })
   if (change.details) {
     const metadata = assistantChangeDiff({ before: change.detailsBaseline || '', after: JSON.stringify(change.details, null, 2) })
     output.push({ type: 'context', text: '结构属性' }, ...metadata.lines)
@@ -50,4 +22,40 @@ export function assistantChangeDiff(change) {
     removed: output.filter(line => line.type === 'remove').length,
     lines: output.map(line => ({ ...line, oldLine: line.type === 'add' ? '' : ++oldLine, newLine: line.type === 'remove' ? '' : ++newLine }))
   }
+}
+
+
+// jsdiff walks code points. Accumulate UTF-16 lengths to match manuscript
+// offsets and ProseMirror text positions without splitting surrogate pairs.
+export function assistantInlineChangeRanges(change) {
+  const before = ['append', 'insert'].includes(change.operation) ? '' : String(change.before || '')
+  const after = String(change.after || '')
+  const removed = [], added = []
+  let offset = 0, first = null
+  const parts = diffChars(before, after, { timeout: 40 })
+  if (!parts) return { first: 0, removed: before ? [{ from: 0, to: before.length }] : [], added: after ? [after] : [] }
+  for (const part of parts) {
+    if (part.added || part.removed) first ??= offset
+    if (part.added) {
+      added.push(part.value)
+      continue
+    }
+    const end = offset + part.value.length
+    if (part.removed) removed.push({ from: offset, to: end })
+    offset = end
+  }
+  return { first: first ?? 0, removed, added }
+}
+
+export function locateAssistantChapterEdit(markdown, change) {
+  if (change.operation === 'append') {
+    return markdown === change.baseline || change.anchor?.prefix && markdown.endsWith(change.anchor.prefix) ? markdown.length : -1
+  }
+  const before = change.operation === 'insert' ? '' : change.before
+  const { prefix = '', suffix = '' } = change.anchor || {}
+  const contextual = prefix + before + suffix
+  const match = contextual ? markdown.indexOf(contextual) : -1
+  if (match >= 0 && match === markdown.lastIndexOf(contextual)) return match + prefix.length
+  const exact = before ? markdown.indexOf(before) : -1
+  return exact >= 0 && exact === markdown.lastIndexOf(before) ? exact : -1
 }

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { desktopFiles } from './desktopFiles.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { loadDocumentMetadata } from '../services/projectDocumentMetadata.js'
@@ -139,6 +141,8 @@ export function resolveProject({ projectPath, projectId } = {}) {
 }
 
 function chapterFiles(root) {
+  const desktop = desktopFiles(root, 'chapter')
+  if (desktop) return { files: desktop.slice(0, 500).map(row => row.absolute), total: desktop.length, truncated: desktop.length > 500 }
   const dir = path.join(root, '正文')
   if (!fs.existsSync(dir)) return { files: [], total: 0, truncated: false }
   const all = fs.readdirSync(dir)
@@ -167,7 +171,7 @@ export function listChapters(root) {
     return {
       index,
       title: chapterTitle(path.basename(file), index, root),
-      file: `正文/${path.basename(file)}`,
+      file: path.relative(root, file).split(path.sep).join('/'),
       bytes
     }
   })
@@ -180,7 +184,7 @@ export function chapterStats(root) {
 }
 
 function readText(file) {
-  const text = fs.readFileSync(file, 'utf-8').replace(/\r\n/g, '\n')
+  const text = fs.readFileSync(file, 'utf-8').replace(/\r\n?/g, '\n')
   if (text.length > 2 * 1024 * 1024) throw failure('ERR_FILE_TOO_LARGE', '章节超过 2MB 读取上限。')
   return text
 }
@@ -205,13 +209,15 @@ export function readChapter(root, { index, title, offset = 0, maxChars = 20000 }
 
   const limit = Math.max(1000, Math.min(200000, Number(maxChars) || 20000))
   const start = Math.max(0, Math.min(Number(offset) || 0, 10 * 1024 * 1024))
-  const content = readText(files[target]).trim()
+  const raw = readText(files[target])
+  const content = raw.trim()
   const slice = content.slice(start, start + limit)
   return {
     index: target,
     title: chapterTitle(path.basename(files[target]), target, root),
-    file: `正文/${path.basename(files[target])}`,
+    file: path.relative(root, files[target]).split(path.sep).join('/'),
     chars: content.length,
+    contentHash: createHash('sha256').update(raw).digest('hex'),
     offset: start,
     content: slice,
     truncated: start + slice.length < content.length,
@@ -222,7 +228,13 @@ export function readChapter(root, { index, title, offset = 0, maxChars = 20000 }
 export function readWorldbook(root) {
   assertNoPendingMirrorTransaction(root)
   const dir = path.join(root, '世界书')
-  if (!fs.existsSync(dir)) return { entries: [], warnings: ['项目没有「世界书」目录'] }
+  if (!fs.existsSync(dir)) {
+    const references = desktopFiles(root, 'reference')
+    if (references) return { worldbook: { entries: references.map(row => ({
+      id: row.id, name: path.parse(row.relative).name, type: 'reference', content: readText(row.absolute)
+    })) }, warnings: ['条目来自桌面项目登记的参考原文。'] }
+    return { entries: [], warnings: ['项目没有「世界书」目录'] }
+  }
   return service.readWorldbookFolder(dir)
 }
 

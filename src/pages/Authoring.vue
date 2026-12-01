@@ -247,7 +247,7 @@
         </div>
         <div class="wall__shelf-scene" :aria-label="tr(&quot;本章现场&quot;)">
           <AuthoringSceneRail
-            :projection="sceneProjection"
+            :projection="sceneProjection" :scene-clues="authoringSceneClues"
             @open-detail="openSceneDetail"
             @advance-with="handleSceneAdvanceWith"
             @edit="handleSceneEditRequest"
@@ -275,12 +275,15 @@
 
         <template v-else-if="!selectedChapterId">
           <div class="wall__dossier-empty">
+            <img class="wall__empty-mark" src="/pinax-icon-192.png" alt="" width="44" height="44" />
             <div class="wall__empty-copy">
-              <span class="wall__empty-kicker">{{ tr('空白章节') }}</span>
               <strong>{{ chapters.length ? tr('请从目录选择章节') : tr('尚未建立章节') }}</strong>
+              <span class="wall__empty-hint">{{ chapters.length ? tr('{book} · 共 {count} 章', { book: currentBook?.title || '', count: chapters.length }) : tr('从第一章开始，或导入已有书稿。') }}</span>
             </div>
             <div class="wall__empty-actions">
+              <button v-if="chapters.length" class="wall__pin-cta" type="button" @click="selectChapter(chapters.at(-1).id)">{{ tr('继续写：{title}', { title: chapters.at(-1).title || tr('最新一章') }) }}</button>
               <button v-if="!chapters.length" class="wall__pin-cta" type="button" @click="createNewChapter">{{ tr('建立第一章') }}</button>
+              <button v-else class="wall__pin-cta wall__pin-cta--quiet" type="button" @click="createNewChapter">{{ tr('新建章节') }}</button>
             </div>
           </div>
         </template>
@@ -445,13 +448,12 @@
             <WritingNotebookEditor
               :key="notebookDocumentKey"
               ref="notebookEditorRef"
-              :assistant-review="null"
-              @assistant-edit-action="applyInlineAssistantChange"
               :model-value="markdownContent"
               :document="writingDocument"
               :editable="!pendingGhostAdoption && !atomicHistoryBusy"
               :annotations="activeEditorAnnotations"
               :worldbook-mentions="writingWorldbookMentions"
+              :worldbook-entries="boundWorldbook?.entries"
               :active-annotation-id="activeAnnotationId"
               :inline-suggestion="copilotSuggestion"
               :inline-suggestion-visible="copilotVisible"
@@ -470,6 +472,8 @@
               block-menu-enabled
               :task-unit-id="reviewPanelOpen && reviewWorkflow.invocation.value?.pane === 'main' ? reviewWorkflow.invocation.value.unitId || '' : ''"
               :before-destructive-edit="protectMainDestructiveEdit"
+              :assistant-review="notebookAssistantReview"
+              @assistant-edit-action="actOnNotebookAssistantEdit"
               :interaction-owner="writingInteractionOwner"
               :data-document-role="wt3ActiveDoc ? 'exploration' : 'manuscript'"
               :class="{ 'has-writing-ghost': copilotVisible || blockPreview }"
@@ -484,7 +488,6 @@
               @command-menu-change="onNotebookCommandMenuChange"
               @composition-change="onNotebookCompositionChange"
               @writing-paste="onWritingPaste"
-              @blocked-structure-edit="handleBlockedStructureEdit"
               @editor-focus="activateMainPane"
               @editor-blur="writingAgentHost.notifyBlur()"
               @scroll-owner="handleNotebookScrollOwner"
@@ -745,6 +748,7 @@
             <button class="ctx-item" role="menuitem" @click="ctxAction('undo')" :disabled="historyInteractionLocked || !contextMenu.availability.undo">{{ tr('撤销') }}</button>
             <button class="ctx-item" role="menuitem" @click="ctxAction('redo')" :disabled="historyInteractionLocked || !contextMenu.availability.redo">{{ tr('重做') }}</button>
             <div class="ctx-divider"></div>
+            <button v-if="contextMenu.selectedText" class="ctx-item" role="menuitem" @click="ctxAction('clearMarks')" :disabled="historyInteractionLocked">{{ tr('清除字符格式') }}</button>
             <button class="ctx-item" role="menuitem" @click="ctxAction('cut')" :disabled="historyInteractionLocked || !contextMenu.availability.cut">{{ tr('剪切') }}</button>
             <button class="ctx-item" role="menuitem" @click="ctxAction('copy')" :disabled="!contextMenu.availability.copy">{{ tr('复制') }}</button>
             <button class="ctx-item" role="menuitem" @click="ctxAction('paste')" :disabled="historyInteractionLocked || !contextMenu.availability.paste" :title="contextMenu.availability.paste ? '' : tr('浏览器未授权读取剪贴板')">{{ tr('粘贴') }}</button>
@@ -870,7 +874,7 @@
           </div>
         </header>
 
-        <AuthoringRehearsalScene v-if="activeInspectorTool === 'rehearsal'" :projection="sceneProjection" :detail-open="inspectorTab === 'detail'" :recognition-pending="sceneRecognitionPending">
+        <AuthoringRehearsalScene v-if="activeInspectorTool === 'rehearsal'" :projection="sceneProjection" :scene-clues="authoringSceneClues" :detail-open="inspectorTab === 'detail'" :recognition-pending="sceneRecognitionPending">
         <nav v-if="inspectorTab !== 'detail'" class="writing-inspector__tabs" :aria-label="tr(&quot;现场与因果视图&quot;)">
           <button type="button" :class="{ active: sceneInspectorMode === 'current' }" @click="sceneInspectorMode = 'current'">{{ tr('当前') }}</button>
           <button type="button" :class="{ active: sceneInspectorMode === 'story' }" @click="sceneInspectorMode = 'story'">{{ tr('场景与因果') }}</button>
@@ -1009,7 +1013,7 @@
         </nav>
 
         <div v-if="activeInspectorTool === 'ai'" class="writing-inspector__body writing-inspector__body--assistant" data-authoring-inspector="ai">
-          <AuthoringAssistantWorkspace :assistant="knowledgeAssistant" :review-workflow="reviewWorkflow"
+          <AuthoringAssistantWorkspace ref="assistantRailRef" :chapter-id="wt3ActiveDoc ? undefined : String(selectedChapterId || '')" :assistant="knowledgeAssistant" :review-workflow="reviewWorkflow"
             :project-id="selectedBookId" :project-title="currentBook?.title || ''" :document-title="wt3ActiveDoc?.title || currentChapterTitle"
             :expanded="assistantWorkspace.expanded.value" :empty-book="assistantWorkspace.emptyBook.value" :notice="authoringMemoryNotice"
             @expand="assistantWorkspace.enter" @collapse="assistantWorkspace.leave" @open-evidence="assistantWorkspace.locateEvidence"
@@ -1074,13 +1078,11 @@
             :book-id="selectedBookId"
             :selected-text="selectedText"
             :document="writingDocument"
-            :caret-context="authoringSettingCaretContext"
+            :caret-context="authoringPosition"
+            :document-scope="activeDocumentSaveScopeKey()"
             :focus-entry-id="inspectorWorldbookEntryId"
-            :writing-unit="activeWritingUnit"
-            :scene-projection="sceneProjection"
-            :context-ledger="contextLedger"
+            :scene-projection="sceneProjection" :scene-clues="authoringSceneClues"
             :annotations="chapterAnnotations"
-            :candidate-entry-ids="inspectorWorldbookCandidateIds"
             @bind="openBindingSelect"
             @create="createAuthoringSetting"
             @update="updateAuthoringSetting"
@@ -1535,7 +1537,6 @@ import { useGameStore } from '../stores/gameStore'
 import FolioSurface from '../components/folio/FolioSurface.vue'
 import WorkbenchIcon from '../components/workbench/WorkbenchIcon.vue'
 import { vWorkbenchTooltip } from '../components/workbench/workbenchTooltip.js'
-import { publishWritingBooks } from '../services/writing/writingBooksRepository.js'
 import WritingNotebookEditor from '../components/writing/WritingNotebookEditor.vue'
 import { buildWritingSelectionRanges } from '../services/writing/writingSelectionRanges.js'
 import AuthoringSceneRail from '../components/authoring/AuthoringSceneRail.vue'
@@ -1606,6 +1607,7 @@ import {
 } from '../services/agents/authoring/authoringSceneRunIntents.js'
 import { matchWorldbookEntries } from '../services/worldbook/worldbookContextBuilder.js'
 import { buildAuthoringCaretContext } from '../services/authoring/authoringSettingContext.js'
+import { deriveAuthoringSceneClues } from '../services/agents/authoring/authoringSceneRecognition.js'
 import { buildWritingWorldbookMentions } from '../services/writing/writingWorldbookMentions.js'
 import {
   buildAuthoringQuickWordCatalog,
@@ -1628,9 +1630,10 @@ const AuthoringHistoryPanel = defineAsyncComponent(() => import('../components/a
 import { listMemoryCandidates, queueMemoryCandidate, updateMemoryCandidate, confirmMemoryCandidate, rejectMemoryCandidate, mergeMemoryCandidateConflicts, replaceMemoryCandidateConflicts } from '../services/memory/memoryCandidates'
 import {
   loadWritingBooks,
+  publishWritingBooks,
   saveWritingBooksDurable,
   createWritingBookRecord
-} from '../services/writing/writingBooksRepository'
+} from '../services/writing/writingBooksRepository.js'
 import {
   ASSET_KINDS,
   getAssetKindExplanation,
@@ -1694,6 +1697,7 @@ import {
   spliceTextAt
 } from '../services/agents/authoring/writingSelectionCapture'
 import { STORAGE_KEYS } from '../composables/useStorage'
+import { canRunAgentTask } from '../services/agents/agentRuntimePolicy.js'
 import {
   deleteWritingAnnotation,
   getWritingAnnotationLabel,
@@ -1747,7 +1751,6 @@ import {
 } from '../services/agents/authoring/authoringProjectWorldbook.js'
 import {
   normalizeSceneAnchors,
-  resolveActiveSceneAnchor,
   reconcileSceneAnchorsForUnitTransition,
   fingerprintSceneAnchors, sceneTimeLabel
 } from '../services/agents/authoring/authoringSceneAnchors.js'
@@ -1894,8 +1897,9 @@ const writingInspectorRef = ref(null)
 const notebookSelection = ref(null)
 let notebookSelectionScrollTop = 0
 const inspectorWorldbookEntryId = ref('')
-const inspectorWorldbookCandidateIds = ref([])
-const authoringSettingCaretContext = computed(() => buildAuthoringCaretContext(writingDocument.value, notebookSelection.value))
+const authoringPosition = computed(() => buildAuthoringCaretContext(
+  writingDocument.value, notebookSelection.value, { sceneAnchors: wt3ActiveDoc.value ? [] : sceneAnchors.value }
+))
 const writingWorldbookMentions = computed(() => buildWritingWorldbookMentions(writingDocument.value, boundWorldbook.value))
 const editorMode = ref('wysiwyg')
 const markdownContent = ref('')
@@ -2274,14 +2278,10 @@ function wt3LinkDocToCurrentChapter(docId) {
 const notebookEditorActive = computed(() => editorMode.value === 'wysiwyg')
 // Scene projection is watched during setup, so this dependency must exist
 // before the projection computed is declared below.
-const activeWritingUnitId = computed(() => {
-  const selection = readLiveWritingSelectionSnapshot()
-  if (selection?.unitId) return selection.unitId
-  const units = Array.isArray(writingDocument.value?.content) ? writingDocument.value.content : []
-  return units.at(-1)?.attrs?.unitId || null
-})
+const activeWritingUnitId = computed(() => authoringPosition.value.unitId || null)
 const notebookEditorStyle = computed(() => ({
   '--notebook-font-family': editorFont.value,
+  // 引号/标点用的中文字体：去掉等宽西文字体，保证全角标点宽度。
   '--notebook-font-size': editorFontSize.value,
   '--notebook-line-height': String(writingTypography.lineHeight),
   '--notebook-font-weight': '400',
@@ -2453,6 +2453,7 @@ const dualTargetWorldbookEntryId = ref('')
 const dualActiveChapterId = ref('')
 const inspectorOutlineNodeId = ref('')
 const inspectorCharacterEntryId = ref('')
+const assistantRailRef = shallowRef(null)
 const knowledgeAssistantInvocation = shallowRef(null)
 const {
   activeInspectorLabel,
@@ -3274,7 +3275,7 @@ function moreAction(action) {
   action?.()
 }
 function toggleInlineSuggestion() {
-  setWritingAgentEnabled(!inlineSuggestionEnabled.value)
+  if (!setWritingAgentEnabled(!inlineSuggestionEnabled.value)) authoringTask.notify(tr('自动联想偏好未能保存到本机'))
 }
 // 一律 prevent 默认并使用自研菜单；动作只接真实存在的能力。──
 const shelfContextMenu = ref({ show: false, x: 0, y: 0, kind: '', chapterId: '', index: -1, title: '' })
@@ -3465,11 +3466,8 @@ function resolveMainSceneProjection(activeUnitId) {
     outlineItems: chapterOutlineItems.value
   })
 }
-// 展示可回退到末单元；运行校验必须使用发起时冻结的目标。
-const sceneProjection = computed(() => resolveMainSceneProjection(
-  activeWritingUnitId.value || documentUnitOrder().at(-1) || null
-))
-// UX-03：检查器“现场”页的只读概览文案（左栏索引才是定位入口）。
+const sceneProjection = computed(() => resolveMainSceneProjection(wt3ActiveDoc.value ? null : activeWritingUnitId.value))
+const authoringSceneClues = computed(() => wt3ActiveDoc.value ? null : deriveAuthoringSceneClues(authoringPosition.value, boundWorldbook.value, sceneProjection.value))
 const sceneOverviewPresentNames = computed(() => (
   (sceneProjection.value.presentCharacters || []).map((person) => person.name).filter(Boolean).join('、')
 ))
@@ -3534,6 +3532,11 @@ const knowledgeAssistantSceneProjection = computed(() => (
 ))
 const knowledgeAssistant = useAuthoringKnowledgeAssistant({
   projectId: selectedBookId,
+  desktopContext: () => {
+    if (wt3ActiveDoc.value || !selectedChapterId.value) return null
+    if (pendingGhostAdoption.value || blockPreview.value || dualPaneRef.value?.prepareClose?.() === false || !persistPendingDocument(saveBooks)) throw new Error('请先保存当前章节，再向助手提问。')
+    return { bookId: String(selectedBookId.value), chapterId: String(selectedChapterId.value), settings: (boundWorldbook.value?.entries || []).map(({ name, content }) => ({ name, content })) }
+  },
   onReviewProposal: locateAssistantProposal,
   agentEngine: createAuthoringStoryAgent({ projectId: selectedBookId, readWorldbookSnapshot, getBook: () => currentBook.value,
     generateNarrative: args => generateAssistantNarrative(args, {
@@ -3548,10 +3551,30 @@ const knowledgeAssistant = useAuthoringKnowledgeAssistant({
     protectCurrent: (id, chapter) => authoringHistory.recordProtection({ chapterId: chapter.id, chapterTitle: chapter.title, reason: 'before-adoption', document: chapter.editorDocument || createWritingDocument(chapter.content), markdown: getChapterMarkdown(chapter), annotations: chapter.annotations || [], operation: 'append-storyagent', transactionId: id }),
     observeAdoption: ({ text, unitId, bookId, chapterId }) => commitDirectAuthoringObservation({ text, unitId, memoryProjectId: bookId, documentId: chapterId, chapterId, unitRevision: 0, sourceRefs: [`unit:${chapterId}:${unitId}`], sourceDocumentRevision: currentDocumentRevision() }),
     readBooks: loadWritingBooks, saveBooks: saveWritingBooksDurable,
+    readDesktopAssistantChapter: (bookId, chapterId) => refreshChapterForSelection(bookId, chapterId),
+    persistDesktopAssistantEdit: (...args) => persistDesktopAssistantEdit(...args),
     publishRepository: publishWritingBooks,
     publishWorldbook: (next) => { if (!next || String(currentBook.value?.worldbookId) === String(next.id)) { worldStore.publishPersistedWorldbook(next); boundWorldbook.value = next } },
-    publishBooks: (next, chapterId) => { acceptPageBooks(next); chapters.value = next.find(b => String(b.id) === String(selectedBookId.value)).chapters; if (wt3ActiveDoc.value) return
-      const chapter = chapters.value.find(c => c.id === chapterId); if (!chapter) return; if (!selectedChapterId.value) selectedChapterId.value = chapterId; currentChapterTitle.value = chapter.title || ''; markdownContent.value = loadChapterDocument(chapter, ''); editorContent.value = markdownToHtml(markdownContent.value); fenceNotebookHistory() }
+    publishBooks: (next, chapterId, { preserveViewport = false } = {}) => {
+      const sameChapter = preserveViewport && String(selectedChapterId.value) === chapterId && !wt3ActiveDoc.value
+      const owner = notebookEditorRef.value?.getScrollElement?.()
+      const scroll = sameChapter && owner ? captureWritingScrollState() : null
+      acceptPageBooks(next)
+      chapters.value = next.find(b => String(b.id) === String(selectedBookId.value)).chapters
+      if (wt3ActiveDoc.value) return
+      const chapter = chapters.value.find(c => c.id === chapterId)
+      if (!chapter) return
+      if (!selectedChapterId.value) selectedChapterId.value = chapterId
+      currentChapterTitle.value = chapter.title || ''
+      markdownContent.value = loadChapterDocument(chapter, '')
+      editorContent.value = markdownToHtml(markdownContent.value)
+      if (!sameChapter) fenceNotebookHistory()
+      if (scroll) nextTick(() => {
+        if (owner !== notebookEditorRef.value?.getScrollElement?.() || String(selectedChapterId.value) !== chapterId) return
+        owner.scrollTop = scroll.top
+        owner.scrollLeft = scroll.left
+      })
+    }
   }),
   target: knowledgeAssistantTarget,
   resolveLiveSource: resolveKnowledgeAssistantLiveSource,
@@ -3574,13 +3597,30 @@ const assistantPendingTools = computed(() => {
   }
   return counts
 })
-function locateAssistantProposal(change) {
+const notebookAssistantReview = computed(() => wt3ActiveDoc.value ? null : {
+  chapterId: String(selectedChapterId.value || ''),
+  proposals: knowledgeAssistant.pendingProposals.value,
+  busy: knowledgeAssistant.busy.value || knowledgeAssistant.agentState.value.adoptionBusy || writingCompositionActive.value
+})
+async function actOnNotebookAssistantEdit({ action, changeId, messageId, chapterId }) {
+  if (String(selectedChapterId.value) !== chapterId || wt3ActiveDoc.value || notebookAssistantReview.value?.busy) return
+  if (!knowledgeAssistant.reviewProposal(messageId, { locate: false })) return
+  if (!await knowledgeAssistant.actOnProposal({ action, changeIds: [changeId], kind: 'chapter', targetId: chapterId })) {
+    authoringTask.notify(knowledgeAssistant.error.value || tr('此处修改暂时无法处理'))
+  } else if (String(selectedChapterId.value) === chapterId) {
+    await nextTick()
+    notebookEditorRef.value?.focus?.({ scrollIntoView: false })
+  }
+}
+async function locateAssistantProposal(change, proposalId) {
   if (!change) return
-  if (assistantWorkspace.expanded.value) void assistantWorkspace.leave({ restore: false })
+  if (assistantWorkspace.expanded.value) await assistantWorkspace.leave({ restore: false })
   if (change.kind === 'chapter') {
-    if (chapters.value.some(chapter => String(chapter.id) === change.targetId)) selectChapter(change.targetId)
-    // Keep the conversation visible while reviewing the manuscript.
-    openInspectorTool('ai')
+    if (!selectChapter(change.targetId)) return
+    await nextTick()
+    requestAnimationFrame(() => {
+      if (String(selectedChapterId.value) === change.targetId) notebookEditorRef.value?.focusAssistantEdit?.(change.changeId, proposalId)
+    })
   } else if (change.kind === 'outline') { inspectorOutlineNodeId.value = ''; openInspectorTool('outline'); nextTick(() => { inspectorOutlineNodeId.value = change.targetId }) }
   else {
     const entry = boundWorldbook.value?.entries?.find(item => String(item.id) === change.targetId)
@@ -3595,6 +3635,7 @@ const assistantWorkspace = useAuthoringAssistantWorkspace({
   writingTypography, openInspector: openInspectorTool, inspectorOpen, activeInspectorTool, closeChapterDrawer,
   captureScroll: captureWritingScrollState, restoreScroll: restoreWritingScrollState,
   focusEditor: () => nextTick(() => notebookEditorRef.value?.focus?.({ scrollIntoView: false })),
+  focusAssistantDraft: () => assistantRailRef.value?.focusDraft(), notify: message => authoringTask.notify(tr(message)),
   openEvidence: openAuthoringKnowledgeEvidence, createBook: createNewBook,
   openSources: () => openProjectSettingsSurface('sources'), openSettings: () => openProjectSettingsSurface('settings'), openSurface: surface => openProjectSettingsSurface(surface), getReviewWorkflow: () => reviewWorkflow, openIllustrator
 })
@@ -4190,6 +4231,8 @@ const {
   getDocumentScopeKey: () => activeDocumentSaveScopeKey(),
   getBookWorldbookStatus: () => bookWorldbookStatus.value,
   readLiveSelection: readLiveWritingSelectionSnapshot,
+  getLivePosition: () => authoringPosition.value,
+  resolveSceneProjection: resolveMainSceneProjection,
   resolveTarget: (target) => resolveBlockComposerTarget(target),
   handleSceneEditRequest, handleCurationDraftUpdate, handleCurationSave, handleCurationCancel,
   openSceneLaboratory, startRehearsal
@@ -4237,8 +4280,8 @@ function clearAuthoringSceneRunIntents() {
   authoringSceneRunIntents.value = []
 }
 function handleSceneEditRequest(options = {}) {
-  const unitId = activeWritingUnitId.value || documentUnitOrder().at(-1)
-  if (!unitId) return
+  const unitId = sceneProjection.value.activeUnitId
+  if (!unitId) { authoringTask.notify(tr('先把光标放在要调整的正文里')); return false }
   if (!sceneLaboratory.open) {
     sceneLaboratory.returnScrollTop = notebookSelectionScrollTop
   }
@@ -4259,8 +4302,7 @@ function handleSceneEditRequest(options = {}) {
   if (focusSelector) nextTick(() => document.querySelector(focusSelector)?.focus())
   return true
 }
-// 临时意图跟随书 / 文档 / 世界书绑定，不跟随失焦时会回退到末单元的
-// activeWritingUnitId。具体 writingUnit 的切换由 frozen composer target 处理。
+// 已准备的推演意图只随文档切换重置，运行时仍用提交时的目标。
 watch([selectedBookId, selectedChapterId, wt3ActiveDocId, selectedBookWorldbookId], () => {
   if (authoringSceneRunIntents.value.length) clearAuthoringSceneRunIntents()
   if (sceneLaboratory.open) closeSceneLaboratory({ restoreSelection: false })
@@ -6982,9 +7024,9 @@ async function undoStructureTransition() {
   atomicHistoryBusy.value = true
   applyingAtomicNotebookHistory = true
   try {
-    if (!notebookEditorRef.value?.undo?.()) return false
+    if (!notebookEditorRef.value?.undo?.(receipt.beforeDocument)) return false
     if (!structureDocumentMatchesReceipt(receipt, 'undo')) {
-      notebookEditorRef.value?.redo?.()
+      notebookEditorRef.value?.redo?.(receipt.afterDocument)
       invalidateNotebookAtomicHistory()
       fenceNotebookHistory()
       authoringTask.notify(tr('文本块历史与正文不一致，已恢复并隔离旧历史'))
@@ -6992,7 +7034,7 @@ async function undoStructureTransition() {
     }
     applyStructureSideState(receipt, 'undo')
     if (!persistGhostAdoptionHistory(receipt)) {
-      notebookEditorRef.value?.redo?.()
+      notebookEditorRef.value?.redo?.(receipt.afterDocument)
       applyStructureSideState(receipt, 'redo')
       authoringTask.notify(tr('文本块撤销保存失败，已恢复到撤销前'))
       return false
@@ -7017,9 +7059,9 @@ async function redoStructureTransition() {
   atomicHistoryBusy.value = true
   applyingAtomicNotebookHistory = true
   try {
-    if (!notebookEditorRef.value?.redo?.()) return false
+    if (!notebookEditorRef.value?.redo?.(receipt.afterDocument)) return false
     if (!structureDocumentMatchesReceipt(receipt, 'redo')) {
-      notebookEditorRef.value?.undo?.()
+      notebookEditorRef.value?.undo?.(receipt.beforeDocument)
       invalidateNotebookAtomicHistory()
       fenceNotebookHistory()
       authoringTask.notify(tr('文本块重做历史与正文不一致，已保持撤销状态'))
@@ -7027,7 +7069,7 @@ async function redoStructureTransition() {
     }
     applyStructureSideState(receipt, 'redo')
     if (!persistGhostAdoptionHistory(receipt)) {
-      notebookEditorRef.value?.undo?.()
+      notebookEditorRef.value?.undo?.(receipt.beforeDocument)
       applyStructureSideState(receipt, 'undo')
       authoringTask.notify(tr('文本块重做保存失败，仍保持撤销状态'))
       return false
@@ -7042,7 +7084,6 @@ async function redoStructureTransition() {
   }
 }
 function handleNotebookHistoryCommand(direction) {
-  if (direction === 'undo' && knowledgeAssistant.canUndoProposal.value && !hasGhostAdoptionUndoBoundary.value && !hasStructureUndoBoundary.value) return knowledgeAssistant.applyAgentProposal({ undo: true })
   return direction === 'redo' ? redoNotebookEdit() : undoNotebookEdit()
 }
 function undoAuthoringTask() {
@@ -7059,10 +7100,7 @@ function undoAuthoringTask() {
     })
   }
 }
-// 初始状态也要同步：页面加载时全局 Agent 已关闭的话，记忆派生同样默认关闭。
-watch(copilotEnabled, (value) => {
-  gameStore.setAuthoringMemoryAgentEnabled(Boolean(value))
-}, { immediate: true })
+gameStore.setAuthoringMemoryAgentEnabled(canRunAgentTask())
 const chapterDrawerOpen = ref(false)
 const chapterShelfSheetMode = ref(false)
 const chapterDrawerTriggerRef = ref(null)
@@ -7123,6 +7161,7 @@ watch(() => activeDocumentSaveScopeKey(), (nextScope, previousScope) => {
   writingAgentHost.cancelForScopeChange()
   contextMenu.value.show = false
   notebookSelection.value = null
+  inspectorWorldbookEntryId.value = ''
   selectedText.value = ''
   hasSelection.value = false
   if (!pendingGhostAdoption.value && (blockComposer.open || blockPreview.value)) {
@@ -7222,6 +7261,7 @@ function handleWritingInspectorKeydown(event) {
   if (event.defaultPrevented || isWritingCompositionKey(event)) return
   if (event.key !== 'Escape' || !inspectorOpen.value) return
   if (!event.target?.closest?.('.writing-inspector')) return
+  if (CSS.supports('selector(select:open)') && event.target.closest('select:open')) return
   event.preventDefault()
   // Escape 先关闭当前详情（回到批注），再次 Escape 才收起检查器。
   if (inspectorDetailState.value) {
@@ -8103,6 +8143,9 @@ function quickNoteWordCount(text) {
   return chineseChars + englishWords
 }
 function recordDestructiveWritingProtection(payload = {}) {
+  // Normal selection edits have editor undo. Reserve durable chapter snapshots
+  // for replacing or clearing the whole draft so history quota cannot stop typing.
+  if (payload.wholeDocument === false) return true
   const documentRole = payload.documentRole === 'exploration' ? 'exploration' : 'manuscript'
   const documentId = String(payload.documentId || payload.chapterId || '')
   const projectId = String(payload.projectId || selectedBookId.value || '')
@@ -8185,7 +8228,7 @@ const bookWorldbookStatus = computed(() => resolveBookWorldbookStatus({
   worldbooks: worldStore.worldbooksIndex
 }))
 const {
-  loadBooks, acceptPageBooks, refreshChapterForSelection,
+  loadBooks, acceptPageBooks, refreshChapterForSelection, persistDesktopAssistantEdit,
   saveBooks,
   activateBook,
   openBook,
@@ -8246,21 +8289,15 @@ const manuscriptImport = useManuscriptImport({
   books, chapters, chapterCore, currentBook, bookId: selectedBookId, author: authoringTask, route, router,
   selectBook, selectChapter, saveBooks, blocked: () => pendingGhostAdoption.value || Boolean(wt3ActiveDoc.value)
 })
-/** 内联改写卡片的「采用/拒绝」：失败要说人话，并把面板打开（原因多半落在面板里）。 */
-async function applyInlineAssistantChange(event) {
-  if (await knowledgeAssistant.applyAgentProposal({ discard: event?.action === 'discard', changeIds: [event?.changeId] })) return true
-  const reason = String(knowledgeAssistant.error.value || '')
-  assistantWorkspace.enter()
-  authoringTask.notify(reason || tr('这处改动暂时处理不了：助手还在生成，或这处文字已经变了。'))
-  return false
-}
 function quoteSelectionToAssistant() {
-  hideSelectionActions()
   const snapshot = getWritingSelectionSnapshot()
-  const result = knowledgeAssistant.quoteSelectionAsReference({ text: snapshot?.text || selectedText.value, sourceRef: activeDocumentSourceRef(), documentId: wt3ActiveDoc.value?.id || selectedChapterId.value || '', label: wt3ActiveDoc.value?.title || currentChapterTitle.value || tr('正文'), locator: snapshot?.start === undefined ? '' : `${snapshot.start}-${snapshot.end}` })
-  if (!result.ok) { authoringTask.notify(result.reason === 'too-many-refs' ? tr('引用最多 8 条，先移除一条再引用') : tr('没有选中文字')); return }
-  assistantWorkspace.enter()
-  authoringTask.notify(tr('已把选段引用到助手'))
+  const selection = {
+    text: snapshot?.text || selectedText.value, sourceRef: activeDocumentSourceRef(), documentId: wt3ActiveDoc.value?.id || selectedChapterId.value || '',
+    label: wt3ActiveDoc.value?.title || currentChapterTitle.value || tr('正文'),
+    locator: snapshot?.hasSelection ? `${snapshot.start}-${snapshot.end}` : ''
+  }
+  hideSelectionActions()
+  assistantWorkspace.quoteSelection(selection)
 }
 function selectChapter(chapterId, { reload = false } = {}) {
   if (pendingGhostAdoption.value) {
@@ -9257,6 +9294,7 @@ function undoNotebookEdit() {
   let result = false
   if (hasStructureUndoBoundary.value) result = undoStructureTransition()
   else if (hasGhostAdoptionUndoBoundary.value) result = undoGhostAdoption()
+  else if (knowledgeAssistant.canUndoProposal.value) result = knowledgeAssistant.undoChapterProposal()
   else result = Boolean(notebookEditorRef.value?.undo?.())
   // U33：undo 后编辑器可能因事务副作用失去焦点，导致 redo 键盘无法到达。
   if (result) nextTick(() => notebookEditorRef.value?.focus?.({ scrollIntoView: false }))
@@ -9667,9 +9705,6 @@ function onNotebookCommandMenuChange(open) {
   notebookCommandMenuOpen.value = Boolean(open)
   writingAgentHost.notifyCommandMenu(open)
 }
-function handleBlockedStructureEdit() {
-  authoringTask.notify(tr('文本块边界受当前场与批注保护；请用右键菜单显式拆分、合并或移动文本块'))
-}
 // 行内助手的主来源窄接口:落笔处身份(ghost target)、书与光标只在此读一次,
 // 调度 payload 与请求快照(getSnapshot)共用,不再各自读 markdownContent/target。
 function readWritingAgentSource(cursorPos = copilotCursorPos.value) {
@@ -9790,7 +9825,7 @@ function retryCopilotSuggestion() {
   })
 }
 function clipboardReadAvailable() {
-  return typeof navigator !== 'undefined' && typeof navigator.clipboard?.readText === 'function'
+  return Boolean(globalThis.pinaxDesktop?.pasteIntoEditor || navigator.clipboard?.readText)
 }
 function refreshNotebookCommandAvailability() {
   const resolved = notebookEditorRef.value?.getCommandAvailability?.() || {}
@@ -9872,31 +9907,14 @@ function handleContextMenuKeydown(event) {
     event.stopPropagation()
   }
 }
-async function writeClipboardText(value) {
-  const text = String(value || '')
-  if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
-    await navigator.clipboard.writeText(text)
-    return true
+async function readClipboardContent() {
+  if (writingTypography.pasteWithFormatting && navigator.clipboard.read) {
+    const items = await navigator.clipboard.read()
+    for (const item of items) {
+      if (item.types.includes('text/html')) return { html: await (await item.getType('text/html')).text() }
+    }
   }
-  // 非安全上下文的兼容后备只复制临时 textarea，不再让 execCommand
-  // 直接操作 ProseMirror 选区。
-  const activeElement = document.activeElement
-  const textarea = document.createElement('textarea')
-  textarea.value = text
-  textarea.setAttribute('readonly', '')
-  textarea.style.position = 'fixed'
-  textarea.style.opacity = '0'
-  document.body.appendChild(textarea)
-  textarea.select()
-  const copied = Boolean(document.execCommand?.('copy'))
-  textarea.remove()
-  activeElement?.focus?.()
-  if (!copied) throw new Error('clipboard-write-unavailable')
-  return true
-}
-async function readClipboardText() {
-  if (!clipboardReadAvailable()) throw new Error('clipboard-read-unavailable')
-  return navigator.clipboard.readText()
+  return { text: await navigator.clipboard.readText() }
 }
 function restoreContextMenuTarget(snapshot, { requireCurrentDocument = true, scrollIntoView = false } = {}) {
   const revisionStale = requireCurrentDocument
@@ -9964,7 +9982,7 @@ async function ctxAction(action) {
   if (editorMode.value !== 'wysiwyg' || !notebookEditorRef.value) return false
   const snapshot = { ...contextMenu.value }
   contextMenu.value.show = false
-  const mutatesDocument = ['undo', 'redo', 'delete', 'cut', 'paste', 'splitUnit', 'mergePreviousUnit', 'mergeNextUnit', 'moveUnitUp', 'moveUnitDown'].includes(action)
+  const mutatesDocument = ['undo', 'redo', 'delete', 'clearMarks', 'cut', 'paste', 'splitUnit', 'mergePreviousUnit', 'mergeNextUnit', 'moveUnitUp', 'moveUnitDown'].includes(action)
   if (mutatesDocument && rejectLockedNotebookMutation()) {
     restoreEditorAfterContextMenu(snapshot)
     return false
@@ -9978,24 +9996,26 @@ async function ctxAction(action) {
     return false
   }
   try {
-    if (action === 'copy') {
-      await writeClipboardText(snapshot.selectedText)
-      return restoreContextMenuTarget(snapshot)
-    }
-    if (action === 'cut') {
-      await writeClipboardText(snapshot.selectedText)
+    if (action === 'copy' || action === 'cut') {
       if (!restoreContextMenuTarget(snapshot)) return false
-      return Boolean(notebookEditorRef.value.deleteSelection?.())
+      if (!document.execCommand?.('copy')) {
+        const content = notebookEditorRef.value.selectionClipboardContent()
+        if (!content) return false
+        if (content.html && navigator.clipboard.write && globalThis.ClipboardItem) {
+          await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([content.text], { type: 'text/plain' }), 'text/html': new Blob([content.html], { type: 'text/html' }) })])
+        } else await navigator.clipboard.writeText(content.text)
+        if (action === 'cut' && !restoreContextMenuTarget(snapshot)) return false
+      }
+      return action === 'copy' || Boolean(notebookEditorRef.value.deleteSelection?.())
     }
     if (action === 'paste') {
-      const clipboardText = await readClipboardText()
-      if (!clipboardText) {
-        authoringTask.notify(tr('剪贴板里没有可粘贴的文本'))
-        restoreEditorAfterContextMenu(snapshot)
-        return false
+      if (globalThis.pinaxDesktop?.pasteIntoEditor) {
+        if (!restoreContextMenuTarget(snapshot)) return false
+        return await globalThis.pinaxDesktop.pasteIntoEditor()
       }
+      const content = await readClipboardContent()
       if (!restoreContextMenuTarget(snapshot)) return false
-      return Boolean(notebookEditorRef.value.insertPlainText?.(clipboardText, { origin: 'input' }))
+      return Boolean(notebookEditorRef.value.pasteClipboardContent?.(content))
     }
   } catch {
     authoringTask.notify(action === 'paste'
@@ -10010,6 +10030,7 @@ async function ctxAction(action) {
   if (!restoreContextMenuTarget(snapshot)) return false
   if (action === 'reviewBlock') { freezeReviewSource(); openReviewPanel({ goalMode: true }); return openInspectorTool('ai') }
   if (action === 'imageBlock') return openIllustrator()
+  if (action === 'clearMarks') return Boolean(notebookEditorRef.value.clearMarks?.())
   if (action === 'delete') return Boolean(notebookEditorRef.value.deleteSelection?.())
   if (action === 'splitUnit') return Boolean(notebookEditorRef.value.splitWritingUnit?.())
   if (action === 'mergePreviousUnit') return Boolean(notebookEditorRef.value.mergeWritingUnit?.('previous'))
@@ -10039,7 +10060,7 @@ function onNotebookDocumentUpdate(document, transition = null) {
   nextTick(refreshNotebookCommandAvailability)
 }
 function onNotebookUnitTransition(transition) {
-  const structural = ['split', 'merge', 'move', 'delete', 'clear', 'replace-all'].includes(String(transition?.type || ''))
+  const structural = ['split', 'merge', 'join-paragraphs', 'move', 'delete', 'delete-range', 'clear', 'replace-all'].includes(String(transition?.type || ''))
   const beforeDocument = previousNotebookDocument
   const beforeAnnotations = previousNotebookAnnotations || snapshotWritingAnnotationState()
   const beforeSceneAnchors = normalizeSceneAnchors(sceneAnchors.value)
@@ -10068,6 +10089,8 @@ function onNotebookUnitTransition(transition) {
       chapterId: wt3ActiveDoc.value ? '' : selectedChapterId.value || '',
       beforeDocumentRevision: documentStateRevision(beforeDocument),
       afterDocumentRevision: currentDocumentRevision(),
+      beforeDocument,
+      afterDocument: writingDocument.value,
       beforeBodyRevision: documentBodyStateRevision(beforeDocument),
       afterBodyRevision: currentDocumentBodyRevision(),
       beforeSceneAnchors,
@@ -10272,20 +10295,14 @@ function handleInlineAnnotationClick(annotationId) {
   const annotation = activeEditorAnnotations.value.find((item) => item.id === annotationId)
   if (annotation) locateAnnotation(annotation)
 }
-function openWorldbookMentionDetail(payload) {
-  const entryId = typeof payload === 'object' ? payload?.entryId : payload
-  const entryIds = typeof payload === 'object' && Array.isArray(payload?.entryIds)
-    ? [...new Set(payload.entryIds.map((id) => String(id || '')).filter(Boolean))]
-    : entryId ? [String(entryId)] : []
-  if (!entryIds.length) return
-  if (payload?.nodeId) {
-    // 点击提及只移动 caret，不制造正文选区和悬浮编辑菜单。
-    notebookEditorRef.value?.selectNodeRange?.(payload.nodeId, payload.end, payload.nodeId, payload.end)
-  }
+function openWorldbookMentionDetail(entryId) {
+  if (!entryId) return
   inspectorWorldbookEntryId.value = ''
-  inspectorWorldbookCandidateIds.value = entryIds.length > 1 ? entryIds : []
   if (!openInspectorTool('worldbook')) return
-  if (entryIds.length === 1) nextTick(() => { inspectorWorldbookEntryId.value = entryIds[0] })
+  const scope = activeDocumentSaveScopeKey()
+  nextTick(() => {
+    if (activeDocumentSaveScopeKey() === scope) inspectorWorldbookEntryId.value = String(entryId)
+  })
 }
 function getWritingNodeText(node) {
   return (node?.content || []).map((item) => item?.text || '').join('')
@@ -10827,28 +10844,21 @@ function handleAnnotationKeydown(event, annotation, index) {
   if (!annotations.length) return
   let nextIndex = index
   if (event.key === 'ArrowDown') nextIndex = Math.min(annotations.length - 1, index + 1)
-  if (event.key === 'ArrowUp') nextIndex = Math.max(0, index - 1)
-  if (event.key === 'Home') nextIndex = 0
-  if (event.key === 'End') nextIndex = annotations.length - 1
+  else if (event.key === 'ArrowUp') nextIndex = Math.max(0, index - 1)
+  else if (event.key === 'Home') nextIndex = 0
+  else if (event.key === 'End') nextIndex = annotations.length - 1
   if (nextIndex === index) return
   event.preventDefault()
-  const cards = Array.from(event.currentTarget?.parentElement?.querySelectorAll('.writing-annotation') || [])
-  cards[nextIndex]?.focus()
+  Array.from(event.currentTarget?.parentElement?.querySelectorAll('.writing-annotation') || [])[nextIndex]?.focus()
   activeAnnotationId.value = annotations[nextIndex].id
 }
 function onNotebookInput(payload = {}) {
-  // Ghost 采纳窗口内：编辑器插入及其 focus 事务都会以普通 'input' 冒出，
-  // 这里只同步光标；任何清候选/失效回执/新联想都会把刚要 consume 的建议清空，
-  // 导致 accept 的 consume 校验失败而整段回滚（Tab 采纳静默丢内容）。
-  if (applyingAtomicNotebookHistory || writingAgentHost.isAdoptionInFlight()) {
-    syncCursorAndSelection()
-    return
-  }
+  // Ghost 采纳窗口内只同步光标，避免清候选/失效回执导致 Tab 采纳回滚。
+  if (applyingAtomicNotebookHistory || writingAgentHost.isAdoptionInFlight()) { syncCursorAndSelection(); return }
   syncCursorAndSelection()
   if (payload.inputType !== 'writing-agent') {
     notebookCopilotCanUndo.value = false
-    // 新的 forward 编辑会让 ProseMirror 丢弃 redo branch；普通 history
-    // undo/redo 只是在 branch 内移动，必须保留 Ghost redo ledger。
+    // 新的 forward 编辑丢弃 redo branch；普通 history undo/redo 保留 Ghost redo ledger。
     if (!['historyUndo', 'historyRedo'].includes(payload.inputType)) clearNotebookAtomicRedoHistory()
     authoringTask.invalidateReceipt()
   }
@@ -10856,35 +10866,19 @@ function onNotebookInput(payload = {}) {
 }
 function syncMarkdownToEditor({ fenceHistory = true } = {}) {
   editorContent.value = markdownToHtml(markdownContent.value || '')
-  if (notebookEditorActive.value) {
-    writingDocument.value = syncFromMarkdown(markdownContent.value || '')
-    if (fenceHistory) {
-      // replace-all 型外部同步不能与既有 ProseMirror steps 共用 history。
-      // addToHistory:false 只会映射旧 steps，不会清栈；这里以当前结果为新基线。
-      invalidateNotebookAtomicHistory()
-      authoringTask.invalidateReceipt()
-      fenceNotebookHistory()
-    }
+  if (!notebookEditorActive.value) return
+  writingDocument.value = syncFromMarkdown(markdownContent.value || '')
+  if (fenceHistory) {
+    // replace-all 外部同步不与既有 ProseMirror steps 共用 history，以当前结果为新基线。
+    invalidateNotebookAtomicHistory(); authoringTask.invalidateReceipt(); fenceNotebookHistory()
   }
 }
 function syncFromCurrentEditor() {
-  if (notebookEditorActive.value) {
-    editorContent.value = markdownToHtml(markdownContent.value || '')
-    return
-  }
-  if (editorMode.value === 'markdown') {
-    editorContent.value = markdownToHtml(markdownContent.value || '')
-  }
+  if (notebookEditorActive.value || editorMode.value === 'markdown') editorContent.value = markdownToHtml(markdownContent.value || '')
 }
-// 点击其他区域关闭右键菜单
 function onGlobalClick() {
-  contextMenu.value.show = false
-  showFontPanel.value = false
-  showQuickWords.value = false
-  showNameGen.value = false
-  moreMenuOpen.value = false
-  closeShelfContextMenu()
-  hasSelection.value = false
+  contextMenu.value.show = false; showFontPanel.value = false; showQuickWords.value = false
+  showNameGen.value = false; moreMenuOpen.value = false; closeShelfContextMenu(); hasSelection.value = false
 }
 </script>
 

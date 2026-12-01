@@ -655,7 +655,9 @@ function drop(event, row = null) {
 .directory-project { display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 8px 0 12px; font-weight: 500; }
 .directory-project > svg { flex: none; color: var(--text-secondary); }
 .directory-heading-actions { display: flex; align-items: center; flex: none; gap: 1px; }
-.directory-heading-actions > button, .directory-create summary { display: grid; place-items: center; width: 25px; height: 28px; padding: 0 !important; }
+.directory-heading-actions { gap: 2px; }
+.directory-heading-actions > button, .directory-create summary { display: grid; place-items: center; width: 28px; height: 28px; padding: 0 !important; border-radius: 7px; color: var(--text-muted); transition: background-color 140ms ease, color 140ms ease; }
+.directory-heading-actions > button:hover, .directory-create summary:hover { background: var(--nav-hover); color: var(--text-primary); }
 .directory-heading-actions .is-filtered { color: var(--accent); }
 .directory-project select { flex: 1; min-width: 0; padding: 0; color: var(--text-primary); text-overflow: ellipsis; font-weight: inherit; }
 .directory-search { display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 2px 10px; margin: 8px 12px 10px; background: var(--surface-workbench-input); border: 1px solid transparent; border-radius: 7px; color: var(--text-muted); }

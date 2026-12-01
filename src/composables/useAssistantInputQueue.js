@@ -1,3 +1,4 @@
+import { questionWithSelections } from '../services/agents/authoring/assistantSelectionQuotes.js'
 import { computed } from 'vue'
 
 export function createAssistantInputQueue({ activeEntry, send, persist, attached, destination }) {
@@ -12,18 +13,21 @@ export function createAssistantInputQueue({ activeEntry, send, persist, attached
   }
   async function enqueue(payload, mode = 'followup') {
     const entry = activeEntry.value, state = entry.state
-    const question = String(payload?.question ?? state.draft).trim()
+    const draftQuestion = String(payload?.question ?? state.draft).trim()
+    const refs = state.agentRefs || []
+    const question = questionWithSelections(draftQuestion, refs)
     const draftBefore = state.draft
     const chapterId = String(destination?.()?.chapterId || '')
     if (entry.runtime.canSaveConversation === false) return false
-    if (!question || question.length > 12000 || state.pendingMessages.length >= 8) { state.error = '队列已满或消息过长，请编辑后再发送。'; return false }
+    if (!draftQuestion || question.length > 12000 || state.pendingMessages.length >= 8) { state.error = '队列已满或消息过长，请编辑后再发送。'; return false }
     let item = { id: `queued-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`, question, intent: payload?.intent || state.selectedIntent, chapterId, createdAt: Date.now(), status: 'waiting' }
     const owner = state.activeSessionId, token = entry.runtime.token
     state.pendingMessages.push(item)
     item = state.pendingMessages.at(-1)
     state.queuePaused = false
-    if (state.draft.trim() === question) { state.draft = ''; entry.runtime.draftRevision += 1 }
-    if (persist(entry)?.ok === false) { state.pendingMessages = state.pendingMessages.filter(queued => queued.id !== item.id); state.draft = draftBefore; state.queuePaused = true; persist(entry); return false }
+    state.agentRefs = refs.filter(ref => ref.type !== 'selection')
+    if (state.draft.trim() === draftQuestion) { state.draft = ''; entry.runtime.draftRevision += 1 }
+    if (persist(entry)?.ok === false) { state.pendingMessages = state.pendingMessages.filter(queued => queued.id !== item.id); state.agentRefs = refs; state.draft = draftBefore; state.queuePaused = true; persist(entry); return false }
     const running = state.messages.find(message => message.id === entry.runtime.agentMessageId)
     if (mode === 'steer' && (!chapterId || running?.chapterId === chapterId) && state.busy && entry.runtime.requestEngine?.steer && state.agentTaskId) {
       item.status = 'sending'; persist(entry)

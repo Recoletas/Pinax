@@ -32,6 +32,12 @@ export function createProjectRepository(project, deps = {}) {
     async listText(kind, containedDirectory = '', view = 'full') {
       if (!['full', 'summary'].includes(view)) throw desktopError(DESKTOP_ERROR_CODES.INVALID_INPUT, 'Unknown desktop text list view')
       const paths = await listProjectTextPaths(project.root, kind, containedDirectory)
+      if (!containedDirectory) {
+        const itemKind = kind === 'manuscript' ? 'chapter' : 'reference'
+        for (const item of project.database.listTextItems()) {
+          if (item.kind === itemKind && !item.relativePath.includes('/')) paths.push(item.relativePath)
+        }
+      }
       if (!paths.length) return []
       const items = new Map(project.database.getItemsByPaths(paths).map(item => [item.relativePath, item]))
       const results = []

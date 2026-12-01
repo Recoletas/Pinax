@@ -45,7 +45,7 @@ export function useWorkspaceProjectActions({ route, router, host, onError }) {
           if (!await host.close(view.id)) { error.value = '请先结束当前跑团任务，或离开并关闭联机房间。'; return }
         }
       }
-      if (host.openResource({ type: item.key === 'experience' ? 'game-editor' : item.key === 'map' ? 'map-editor' : item.key === 'entries' ? 'entries-editor' : item.key === 'online' ? 'online-editor' : item.key === 'comics' ? 'comic-editor' : item.key === 'materials' ? 'materials-editor' : 'director-editor', bookId: String(book.value.id), worldbookId: String(book.value.worldbookId || '') })) host.move(true)
+      if (!await host.openAt({ type: item.key === 'experience' ? 'game-editor' : item.key === 'map' ? 'map-editor' : item.key === 'entries' ? 'entries-editor' : item.key === 'online' ? 'online-editor' : item.key === 'comics' ? 'comic-editor' : item.key === 'materials' ? 'materials-editor' : 'director-editor', bookId: String(book.value.id), worldbookId: String(book.value.worldbookId || '') }, 'main')) error.value = host.state.notice || '暂时无法打开工作台。'
       return
     }
     if (['settings', 'sources'].includes(item.key) && !(item.key === 'settings' && route.name === 'settings-structured')) {
