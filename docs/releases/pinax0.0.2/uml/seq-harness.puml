@@ -1,0 +1,32 @@
+@startuml
+!pragma layout smetana
+skinparam shadowing false
+skinparam monochrome true
+skinparam defaultFontName Microsoft YaHei
+actor 作者 as A
+participant "useAuthoringKnowledgeAssistant.ask" as UI
+participant "registerHarness" as Main
+participant "ACP SDK / agy" as ACP
+participant "作品 MCP" as MCP
+database "assistant-sessions" as Checkpoint
+A -> UI : 发送本轮问题
+UI -> Main : sessionId、上一消息、压缩时间
+alt 进程与会话仍可复用
+  Main -> Main : 匹配流程与上一消息
+else 需要启动运行器
+  Main -> Checkpoint : 查原生会话 ID
+  Main -> ACP : initialize
+  alt 存在可恢复会话
+    Main -> ACP : session/resume 或 session/load
+  else 需要新会话
+    Main -> ACP : session/new
+    Main -> Main : 准备有界历史
+  end
+end
+Main -> ACP : session/prompt
+ACP -> MCP : 查章、查设定或提交替换
+MCP --> ACP : 本轮工具结果
+ACP --> Main : 回复与工具轨迹
+Main -> Checkpoint : 更新绑定与上一消息
+Main --> UI : 返回文本与经校验的改动
+@enduml

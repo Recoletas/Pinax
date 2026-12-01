@@ -1,0 +1,57 @@
+@startuml
+!pragma layout smetana
+skinparam shadowing false
+skinparam monochrome true
+skinparam defaultFontName Microsoft YaHei
+skinparam linetype ortho
+hide methods
+entity "catalog_meta" as Meta {
+  * key : TEXT «PK»
+  --
+  value : TEXT
+}
+entity "catalog_files" as Files {
+  * relative_path : TEXT «PK»
+  --
+  fingerprint : TEXT
+  content_hash : TEXT
+  byte_length : INTEGER
+  revision : INTEGER
+  updated_at : TEXT
+}
+entity "catalog_items" as Items {
+  * rowid : INTEGER «PK»
+  --
+  kind, item_id : TEXT «UQ pair»
+  relative_path : TEXT «FK»
+  title, content, tags : TEXT
+  record_json : TEXT
+}
+entity "catalog_fts" as Fts {
+  title, content, tags
+  external content: catalog_items
+}
+entity "catalog_outline_endpoints" as Endpoints {
+  * node_id : TEXT «PK»
+  --
+  kind : TEXT = outline-node
+  (kind, node_id) «FK»
+}
+entity "catalog_outline_edges" as Edges {
+  * edge_id : TEXT «PK»
+  --
+  from_id, to_id : TEXT «FK»
+  kind : TEXT
+  (kind, from_id, to_id) «UQ»
+}
+Files ||--o{ Items : relative_path
+Items ||--o| Endpoints : (kind, item_id)
+Endpoints ||--o{ Edges : from_id
+Endpoints ||--o{ Edges : to_id
+Items ||..o| Fts : rowid / FTS 同步
+title 项目目录索引 · SQLite
+legend bottom
+端点和来源条目使用 SQL 外键。
+FTS 外部内容索引由三条触发器同步。
+endlegend
+@enduml

@@ -1,0 +1,27 @@
+@startuml
+!pragma layout smetana
+skinparam monochrome true
+skinparam shadowing false
+skinparam defaultFontName Microsoft YaHei
+start
+:打开「设置 → 模型」;
+switch (准备做什么？)
+case (用 API 对话)
+  :文本与助手 → 管理 API 供应商;
+  :保存渠道和模型配置;
+  :选择默认模型和菜单可见项;
+case (用本机工具对话)
+  :文本与助手 → 导入与检测;
+  :添加本机或 WSL 的 Codex、Antigravity;
+  :从该安装的模型目录选择默认项;
+  :按需配置菜单或手动刷新目录;
+case (生成图片)
+  :图片 → 添加或选择模型配置;
+  :在生图或漫画工作区选用;
+case (生成视频)
+  :视频 → 添加或选择模型配置;
+  :在视频画布的镜头任务中选用;
+endswitch
+:在任务入口确认本次使用的模型;
+stop
+@enduml

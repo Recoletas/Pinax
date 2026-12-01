@@ -1,0 +1,56 @@
+@startuml
+!pragma layout smetana
+skinparam shadowing false
+skinparam monochrome true
+skinparam defaultFontName Microsoft YaHei
+skinparam linetype ortho
+hide methods
+entity "worldClaims" as Claims {
+  * id «PK»
+  --
+  scopeKey
+  subjectKey / predicate / objectRef?
+  occurrenceId? / kind
+  recordedSeq
+  eventContext.placeRefs[]
+}
+entity "factProposals" as P {
+  * id «PK»
+  --
+  scopeKey / status / fingerprint
+  evidenceIds[]
+}
+entity "factVersions" as V {
+  * id «PK»
+  --
+  scopeKey / factKey / recordedSeq
+  claimId / evidenceIds[]
+  supersedes? / invalidatedSeq?
+  validInterval
+}
+entity "knowledgeEvents" as K {
+  * id «PK»
+  --
+  scopeKey / actorKey / recordedSeq
+  claimId / factVersionId?
+  supersedesEventId? «UQ»
+  storyAt / sourceRef?
+}
+entity "evidenceSnapshots" as E {
+  * id «PK»
+  --
+  scopeKey / sourceId
+}
+Claims ||..o{ V : claimId
+Claims ||..o{ K : claimId
+V |o..o{ K : factVersionId
+V |o..o{ V : supersedes
+K |o..o| K : supersedesEventId
+E }o..o{ V : evidenceIds[]
+E }o..o{ P : evidenceIds[]
+title 小说账本 · 正式事实与人物见闻
+legend bottom
+Dexie 对象存储关系。虚线为事务与读模型校验的引用。
+UQ 为对象存储唯一索引。问号为可空引用。
+endlegend
+@enduml

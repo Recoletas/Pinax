@@ -1,0 +1,20 @@
+@startuml
+!pragma layout smetana
+skinparam shadowing false
+skinparam monochrome true
+skinparam defaultFontName Microsoft YaHei
+hide empty description
+state "staged" as Staged
+state "complete" as Complete
+state "aborted" as Aborted
+[*] --> Staged : 保留事务
+Staged --> Complete : 替换成功后提交 SQLite
+Staged --> Complete : 恢复时目标为结果版本
+Staged --> Aborted : 恢复时目标仍为原版本
+Complete --> [*]
+Aborted --> [*]
+note bottom of Staged
+目标哈希或条目元数据不符时返回
+repairCases，由维护者核对，避免猜测。
+end note
+@enduml

@@ -1,0 +1,158 @@
+@startuml
+!pragma layout smetana
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 16
+skinparam classAttributeIconSize 0
+skinparam classBackgroundColor white
+skinparam classBorderColor black
+skinparam packageBackgroundColor white
+skinparam packageBorderColor black
+skinparam ArrowFontSize 14
+skinparam nodesep 30
+skinparam ranksep 38
+hide circle
+hide empty methods
+top to bottom direction
+
+package "助手改稿" as Assistant {
+  class "修改建议\nEditProposal" as Proposal <<记录>> {
+    id : String
+    runId : String
+    bookId : String
+    permission : EditPermission
+    status : String
+  }
+  class "单项改动\nEditChange" as Change <<记录>> {
+    changeId : String
+    targetId : String
+    operation : String
+    before : String
+    after : String
+    baseline : String
+  }
+  class "改动定位\nEditAnchor" as EditAnchor <<值对象>> {
+    from : Integer
+    to : Integer
+    nodeId : String
+    unitId : String
+    prefix : String
+    suffix : String
+  }
+  class "写回回执\nEditReceipt" as Receipt <<记录>> {
+    proposalId : String
+    adoptedAt : Number
+  }
+  class "已写入改动\nAppliedChange" as Applied <<记录>> {
+    changeId : String
+    targetId : String
+    adoptionId : String
+    baseline : String
+    applied : String
+    adoptedAt : Number
+  }
+  Proposal "1" *-down- "1..*" Change : changes
+  Change "1" *-down- "1" EditAnchor : anchor
+  Proposal "1" *-left- "0..1" Receipt : receipt
+  Receipt "1" *-down- "0..*" Applied : changes
+  Applied .right.> Change : changeId
+}
+
+package "原稿与稿面" as Manuscript {
+  class "作品\nBook" as Book <<记录>> {
+    id : String
+  }
+  class "章节\nChapter" as Chapter <<记录>> {
+    id : String
+    title : String
+    content : String
+    editorDocument : Document [0..1]
+  }
+  class "写作单元\nWritingUnit" as Unit <<文档节点>> {
+    attrs.unitId : String
+    attrs.unitRevision : Integer
+  }
+  class "原稿文件版本\nManuscriptFile" as File <<接口记录>> {
+    projectId : String
+    relativePath : String
+    revision : Integer
+    contentHash : String
+  }
+  Book "1" *-down- "0..*" Chapter : chapters
+  Chapter "1" *-down- "0..*" Unit : editorDocument.content
+  Chapter "1" -right-> "0..1" File : 绑定原稿
+}
+
+package "小说世界账本" as World {
+  class "说法\nWorldClaim" as Claim <<记录>> {
+    id : String
+    scopeKey : String
+    subjectKey : String
+    predicate : String
+    object : String
+  }
+  class "正式事实版本\nFactVersion" as Fact <<记录>> {
+    id : String
+    factKey : String
+    claimId : String
+    validInterval : StoryInterval
+    recordedSeq : Integer
+    evidenceIds : String[]
+    supersedes : String [0..1]
+  }
+  class "证据快照\nEvidenceSnapshot" as Evidence <<记录>> {
+    id : String
+    sourceKind : String
+    sourceId : String
+    sourceRevision : String
+    quote : String
+    contentHash : String
+  }
+  class "人物见闻\nKnowledgeEvent" as Knowledge <<记录>> {
+    actorKey : String
+    claimId : String
+    factVersionId : String [0..1]
+    kind : String
+    channel : String
+    belief : String [0..1]
+    storyAt : Number [0..1]
+    recordedSeq : Integer
+  }
+  class "读者揭示\nDisclosure" as Disclosure <<记录>> {
+    claimId : String
+    expectedVersionId : String [0..1]
+    kind : String
+    speaker : Speaker [0..1]
+  }
+  class "正文用稿\nClaimUse" as Use <<记录>> {
+    claimId : String
+    expectedVersionId : String [0..1]
+    kind : String
+  }
+  class "稿面锚点\nManuscriptAnchor" as ProofAnchor <<值对象>> {
+    bookId : String
+    chapterId : String
+    unitId : String
+    unitHash : String
+    orderRevision : String
+  }
+
+  Fact "0..*" -right-> "0..*" Evidence : evidenceIds
+  Fact "0..*" -left-> "1" Claim : claimId
+  Knowledge "0..*" -up-> "1" Claim : claimId
+  Disclosure "0..*" -up-> "1" Claim : claimId
+  Use "0..*" -up-> "0..1" Fact : expectedVersionId
+  Disclosure "1" *-left- "1" ProofAnchor : manuscriptAnchor
+  Use "1" *-down- "1" ProofAnchor : manuscriptAnchor
+}
+
+Proposal "0..*" -right-> "1" Book : bookId
+Change "0..*" -right-> "1" Chapter : targetId
+EditAnchor ..> Unit : unitId
+ProofAnchor ..> Unit : 作品、章、写作单元
+Book -[hidden]right- Claim
+Assistant -[hidden]right- Manuscript
+Manuscript -[hidden]right- World
+@enduml

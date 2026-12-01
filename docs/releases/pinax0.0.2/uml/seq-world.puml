@@ -1,0 +1,21 @@
+@startuml
+!pragma layout smetana
+skinparam shadowing false
+skinparam monochrome true
+skinparam defaultFontName Microsoft YaHei
+actor 作者 as A
+participant "WorldModelPanel" as UI
+participant "worldModelWorkspace" as Host
+participant "Core 事实账本 / 稿面锚点" as Core
+database "Dexie 账本" as DB
+participant "地图或人物视角" as View
+A -> UI : 确认命题 / 登记用稿依据
+UI -> Host : confirmWorldClaim 或 saveWorldManuscriptLink
+Host -> Host : 核对 bookId、范围与稿面修订
+Host -> Core : 交付输入与事务端口
+Core -> DB : 按用例写入命题、版本、证据或用稿
+DB --> UI : 已提交记录（经适配层）
+View -> Host : 按地点、故事时点、记录截面查询
+Host -> DB : 查询当前可引用事实
+Host --> View : 正式事件与可核对出处
+@enduml

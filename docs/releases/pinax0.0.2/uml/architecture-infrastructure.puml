@@ -1,0 +1,42 @@
+@startuml
+!pragma layout smetana
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 16
+skinparam componentStyle rectangle
+skinparam RoundCorner 0
+skinparam componentBackgroundColor white
+skinparam rectangleBackgroundColor white
+skinparam databaseBackgroundColor white
+skinparam ArrowFontSize 14
+skinparam nodesep 28
+skinparam ranksep 35
+top to bottom direction
+rectangle "持久化与恢复" as Persistence {
+  component "**项目仓储**\nIPC、修订校验、文件事务" as Repository
+  component "**工作区存储**\n设定、账本、对话及备份" as State
+  Repository -[hidden]down- State
+}
+rectangle "资料与媒体处理" as Processing {
+  component "**文件提取与归档**\n解析来源，保留段落定位" as Sources
+  component "**目录索引与媒体任务**\n同步目录，记录媒体制品" as Media
+  Sources -[hidden]down- Media
+}
+rectangle "模型接入" as Connectivity {
+  component "**模型 API 适配**\n文本、图片、视频渠道" as API
+  component "**本机运行器适配**\nCodex、Antigravity 和作品 MCP" as Runtime
+  API -[hidden]down- Runtime
+}
+database "本机持久化\n原稿、项目 SQLite、应用存储" as Local
+database "来源档案与媒体库" as Assets
+rectangle "模型服务与运行器\nAPI 服务、本机或 WSL" as Channels
+
+Persistence -[hidden]right- Processing
+Processing -[hidden]right- Connectivity
+State -down-> Local : 读写并恢复
+Media -down-> Assets : 归档与存取
+Runtime -down-> Channels : 启动本机或 WSL
+API -down-> Channels : HTTP
+@enduml

@@ -1,0 +1,21 @@
+@startuml
+!pragma layout smetana
+skinparam monochrome true
+skinparam shadowing false
+skinparam defaultFontName Microsoft YaHei
+start
+:选定作品、故事时点和原文证据;
+:确认或更正正式事实;
+switch (接下来要核对什么？)
+case (人物与读者)
+  :登记人物获知、读者揭示;
+  :按人物或稿面位置核对所知;
+case (地点与事件)
+  :关联事件的地点条目;
+  :从地图查事件并打开出处;
+case (另一条时间线)
+  :选择正史截面;
+  :在试写分支检验另一版本;
+endswitch
+stop
+@enduml

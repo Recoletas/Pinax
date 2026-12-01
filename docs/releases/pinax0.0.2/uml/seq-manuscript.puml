@@ -1,0 +1,33 @@
+@startuml
+!pragma layout smetana
+skinparam shadowing false
+skinparam monochrome true
+skinparam defaultFontName Microsoft YaHei
+actor 作者 as A
+participant "Authoring.vue / useAuthoringBookActivation" as UI
+participant "preload / registerProjectHandlers" as IPC
+participant "projectService.manuscript" as S
+participant "projectRepository" as Repo
+database "项目 SQLite" as DB
+participant "原稿文件" as F
+A -> UI : 打开章节
+UI -> IPC : manuscript(read, bookId, chapterId)
+IPC -> S : 解析作品和项目映射
+S -> Repo : readText(itemId)
+Repo -> F : readProjectText
+F --> UI : 正文、版本、contentHash（经各层）
+A -> UI : 编辑并保存
+UI -> IPC : manuscript(write, projectId, revision, contentHash)
+IPC -> S : 校验输入与活动项目
+S -> Repo : writeText(input, expectedContentHash)
+Repo -> DB : 核对条目修订
+Repo -> F : 核对当前内容哈希
+alt 修订或内容已变化
+  Repo --> UI : STALE_REVISION（经各层）
+else 可以写入
+  Repo -> DB : reserveFileTransaction
+  Repo -> F : stageProjectText / atomicReplaceText
+  Repo -> DB : completeFileTransaction
+  Repo --> UI : 新修订与哈希（经各层）
+end
+@enduml

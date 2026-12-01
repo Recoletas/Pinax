@@ -1,0 +1,46 @@
+@startuml
+!pragma layout smetana
+skinparam shadowing false
+skinparam monochrome true
+skinparam defaultFontName Microsoft YaHei
+skinparam linetype ortho
+hide methods
+entity "project_items" as Items {
+  * id : TEXT «PK»
+  --
+  kind : TEXT «CHECK»
+  parent_id : TEXT «FK, nullable»
+  relative_path : TEXT «UQ»
+  sort_order : INTEGER
+  revision : INTEGER
+  content_hash : TEXT
+  byte_length : INTEGER
+  created_at : TEXT
+  updated_at : TEXT
+}
+entity "file_transactions" as Tx {
+  * id : TEXT «PK»
+  --
+  item_id : TEXT
+  relative_path : TEXT
+  staged_path : TEXT
+  expected_revision : INTEGER
+  resulting_hash : TEXT
+  resulting_bytes : INTEGER
+  state : TEXT «CHECK»
+  created_at : TEXT
+  committed_at : TEXT
+}
+entity "schema_migrations" as Schema {
+  * version : INTEGER «PK»
+  --
+  applied_at : TEXT
+}
+Items |o--o{ Items : parent_id → id
+Items ||..o{ Tx : item_id → id
+title 项目文件库 · SQLite
+legend bottom
+实线：SQL 外键。虚线：仓储关联。
+schema_migrations 独立登记结构版本。
+endlegend
+@enduml

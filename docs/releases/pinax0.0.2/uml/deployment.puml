@@ -1,0 +1,28 @@
+@startuml
+!pragma layout smetana
+skinparam shadowing false
+skinparam monochrome true
+skinparam defaultFontName Microsoft YaHei
+left to right direction
+node "Windows" {
+  node "pinax0.0.2" {
+    [Renderer] as R
+    [Electron Main / preload] as E
+  }
+  folder "作品文件夹" as F
+  database "应用数据" as D
+  node "本机或 WSL" {
+    [Codex app-server] as C
+    [Antigravity ACP] as A
+  }
+}
+node "配置的服务" {
+  [任务与模型服务] as M
+}
+R --> E : IPC
+E --> F : 项目读写
+E --> D : 会话与应用数据
+E --> C : JSON-RPC
+E --> A : ACP
+R --> M : HTTP
+@enduml

@@ -1,0 +1,23 @@
+@startuml
+!pragma layout smetana
+skinparam shadowing false
+skinparam monochrome true
+skinparam defaultFontName Microsoft YaHei
+hide empty description
+state "pending" as Pending
+state "partial" as Partial
+state "adopted" as Adopted
+state "discarded" as Discarded
+state "undone" as Undone
+[*] --> Pending : 核对并建立提案
+Pending --> Partial : 采纳部分条目
+Pending --> Adopted : 处理全部待定项且有采纳
+Pending --> Discarded : 放弃所有改动
+Partial --> Adopted : 处理完其余待定项
+Partial --> Pending : 撤销已采纳部分
+Adopted --> Undone : 已采纳修改均撤销
+note right of Pending
+自动修改可直接提交，
+保存失败时仍可检查建议。
+end note
+@enduml

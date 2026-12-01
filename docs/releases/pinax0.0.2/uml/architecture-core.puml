@@ -1,0 +1,39 @@
+@startuml
+!pragma layout smetana
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 16
+skinparam componentStyle rectangle
+skinparam RoundCorner 0
+skinparam componentBackgroundColor white
+skinparam rectangleBackgroundColor white
+skinparam databaseBackgroundColor white
+skinparam ArrowFontSize 14
+skinparam nodesep 28
+skinparam ranksep 35
+top to bottom direction
+rectangle "应用编排" {
+  component "**工作区会话**\n绑定作品、章节及设定集\n恢复当前编辑位置" as Workspace
+  component "**助手会话**\n准备选段和上下文\n选模、权限与对话恢复" as Assistant
+  component "**世界模型工作区**\n按作品和故事时点组织查询\n协调证据与地图投影" as Knowledge
+  component "**创作任务**\n从章节取材\n安排生成、候选与采纳" as Production
+  Workspace -[hidden]right- Assistant
+  Assistant -[hidden]right- Knowledge
+  Knowledge -[hidden]right- Production
+}
+rectangle "领域规则" {
+  component "**原稿与修订**\n写作单元、批注、版本修订" as Writing
+  component "**改稿规则**\n段落定位、权限、写回与撤销" as Changes
+  component "**设定与世界事实**\n证据、时间线、人物与读者视角" as World
+  component "**视听与体验**\n画格、镜头、剧情会话" as Media
+  Changes -left-> Writing : 授权写回
+  Changes -[hidden]right- World
+  World -[hidden]right- Media
+}
+Workspace -down-> Writing : 选章与编辑
+Assistant -down-> Changes : 提交建议
+Knowledge -down-> World : 登记、投影
+Production -down-> Media : 编排与生成
+@enduml

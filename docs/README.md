@@ -6,6 +6,7 @@
 
 | 我要做什么 | 从这里开始 |
 | --- | --- |
+| pinax0.0.2 发布文档 | [软件规格与设计说明书](<./releases/pinax0.0.2/pinax0.0.2 软件规格与设计说明书.pdf>) · [用户手册](<./releases/pinax0.0.2/pinax0.0.2 用户手册.pdf>) |
 | 使用 Pinax 写作 | [作者使用指南](./user-manual/README.md) · [快速开始](./user-manual/01-quickstart.md) · [常见问题](./user-manual/08-faq.md) |
 | 自行部署或排障 | [README 的本地运行](../README.md#开发者本地运行) · [运行包发布](./engineering/agent-runtime-deployment.md) · [运维排障](./operations/troubleshooting.md) · [服务端配置示例](../server/.env.example) |
 | 参与开发 | [贡献指南](../CONTRIBUTING.md) · [代码地图](./src/code-map.md) · [测试状态](./src/test-status.md) |

@@ -1,0 +1,39 @@
+@startuml
+!pragma layout smetana
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 16
+skinparam componentStyle rectangle
+skinparam RoundCorner 0
+skinparam componentBackgroundColor white
+skinparam rectangleBackgroundColor white
+skinparam databaseBackgroundColor white
+skinparam ArrowFontSize 14
+skinparam nodesep 28
+skinparam ranksep 35
+top to bottom direction
+rectangle "工作台外壳" {
+  component "**作品导航**\n书架、目录、标签页" as Navigation
+  component "**界面容器**\n侧栏、分栏、工具栏及设置弹窗" as Layout
+  Navigation -[hidden]right- Layout
+}
+rectangle "业务界面" as Surfaces {
+  component "**正文与构思**\n正文稿面、选区、批注和推演" as Writing
+  component "**写作助手**\n完整助手、右栏、行内审阅" as Assistant
+  component "**设定与地图**\n条目、关系、世界事实与地图" as World
+  component "**资料与创作**\n资料库、素材、漫画、视频和体验" as Media
+  Writing -[hidden]right- Assistant
+  Assistant -[hidden]right- World
+  World -[hidden]right- Media
+}
+component "**通用 UI 组件**\n图标、菜单、弹窗和输入控件" as Controls
+
+Navigation -down-> Writing : 打开章节
+Navigation -down-> World : 进入设定
+Layout -down-> Assistant : 承载助手和审阅
+Layout -down-> Media : 打开创作工具
+Writing -down-> Controls : 工具栏、菜单
+Assistant -down-> Controls : 输入框、菜单
+@enduml

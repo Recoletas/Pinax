@@ -1,0 +1,51 @@
+@startuml
+!pragma layout smetana
+skinparam monochrome true
+skinparam shadowing false
+top to bottom direction
+actor "作者" as Author
+rectangle "pinax0.0.2" {
+  package "作品与写作" {
+    usecase "创建或导入作品\nUC-P02" as UC0_0
+    usecase "撰写与修订章节\nUC-W01" as UC0_1
+    usecase "编排章节与构思\nUC-P03" as UC0_2
+    usecase "推演下一段剧情\nUC-W02" as UC0_3
+  }
+  package "写作助手" {
+    usecase "查阅作品并提问\nUC-A02" as UC1_0
+    usecase "审阅并完成改稿\nUC-A03" as UC1_1
+    usecase "延续已有对话\nUC-A05" as UC1_2
+  }
+  package "设定、世界事实与地图" {
+    usecase "建立并查阅世界设定\nUC-D01" as UC2_0
+    usecase "维护可追溯的正史\nUC-D03" as UC2_1
+    usecase "核对人物和读者知道什么\nUC-D04" as UC2_2
+    usecase "开试写分支探索另一条时间线\nUC-D05" as UC2_3
+    usecase "按地点追查故事事件\nUC-M01" as UC2_4
+  }
+  package "资料、视听与交付" {
+    usecase "查证并引用参考资料\nUC-R01" as UC3_0
+    usecase "收集与复用创作素材\nUC-R02" as UC3_1
+    usecase "把章节改编为漫画或视频\nUC-E01" as UC3_2
+    usecase "体验剧情或邀请他人参与\nUC-E02" as UC3_3
+    usecase "备份、迁移或恢复作品\nUC-B01" as UC3_4
+  }
+}
+Author -- UC0_0
+Author -- UC0_1
+Author -- UC0_2
+Author -- UC0_3
+Author -- UC1_0
+Author -- UC1_1
+Author -- UC1_2
+Author -- UC2_0
+Author -- UC2_1
+Author -- UC2_2
+Author -- UC2_3
+Author -- UC2_4
+Author -- UC3_0
+Author -- UC3_1
+Author -- UC3_2
+Author -- UC3_3
+Author -- UC3_4
+@enduml

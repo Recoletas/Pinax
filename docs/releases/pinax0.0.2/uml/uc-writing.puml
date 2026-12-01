@@ -1,0 +1,26 @@
+@startuml
+!pragma layout smetana
+skinparam monochrome true
+skinparam shadowing false
+skinparam defaultFontName Microsoft YaHei
+start
+:从作品助手选作品和章节，或打开正文右栏;
+:选择本轮连接与模型;
+:按需添加文件、章节、设定或正文选段\n可用入口随所选连接变化;
+if (本轮的目标？) then (问答与查阅)
+  :提出问题，必要时说明查找范围;
+  :查看回答、原文出处和工具记录;
+else (检查或修改文字)
+  :说明检查目标或指定改稿范围;
+  switch (连接与授权)
+  case (检查文稿或只读)
+    :查看审稿意见或修改建议;
+  case (审阅修改)
+    :查看稿面差异，逐处采纳或拒绝;
+  case (自动修改)
+    :按授权写回，核对保存回执;
+  endswitch
+endif
+:回答与结果归入当前对话，可继续追问;
+stop
+@enduml

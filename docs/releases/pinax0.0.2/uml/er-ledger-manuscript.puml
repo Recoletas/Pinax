@@ -1,0 +1,64 @@
+@startuml
+!pragma layout smetana
+skinparam shadowing false
+skinparam monochrome true
+skinparam defaultFontName Microsoft YaHei
+skinparam linetype ortho
+hide methods
+entity "worldClaims" as C {
+  * id «PK»
+  --
+  scopeKey
+}
+entity "factVersions" as V {
+  * id «PK»
+  --
+  claimId / scopeKey
+}
+entity "disclosures" as D {
+  * id «PK»
+  --
+  claimId / chapterId / scopeKey
+  manuscriptEditionId?
+  manuscriptAnchor / evidenceIds[]
+  recordedSeq / invalidatedSeq?
+}
+entity "claimUses" as U {
+  * id «PK»
+  --
+  claimId / chapterId / scopeKey
+  expectedVersionId?
+  manuscriptEditionId?
+  manuscriptAnchor / evidenceIds[]
+}
+entity "manuscriptEditions" as ED {
+  * id «PK»
+  --
+  scopeKey / recordedSeq
+  chapters[].chapterId / title / revisionId
+}
+entity "manuscriptChapterRevisions" as R {
+  * id «PK»
+  --
+  scopeKey / chapterId
+  units[].unitId / unitHash
+}
+entity "evidenceSnapshots" as E {
+  * id «PK»
+  --
+  scopeKey / sourceId
+}
+C ||..o{ D : claimId
+C ||..o{ U : claimId
+V |o..o{ U : expectedVersionId
+ED |o..o{ D : manuscriptEditionId
+ED |o..o{ U : manuscriptEditionId
+ED }o..o{ R : chapters[].revisionId
+E }o..o{ U : evidenceIds[]
+E }o..o{ D : evidenceIds[]
+title 小说账本 · 叙事位置与正文依赖
+legend bottom
+稿面版与章修订通过数组保存章节顺序。
+虚线关联由代码核对同一 scopeKey 与章段身份。
+endlegend
+@enduml

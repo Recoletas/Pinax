@@ -1,0 +1,30 @@
+@startuml
+!pragma layout smetana
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 17
+skinparam componentStyle rectangle
+skinparam RoundCorner 0
+skinparam componentBackgroundColor white
+skinparam rectangleBackgroundColor white
+skinparam databaseBackgroundColor white
+skinparam ArrowFontSize 14
+skinparam nodesep 42
+skinparam ranksep 42
+top to bottom direction
+
+rectangle "pinax0.0.2  Windows 创作工作台" {
+  component "**用户交互层**\n工作台外壳：书架、目录和侧栏\n业务界面：正文、助手、设定、资料与创作\n通用 UI 组件：菜单、控件和弹窗" as Interface
+  component "**业务逻辑层**\n应用编排：活动作品、章节、对话和生成任务\n领域规则：原稿、改稿、世界事实与创作流程" as Business
+  component "**基础服务层**\n持久化与恢复：项目仓储、工作区存储及备份\n资料与媒体处理：提取、归档、索引与任务\n模型接入：API 和本机或 WSL 运行器" as Infrastructure
+}
+database "本机持久化\n原稿文件、项目 SQLite\n应用存储、IndexedDB" as Storage
+rectangle "模型渠道\n文本、图片和视频 API\n本机或 WSL 运行器" as Models
+
+Interface -down-> Business : 发起操作、读取视图
+Business -down-> Infrastructure : 存取项目数据、调用生成能力
+Infrastructure -down-> Storage : 读写文件与记录
+Infrastructure -down-> Models : 请求模型或启动运行器
+@enduml

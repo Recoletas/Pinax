@@ -1,0 +1,27 @@
+@startuml
+!pragma layout smetana
+skinparam monochrome true
+skinparam shadowing false
+skinparam defaultFontName Microsoft YaHei
+start
+:确认当前作品与助手连接;
+switch (要带入哪类内容？)
+case (正文中的一段)
+  :选中文字;
+  :点击「在助手里引用」;
+case (新文件 · API)
+  :＋ → 添加文件;
+  :选择或拖入文件，核对提取文字;
+  :确认添加，存入作品资料;
+case (书中已有内容 · API)
+  :＋ → 引用章节或引用已有资料;
+  :也可输入 @ 选择设定或章节;
+case (按需查阅 · 本机运行器)
+  :打开已绑定原稿的章节;
+  :在提问中说明要查的章节或设定;
+endswitch
+:发送前确认作品、章节和已选引用;
+:发送本轮问题;
+:核对回答引用的出处;
+stop
+@enduml

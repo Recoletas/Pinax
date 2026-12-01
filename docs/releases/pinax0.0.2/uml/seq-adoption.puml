@@ -1,0 +1,27 @@
+@startuml
+!pragma layout smetana
+skinparam shadowing false
+skinparam monochrome true
+skinparam defaultFontName Microsoft YaHei
+actor 作者 as A
+participant "助手控制器" as C
+participant "authoringIntegration" as H
+participant "Core 提案引擎" as Core
+participant "useAuthoringBookActivation" as B
+participant "项目文件服务" as S
+participant "本地写作仓储" as R
+A -> C : 采纳稿面改动 / 按授权自动执行
+C -> H : applyProposal(changeIds)
+H -> Core : 计算替换，核对引用和当前文本
+Core --> H : 新书稿、变更回执、撤销保护
+H -> B : persistDesktopAssistantEdit + commit
+B -> S : 读取并核对原稿
+B -> S : 写入绑定章节
+B -> R : 提交书稿与回执
+alt 本地提交成功
+  H --> C : 发布稿面和写回状态
+else 本地提交失败
+  B -> S : 反向补偿已写文件
+  H --> C : 保留建议或报告回滚故障
+end
+@enduml
