@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="520" viewBox="0 0 1120 520">
+  <defs>
+    <style>
+      .bg { fill: #ffffff; }
+      .outer { fill: #ffffff; stroke: #222222; stroke-width: 1.5; }
+      .box { fill: #ffffff; stroke: #333333; stroke-width: 1.25; }
+      .store { fill: #f7f7f7; stroke: #222222; stroke-width: 1.35; }
+      .bak { fill: #fafafa; stroke: #444444; stroke-width: 1.25; stroke-dasharray: 6,3; }
+      .h1 { font-family: "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-size: 15px; font-weight: 700; fill: #111111; }
+      .h2 { font-family: "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-size: 13px; font-weight: 700; fill: #111111; }
+      .st { font-family: Consolas, "Microsoft YaHei", monospace; font-size: 10.5px; fill: #444444; }
+      .cs { font-family: Consolas, "Microsoft YaHei", monospace; font-size: 10.8px; fill: #333333; }
+      .lbl { font-family: "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-size: 11px; font-weight: 600; fill: #222222; }
+      .line { stroke: #222222; stroke-width: 1.3; fill: none; marker-end: url(#arr); }
+      .dline { stroke: #444444; stroke-width: 1.2; stroke-dasharray: 5,3; fill: none; marker-end: url(#arr); }
+    </style>
+    <marker id="arr" markerWidth="8" markerHeight="6" refX="7.5" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#222222"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="1120" height="520"/>
+  <rect class="outer" x="20" y="16" width="1080" height="488"/>
+  <text class="h1" x="38" y="42">同一作品的三层本地存储归属与备份汇聚</text>
+
+  <!-- Row 1: Single Writers -->
+  <rect class="box" x="42" y="64" width="320" height="74"/>
+  <text class="st" x="56" y="83">&lt;&lt;writer&gt;&gt; Electron Main + Catalog</text>
+  <text class="h2" x="56" y="102">projectRepository.mjs / projectCatalog</text>
+  <text class="cs" x="56" y="122">乐观并发 · 暂存原子替换 · 增量索引</text>
+
+  <rect class="box" x="400" y="64" width="320" height="74"/>
+  <text class="st" x="414" y="83">&lt;&lt;writer&gt;&gt; Renderer Ledger Host</text>
+  <text class="h2" x="414" y="102">ledgerDb.js（Dexie v12 事务）</text>
+  <text class="cs" x="414" y="122">双轴时态写入 · scopeKey 隔离</text>
+
+  <rect class="box" x="758" y="64" width="320" height="74"/>
+  <text class="st" x="772" y="83">&lt;&lt;writer&gt;&gt; Harness &amp; Cache Host</text>
+  <text class="h2" x="772" y="102">harness/register.mjs · cacheManager</text>
+  <text class="cs" x="772" y="122">运行器目录 · 会话绑定 · 配额淘汰</text>
+
+  <!-- Arrows down to stores -->
+  <line class="line" x1="202" y1="138" x2="202" y2="178"/>
+  <line class="line" x1="560" y1="138" x2="560" y2="178"/>
+  <line class="line" x1="918" y1="138" x2="918" y2="178"/>
+
+  <!-- Row 2: Three Physical Stores -->
+  <rect class="store" x="42" y="178" width="320" height="148"/>
+  <text class="st" x="56" y="198">&lt;&lt;layer 1&gt;&gt; 作品目录（单一事实源）</text>
+  <text class="h2" x="56" y="218">磁盘原稿 + .pinax/project.sqlite</text>
+  <text class="cs" x="56" y="240">• 原稿正文（.txt / .md）</text>
+  <text class="cs" x="56" y="259">• project_items / file_transactions (v3)</text>
+  <text class="cs" x="56" y="278">• catalog_*（FTS5 + 中文短词索引）</text>
+  <text class="cs" x="56" y="297">• .pinax/project.json / .pinax/reviews/</text>
+
+  <rect class="store" x="400" y="178" width="320" height="148"/>
+  <text class="st" x="414" y="198">&lt;&lt;layer 2&gt;&gt; 浏览器工作区账本</text>
+  <text class="h2" x="414" y="218">IndexedDB: pinax-memory-history</text>
+  <text class="cs" x="414" y="240">• worldClaims / factVersions / Forks</text>
+  <text class="cs" x="414" y="259">• knowledgeEvents（人物认知）</text>
+  <text class="cs" x="414" y="278">• disclosures / claimUses（用稿依赖）</text>
+  <text class="cs" x="414" y="297">• manuscriptEditions / revisions (v12)</text>
+
+  <rect class="store" x="758" y="178" width="320" height="148"/>
+  <text class="st" x="772" y="198">&lt;&lt;layer 3&gt;&gt; 应用数据与运行器状态</text>
+  <text class="h2" x="772" y="218">userData + 本机/WSL 运行器</text>
+  <text class="cs" x="772" y="240">• assistant-sessions（ACP 绑定）</text>
+  <text class="cs" x="772" y="259">• 模型配置与运行器安装目录缓存</text>
+  <text class="cs" x="772" y="278">• 本地缓存池（64MB ～ 100GB 配额）</text>
+  <text class="cs" x="772" y="297">• 原生对话线程由运行器进程独立持有</text>
+
+  <!-- Arrows down to Backup & Recovery -->
+  <line class="line" x1="202" y1="326" x2="202" y2="378"/>
+  <text class="lbl" x="46" y="356">projectBackup.mjs 校验清单</text>
+
+  <polyline class="line" points="560,326 560,378"/>
+  <text class="lbl" x="572" y="356">ledger/fact-ledger.json（v24）</text>
+
+  <polyline class="dline" points="316,326 316,352 478,352 478,378"/>
+  <text class="lbl" x="326" y="346">原稿/设定/媒体</text>
+
+  <!-- Row 3: Backup Artifacts -->
+  <rect class="bak" x="42" y="378" width="320" height="104"/>
+  <text class="st" x="56" y="398">&lt;&lt;artifact&gt;&gt; 磁盘项目备份</text>
+  <text class="h2" x="56" y="418">目标目录副本 + 完整性清单</text>
+  <text class="cs" x="56" y="438">• 校验 project.json 与 project.sqlite</text>
+  <text class="cs" x="56" y="456">• 恢复前先执行 recoverInterruptedWrites()</text>
+  <text class="cs" x="56" y="473">• 异常不一致列入 repairCases，不覆盖</text>
+
+  <rect class="bak" x="400" y="378" width="380" height="104"/>
+  <text class="st" x="414" y="398">&lt;&lt;artifact&gt;&gt; 完整工作区 ZIP（workspaceBackupBundle）</text>
+  <text class="h2" x="414" y="418">书稿 + 设定 + 媒体 + 账本域 v24</text>
+  <text class="cs" x="414" y="438">• 清单 SHA-256 校验，隔离库预检恢复</text>
+  <text class="cs" x="414" y="456">• 恢复失败触发 rollbackImportedLedgerDomain()</text>
+  <text class="cs" x="414" y="473">• 不包含运行器私有线程与敏感凭据</text>
+
+  <rect class="bak" x="810" y="378" width="268" height="104"/>
+  <text class="st" x="824" y="398">&lt;&lt;policy&gt;&gt; 非迁移运行态</text>
+  <text class="h2" x="824" y="418">按需重建 / 摘要续接</text>
+  <text class="cs" x="824" y="438">• 缓存与 catalog_* 可随时重建</text>
+  <text class="cs" x="824" y="456">• ACP 失效时由摘要+有界历史重建</text>
+  <text class="cs" x="824" y="473">• 保证跨机器迁移无状态耦合</text>
+</svg>

@@ -2,11 +2,11 @@
 
 这里是 Pinax 的工程文档入口。按需要选择使用指南、部署说明或开发资料。
 
-使用手册讲当前界面怎么操作；工程文档讲数据、任务和部署由谁负责。当前目录、助手会话、设定详情和资料接入已按 2026-10-15 发布版本核对。历史计划和验收记录仍保留，不作为当前按钮或部署状态的说明。
+使用手册讲当前界面怎么操作；工程文档讲数据、任务、内核边界和部署由谁负责。当前目录、桌面项目仓储、本机助手运行器（Codex / Antigravity）、小说世界模型（`@pinax/core v0.45.0`）与资料接入已按 2026-12-01 `pinax 0.0.2` 基线核对。历史计划和验收记录仍保留，不作为当前按钮或部署状态的说明。
 
 | 我要做什么 | 从这里开始 |
 | --- | --- |
-| pinax0.0.2 发布文档 | [软件规格与设计说明书](<./releases/pinax0.0.2/pinax0.0.2 软件规格与设计说明书.pdf>) · [用户手册](<./releases/pinax0.0.2/pinax0.0.2 用户手册.pdf>) |
+| pinax 0.0.2 发布文档 | [软件规格与设计说明书（PDF）](<./releases/pinax0.0.2/pinax0.0.2 软件规格与设计说明书.pdf>) · [用户手册（PDF）](<./releases/pinax0.0.2/pinax0.0.2 用户手册.pdf>) · [UML 源文件](./releases/pinax0.0.2/uml/) |
 | 使用 Pinax 写作 | [作者使用指南](./user-manual/README.md) · [快速开始](./user-manual/01-quickstart.md) · [常见问题](./user-manual/08-faq.md) |
 | 自行部署或排障 | [README 的本地运行](../README.md#开发者本地运行) · [运行包发布](./engineering/agent-runtime-deployment.md) · [运维排障](./operations/troubleshooting.md) · [服务端配置示例](../server/.env.example) |
 | 参与开发 | [贡献指南](../CONTRIBUTING.md) · [代码地图](./src/code-map.md) · [测试状态](./src/test-status.md) |
@@ -26,7 +26,7 @@
 | [LOG.md](./LOG.md) | 近期用户可感知变化和文档定位调整 |
 | [UI/UX 与故事试演计划](./plan/authoring-ux-and-story-play-plan-20260905.md) | 历史体验优化任务与验收依据；当前进度以 STATUS 为准 |
 | [engineering/current-architecture.md](./engineering/current-architecture.md) | 工作区、唯一数据 owner、助手/推演、资料与知识链的现状 |
-| [agent-runs/release-20261015.md](./agent-runs/release-20261015.md) | 最近生产发布的版本、检查与回滚证据 |
+| [agent-runs/release-20261107.md](./agent-runs/release-20261107.md) | 最近公网生产发布的版本、检查与回滚证据 |
 | [src/code-map.md](./src/code-map.md) | 代码 owning surface，找行为负责人 |
 | [src/known-issues.md](./src/known-issues.md) | 当前风险、已知缺口和稳定限制 |
 | [src/test-status.md](./src/test-status.md) | 完整验证命令、测试预算与浏览器/真实渠道边界 |

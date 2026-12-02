@@ -1,0 +1,156 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="680" viewBox="0 0 1160 680">
+  <defs>
+    <style>
+      .bg { fill: #ffffff; }
+      .boundary { fill: #ffffff; stroke: #222222; stroke-width: 1.5; }
+      .proc { fill: #ffffff; stroke: #333333; stroke-width: 1.3; }
+      .lib { fill: #f7f7f7; stroke: #222222; stroke-width: 1.4; }
+      .comp { fill: #ffffff; stroke: #555555; stroke-width: 1.05; }
+      .ext { fill: #fafafa; stroke: #444444; stroke-width: 1.2; stroke-dasharray: 6,3; }
+      .h1 { font-family: "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-size: 15px; font-weight: 700; fill: #111111; }
+      .h2 { font-family: "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-size: 13px; font-weight: 700; fill: #111111; }
+      .st { font-family: Consolas, "Microsoft YaHei", monospace; font-size: 10.5px; fill: #444444; }
+      .ct { font-family: "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-size: 12px; font-weight: 700; fill: #1a1a1a; }
+      .cs { font-family: Consolas, "Microsoft YaHei", monospace; font-size: 10.5px; fill: #444444; }
+      .lbl { font-family: "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-size: 11px; font-weight: 600; fill: #222222; }
+      .line { stroke: #222222; stroke-width: 1.3; fill: none; marker-end: url(#arr); }
+      .dline { stroke: #444444; stroke-width: 1.2; stroke-dasharray: 5,3; fill: none; marker-end: url(#arr); }
+    </style>
+    <marker id="arr" markerWidth="8" markerHeight="6" refX="7.5" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#222222"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="1160" height="680"/>
+
+  <!-- Outer System Boundary -->
+  <rect class="boundary" x="20" y="16" width="1120" height="492"/>
+  <text class="h1" x="36" y="42">Pinax 0.0.2 Windows 桌面工作台 — 进程与内核边界</text>
+
+  <!-- Left-Top: Renderer Process -->
+  <rect class="proc" x="38" y="58" width="700" height="202"/>
+  <text class="st" x="52" y="77">&lt;&lt;process&gt;&gt; Electron Renderer (contextIsolation + sandbox + webSecurity)</text>
+  <text class="h2" x="52" y="96">Vue 3 工作台与宿主编排</text>
+
+  <rect class="comp" x="52" y="108" width="212" height="64"/>
+  <text class="ct" x="62" y="128">工作台外壳与全局入口</text>
+  <text class="cs" x="62" y="146">AppShell / WorkspaceTabs</text>
+  <text class="cs" x="62" y="162">GlobalAssistant / Router</text>
+
+  <rect class="comp" x="278" y="108" width="216" height="64"/>
+  <text class="ct" x="288" y="128">正文写作与行内审阅</text>
+  <text class="cs" x="288" y="146">Authoring / NotebookEditor</text>
+  <text class="cs" x="288" y="162">ProseMirror + jsdiff + FloatUI</text>
+
+  <rect class="comp" x="508" y="108" width="216" height="64"/>
+  <text class="ct" x="518" y="128">设定、账本、地图与视听</text>
+  <text class="cs" x="518" y="146">WorldModel / WorldMap</text>
+  <text class="cs" x="518" y="162">Comic / Prose / Experience</text>
+
+  <rect class="comp" x="52" y="184" width="672" height="62"/>
+  <text class="ct" x="62" y="204">宿主应用编排与浏览器持久化适配</text>
+  <text class="cs" x="62" y="222">useAuthoringBookActivation · useAuthoringKnowledgeAssistant · useDesktopAssistantRuntime</text>
+  <text class="cs" x="62" y="238">ledgerDb (Dexie v12) · workspaceBackupBundle (v24) · browserSourceArchiveStore · mediaAssetStore</text>
+
+  <!-- Right: Shared Pure Core Library -->
+  <rect class="lib" x="794" y="58" width="328" height="202"/>
+  <text class="st" x="808" y="77">&lt;&lt;library&gt;&gt; vendor/core (平台无关)</text>
+  <text class="h2" x="808" y="96">@pinax/core v0.45.0 共享业务内核</text>
+
+  <rect class="comp" x="808" y="108" width="300" height="40"/>
+  <text class="ct" x="818" y="125">创作领域与端口契约</text>
+  <text class="cs" x="818" y="140">Book / Chapter / Worldbook / Outline / Note</text>
+
+  <rect class="comp" x="808" y="156" width="300" height="40"/>
+  <text class="ct" x="818" y="173">小说世界模型与双轴账本</text>
+  <text class="cs" x="818" y="188">WorldClaims / FactVersions / Forks / Edition</text>
+
+  <rect class="comp" x="808" y="204" width="300" height="42"/>
+  <text class="ct" x="818" y="221">助手编排、叙事与跑团运行时</text>
+  <text class="cs" x="818" y="236">AgentEngine / NarrativeKernel / Experience</text>
+
+  <!-- Renderer -> Core direct import arrow -->
+  <line class="dline" x1="738" y1="158" x2="794" y2="158"/>
+  <text class="lbl" x="744" y="148">ESM</text>
+  <text class="lbl" x="744" y="175">import</text>
+
+  <!-- Bottom-Left: Electron Main Process -->
+  <rect class="proc" x="38" y="308" width="700" height="184"/>
+  <text class="st" x="52" y="327">&lt;&lt;process&gt;&gt; Electron Main + Preload (window.pinaxDesktop · contextBridge)</text>
+  <text class="h2" x="52" y="346">受控本机宿主进程</text>
+
+  <rect class="comp" x="52" y="358" width="212" height="118"/>
+  <text class="ct" x="62" y="378">项目仓储与文件事务</text>
+  <text class="cs" x="62" y="398">projectService.mjs</text>
+  <text class="cs" x="62" y="415">projectRepository.mjs</text>
+  <text class="cs" x="62" y="432">SQLite Schema v3</text>
+  <text class="cs" x="62" y="449">暂存原子替换 / 崩溃恢复</text>
+  <text class="cs" x="62" y="466">projectBackup.mjs</text>
+
+  <rect class="comp" x="278" y="358" width="216" height="118"/>
+  <text class="ct" x="288" y="378">本机助手运行器宿主</text>
+  <text class="cs" x="288" y="398">harness/register.mjs</text>
+  <text class="cs" x="288" y="415">runReview.mjs (ACP)</text>
+  <text class="cs" x="288" y="432">codexSession.mjs (RPC)</text>
+  <text class="cs" x="288" y="449">reviewMcp.cjs (4 工具)</text>
+  <text class="cs" x="288" y="466">edit-grant / proposal</text>
+
+  <rect class="comp" x="508" y="358" width="216" height="118"/>
+  <text class="ct" x="518" y="378">安全守卫、迁移与缓存</text>
+  <text class="cs" x="518" y="398">isTrustedSender 校验</text>
+  <text class="cs" x="518" y="415">路径 / realpath 防逃逸</text>
+  <text class="cs" x="518" y="432">BLOCKED_DETAIL_KEYS</text>
+  <text class="cs" x="518" y="449">legacyMigrationService</text>
+  <text class="cs" x="518" y="466">cacheManager (64M-100G)</text>
+
+  <!-- Bottom-Right: Local Node Catalog / MCP Service -->
+  <rect class="proc" x="794" y="308" width="328" height="184"/>
+  <text class="st" x="808" y="327">&lt;&lt;service&gt;&gt; 本地索引与通用项目服务</text>
+  <text class="h2" x="808" y="346">目录索引与本机 MCP 扩展</text>
+
+  <rect class="comp" x="808" y="358" width="300" height="56"/>
+  <text class="ct" x="818" y="377">项目目录全文索引 (projectCatalog)</text>
+  <text class="cs" x="818" y="394">catalog_* 表 · FTS5 trigram</text>
+  <text class="cs" x="818" y="408">catalog_short_fts 中文短词索引</text>
+
+  <rect class="comp" x="808" y="422" width="300" height="54"/>
+  <text class="ct" x="818" y="441">本机通用项目 MCP (server/mcp)</text>
+  <text class="cs" x="818" y="458">独立外部 Agent 入口（公网禁用）</text>
+  <text class="cs" x="818" y="471">写提案落盘 .pinax/proposals/</text>
+
+  <!-- Renderer -> Main IPC Arrow -->
+  <line class="line" x1="250" y1="260" x2="250" y2="308"/>
+  <text class="lbl" x="260" y="288">IPC: invoke（异步）/ project.manuscript sendSync（同步）</text>
+
+  <!-- External Persistence -->
+  <rect class="ext" x="38" y="544" width="520" height="118"/>
+  <text class="st" x="52" y="563">&lt;&lt;storage&gt;&gt; 本机持久化</text>
+  <text class="h2" x="52" y="582">三层本地数据存储</text>
+  <text class="cs" x="52" y="602">1. 作品目录：原稿 .txt/.md + .pinax/project.sqlite（含 catalog_*）</text>
+  <text class="cs" x="52" y="620">2. 浏览器工作区：IndexedDB pinax-memory-history（Dexie v12）</text>
+  <text class="cs" x="52" y="638">3. 应用数据：assistant-sessions 绑定、本地缓存、工作区 ZIP（v24）</text>
+
+  <!-- External Model Channels & Runners -->
+  <rect class="ext" x="598" y="544" width="524" height="118"/>
+  <text class="st" x="612" y="563">&lt;&lt;external&gt;&gt; 模型渠道与运行器</text>
+  <text class="h2" x="612" y="582">API 服务与本机 / WSL CLI 运行器</text>
+  <text class="cs" x="612" y="602">• 文本 / 图片 / 视频 API（OpenAI / DeepSeek / Anthropic / MiniMax）</text>
+  <text class="cs" x="612" y="620">• Codex CLI（app-server JSON-RPC · 只读作品 MCP）</text>
+  <text class="cs" x="612" y="638">• Antigravity CLI（ACP SDK · 会话恢复 + 受限改稿提案）</text>
+
+  <!-- Main -> Storage -->
+  <line class="line" x1="160" y1="492" x2="160" y2="544"/>
+  <text class="lbl" x="170" y="523">原子读写 / SQLite</text>
+
+  <!-- Catalog -> Storage (routed cleanly at y=528) -->
+  <polyline class="line" points="950,492 950,528 468,528 468,544"/>
+  <text class="lbl" x="786" y="523">同步 catalog_* 索引</text>
+
+  <!-- Main Harness -> External Runners (routed cleanly at y=516, no label clash) -->
+  <polyline class="line" points="386,492 386,516 668,516 668,544"/>
+  <text class="lbl" x="456" y="505">ACP / JSON-RPC / stdio MCP</text>
+
+  <!-- Renderer -> External APIs (down through center gap x=766) -->
+  <polyline class="dline" points="690,260 690,284 766,284 766,544"/>
+  <text class="lbl" x="774" y="290">HTTPS / SSE API</text>
+</svg>

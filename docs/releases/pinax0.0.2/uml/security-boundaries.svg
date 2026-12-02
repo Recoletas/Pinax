@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="390" viewBox="0 0 1120 390">
+  <defs>
+    <style>
+      .bg { fill: #ffffff; }
+      .outer { fill: #ffffff; stroke: #222222; stroke-width: 1.5; }
+      .stage { fill: #ffffff; stroke: #333333; stroke-width: 1.3; }
+      .stage-hi { fill: #f7f7f7; stroke: #222222; stroke-width: 1.4; }
+      .foot { fill: #fafafa; stroke: #555555; stroke-width: 1.15; stroke-dasharray: 5,3; }
+      .h1 { font-family: "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-size: 15px; font-weight: 700; fill: #111111; }
+      .h2 { font-family: "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-size: 12.5px; font-weight: 700; fill: #111111; }
+      .st { font-family: Consolas, "Microsoft YaHei", monospace; font-size: 10.2px; fill: #444444; }
+      .cs { font-family: Consolas, "Microsoft YaHei", monospace; font-size: 10.3px; fill: #333333; }
+      .line { stroke: #222222; stroke-width: 1.3; fill: none; marker-end: url(#arr); }
+    </style>
+    <marker id="arr" markerWidth="8" markerHeight="6" refX="7.5" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#222222"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="1120" height="390"/>
+  <rect class="outer" x="20" y="16" width="1080" height="358"/>
+  <text class="h1" x="38" y="42">桌面端纵深安全防线与非功能预算门禁</text>
+
+  <!-- 4 Defense Stages left-to-right -->
+  <rect class="stage" x="38" y="68" width="232" height="176"/>
+  <text class="st" x="50" y="88">&lt;&lt;ring 1&gt;&gt; 进程与窗口沙箱</text>
+  <text class="h2" x="50" y="108">Electron 渲染隔离</text>
+  <text class="cs" x="50" y="130">• app.enableSandbox()</text>
+  <text class="cs" x="50" y="148">• contextIsolation: true</text>
+  <text class="cs" x="50" y="166">• nodeIntegration: false</text>
+  <text class="cs" x="50" y="184">• webSecurity: true</text>
+  <text class="cs" x="50" y="202">• 拦截非可信 will-navigate</text>
+  <text class="cs" x="50" y="220">• 拒绝新窗口与权限请求</text>
+
+  <line class="line" x1="270" y1="156" x2="298" y2="156"/>
+
+  <rect class="stage-hi" x="298" y="68" width="232" height="176"/>
+  <text class="st" x="310" y="88">&lt;&lt;ring 2&gt;&gt; IPC 信任源守卫</text>
+  <text class="h2" x="310" y="108">主帧身份与入参校验</text>
+  <text class="cs" x="310" y="130">• isTrustedSender() 核验</text>
+  <text class="cs" x="310" y="148">• 仅限 mainFrame 调用</text>
+  <text class="cs" x="310" y="166">• isTrustedApplicationUrl()</text>
+  <text class="cs" x="310" y="184">• 统一契约校验输入结构</text>
+  <text class="cs" x="310" y="202">• project.* / migration.*</text>
+  <text class="cs" x="310" y="220">• cache.* / chapterReview</text>
+
+  <line class="line" x1="530" y1="156" x2="558" y2="156"/>
+
+  <rect class="stage" x="558" y="68" width="236" height="176"/>
+  <text class="st" x="570" y="88">&lt;&lt;ring 3&gt;&gt; 文件与授权边界</text>
+  <text class="h2" x="570" y="108">路径防逃逸与最小权限</text>
+  <text class="cs" x="570" y="130">• validateRelativeProjectPath</text>
+  <text class="cs" x="570" y="148">• 禁绝对路径 / .. / .pinax/</text>
+  <text class="cs" x="570" y="166">• realpathSync 防符号链接逃逸</text>
+  <text class="cs" x="570" y="184">• edit-grant.json 章节白名单</text>
+  <text class="cs" x="570" y="202">• 提案落盘 0o600 权限</text>
+  <text class="cs" x="570" y="220">• 乐观锁 expectedRevision</text>
+
+  <line class="line" x1="794" y1="156" x2="822" y2="156"/>
+
+  <rect class="stage-hi" x="822" y="68" width="256" height="176"/>
+  <text class="st" x="834" y="88">&lt;&lt;ring 4&gt;&gt; 输出脱敏与韧性</text>
+  <text class="h2" x="834" y="108">零泄露信封与崩溃恢复</text>
+  <text class="cs" x="834" y="130">• sanitizeDetails() 自动过滤</text>
+  <text class="cs" x="834" y="148">• BLOCKED_DETAIL_KEYS：</text>
+  <text class="cs" x="834" y="166">  content/manuscript/prompt</text>
+  <text class="cs" x="834" y="184">  secret/token/sql/stack</text>
+  <text class="cs" x="834" y="202">• 暂存原子替换 + 中断恢复</text>
+  <text class="cs" x="834" y="220">• 7 个类型化 DESKTOP_* 错误码</text>
+
+  <!-- Bottom Non-functional Budget Bar -->
+  <rect class="foot" x="38" y="270" width="1040" height="84"/>
+  <text class="st" x="54" y="290">&lt;&lt;non-functional budgets&gt;&gt; 资源配额与持续集成硬门禁（structure-budget-check.mjs / vitest-budget-reporter.mjs）</text>
+  <text class="cs" x="54" y="313">• 本地缓存配额：64 MB ～ 100 GB（默认 1 GB）      • 核心单测预算：≤ 30 测试文件 / ≤ 290 用例      • 生产依赖循环：0</text>
+  <text class="cs" x="54" y="335">• Authoring.vue 结构预算：≤ 10,900 行 / ≤ 125 import   • 主包体积上限：≤ 1,450,000 字节   • 公网部署显式禁用 /mcp 与本机接口</text>
+</svg>

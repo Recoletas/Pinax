@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="470" viewBox="0 0 1120 470">
+  <defs>
+    <style>
+      .bg { fill: #ffffff; }
+      .outer { fill: #ffffff; stroke: #222222; stroke-width: 1.5; }
+      .hub { fill: #f7f7f7; stroke: #222222; stroke-width: 1.4; }
+      .box { fill: #ffffff; stroke: #333333; stroke-width: 1.25; }
+      .ro { fill: #ffffff; stroke: #555555; stroke-width: 1.2; stroke-dasharray: 5,3; }
+      .rw { fill: #f7f7f7; stroke: #222222; stroke-width: 1.35; }
+      .h1 { font-family: "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-size: 15px; font-weight: 700; fill: #111111; }
+      .h2 { font-family: "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-size: 13px; font-weight: 700; fill: #111111; }
+      .st { font-family: Consolas, "Microsoft YaHei", monospace; font-size: 10.5px; fill: #444444; }
+      .cs { font-family: Consolas, "Microsoft YaHei", monospace; font-size: 10.6px; fill: #333333; }
+      .lbl { font-family: "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-size: 11px; font-weight: 600; fill: #222222; }
+      .line { stroke: #222222; stroke-width: 1.3; fill: none; marker-end: url(#arr); }
+    </style>
+    <marker id="arr" markerWidth="8" markerHeight="6" refX="7.5" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#222222"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="1120" height="470"/>
+  <rect class="outer" x="20" y="16" width="1080" height="438"/>
+  <text class="h1" x="38" y="42">三类助手连接协议、查阅范围与改稿权限边界</text>
+
+  <!-- Top Hub -->
+  <rect class="hub" x="250" y="60" width="620" height="64"/>
+  <text class="st" x="266" y="79">&lt;&lt;entry&gt;&gt; GlobalAssistant.vue / AuthoringKnowledgeAssistant.vue</text>
+  <text class="h2" x="266" y="98">统一作品对话输入（选段引用 · 权限模式：只读 / 审阅 / 自动 · /compact 压缩）</text>
+  <text class="cs" x="266" y="114">useAuthoringKnowledgeAssistant.js · useDesktopAssistantRuntime.js</text>
+
+  <!-- Branch arrows -->
+  <polyline class="line" points="410,124 410,144 202,144 202,168"/>
+  <line class="line" x1="560" y1="124" x2="560" y2="168"/>
+  <polyline class="line" points="710,124 710,144 918,144 918,168"/>
+
+  <!-- Column 1: API -->
+  <rect class="box" x="42" y="168" width="320" height="126"/>
+  <text class="st" x="56" y="187">&lt;&lt;channel 1&gt;&gt; HTTP / SSE</text>
+  <text class="h2" x="56" y="206">文本 API 模型</text>
+  <text class="cs" x="56" y="226">• OpenAI / DeepSeek / Anthropic 等</text>
+  <text class="cs" x="56" y="244">• 引用章节、世界书、导入资料与选段</text>
+  <text class="cs" x="56" y="262">• 支持检查文稿、推演与排队补充</text>
+  <text class="cs" x="56" y="280">• textProviderConfigStore / ModelCatalog</text>
+
+  <line class="line" x1="202" y1="294" x2="202" y2="332"/>
+  <rect class="rw" x="42" y="332" width="320" height="100"/>
+  <text class="st" x="56" y="351">&lt;&lt;write boundary&gt;&gt; 作品代理权限</text>
+  <text class="h2" x="56" y="370">正文 / 设定 / 大纲（受权限菜单约束）</text>
+  <text class="cs" x="56" y="390">• 审阅模式：稿面差异逐处采纳</text>
+  <text class="cs" x="56" y="408">• 校验通过候选即时保留，失败不抹除</text>
+  <text class="cs" x="56" y="424">• 支持按 adoptionId 核对回执撤销</text>
+
+  <!-- Column 2: Codex -->
+  <rect class="box" x="400" y="168" width="320" height="126"/>
+  <text class="st" x="414" y="187">&lt;&lt;channel 2&gt;&gt; app-server JSON-RPC</text>
+  <text class="h2" x="414" y="206">Codex CLI（本机 / WSL）</text>
+  <text class="cs" x="414" y="226">• electron/harness/codexSession.mjs</text>
+  <text class="cs" x="414" y="244">• 进程内 thread/start → turn/start</text>
+  <text class="cs" x="414" y="262">• 挂载 reviewMcp.cjs 按需检索读稿</text>
+  <text class="cs" x="414" y="280">• 支持 /compact 摘要压缩</text>
+
+  <line class="line" x1="560" y1="294" x2="560" y2="332"/>
+  <rect class="ro" x="400" y="332" width="320" height="100"/>
+  <text class="st" x="414" y="351">&lt;&lt;read-only boundary&gt;&gt; 固定只读</text>
+  <text class="h2" x="414" y="370">仅注册 3 个只读作品工具</text>
+  <text class="cs" x="414" y="390">• search_chapters / read_chapter</text>
+  <text class="cs" x="414" y="408">• find_settings</text>
+  <text class="cs" x="414" y="424">• 不签发 edit-grant，不可写回原稿</text>
+
+  <!-- Column 3: Antigravity -->
+  <rect class="box" x="758" y="168" width="320" height="126"/>
+  <text class="st" x="772" y="187">&lt;&lt;channel 3&gt;&gt; ACP SDK</text>
+  <text class="h2" x="772" y="206">Antigravity CLI（本机 / WSL）</text>
+  <text class="cs" x="772" y="226">• electron/harness/runReview.mjs</text>
+  <text class="cs" x="772" y="244">• 持久绑定 sessionId，优先 resume/load</text>
+  <text class="cs" x="772" y="262">• 挂载 reviewMcp.cjs（含改稿工具）</text>
+  <text class="cs" x="772" y="280">• 恢复失败自动降级摘要 + 有界历史</text>
+
+  <line class="line" x1="918" y1="294" x2="918" y2="332"/>
+  <rect class="rw" x="758" y="332" width="320" height="100"/>
+  <text class="st" x="772" y="351">&lt;&lt;write boundary&gt;&gt; 受限章节授权</text>
+  <text class="h2" x="772" y="370">审阅修改 / 自动修改（需可写项目）</text>
+  <text class="cs" x="772" y="390">• 须持 edit-grant.json（当前/全部/指定章）</text>
+  <text class="cs" x="772" y="408">• MCP 仅写 edit-proposal.json（saved:false）</text>
+  <text class="cs" x="772" y="424">• 宿主核对哈希与偏移后落盘或降级差异</text>
+</svg>
