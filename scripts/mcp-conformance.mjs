@@ -30,7 +30,11 @@ write(path.join(projectRoot, '.pinax', 'project.json'), JSON.stringify({
   schemaVersion: 1, spec: 'pinax-project@1', projectId: 'proj_conf', name: '合规项目', kind: 'novel',
   createdAt: '2026-10-26T00:00:00.000Z', updatedAt: '2026-10-26T00:00:00.000Z'
 }, null, 2))
-write(path.join(projectRoot, '正文', '001-开篇.md'), '合规测试正文。')
+const chapterFile = path.join(projectRoot, '正文', '001-开篇.md')
+const uniqueQuote = '本章唯一的原句。'
+const repeatedQuote = '重复句。'
+const chapterText = `  ${repeatedQuote}\r\n${'甲'.repeat(20100)}\r\n${repeatedQuote}😀${uniqueQuote}\r\n  `
+write(chapterFile, chapterText)
 write(path.join(appData, 'projects.registry.json'), JSON.stringify({ schema: 'pinax-project@1', projects: [] }, null, 2))
 
 function stdioTransport() {
@@ -95,6 +99,55 @@ async function startServer() {
   throw new Error(`临时服务未就绪\n${log.slice(-1200)}`)
 }
 
+async function checkReviewEvidence(client) {
+  const read = await client.callTool({ name: 'pinax_chapter_read', arguments: { projectPath: projectRoot, index: 0 } })
+  const { contentHash, nextOffset } = read.structuredContent
+  const paged = await client.callTool({
+    name: 'pinax_chapter_read', arguments: { projectPath: projectRoot, index: 0, offset: nextOffset }
+  })
+  const offset = nextOffset + paged.structuredContent.content.indexOf(repeatedQuote)
+  const submit = args => client.callTool({
+    name: 'pinax_chapter_review_submit', arguments: { projectPath: projectRoot, index: 0, contentHash, ...args }
+  })
+  const finding = { category: '叙事连贯性', judgement: 'uncertain', message: '请核对前后语义。' }
+  const submission = await submit({ findings: [
+    { ...finding, sourceRefs: [{ quote: repeatedQuote, offset }, { quote: uniqueQuote }] },
+    { ...finding, sourceRefs: [{ quote: repeatedQuote }] },
+    { ...finding, sourceRefs: [{ quote: '虚构的原句。' }] },
+    { ...finding, sourceRefs: [{ quote: repeatedQuote, offset: offset + 1 }] },
+    { ...finding, sourceRefs: [{ quote: '\ud83d', offset: offset + repeatedQuote.length }] },
+    { ...finding, sourceRefs: [] }
+  ], text: '客户端附带的旧全文' })
+  const directory = path.join(projectRoot, '.pinax', 'reviews')
+  const saved = id => id ? JSON.parse(fs.readFileSync(path.join(directory, `${id}.json`), 'utf8')) : {}
+  const receipt = submission.structuredContent
+  check('结构化核对只接收有可核对原句的意见', submission.isError !== true &&
+    receipt?.acceptedFindings === 1 && receipt?.discardedFindings === 5)
+  const report = saved(receipt?.id)
+  const refs = report.findings?.[0]?.sourceRefs
+  check('跨分页的重复原句按绝对偏移定位，唯一原句自动定位', Boolean(refs) &&
+    refs[0].offset === offset && refs[0].line === 3 && refs[1].quote === uniqueQuote && refs[1].line === 3 &&
+    refs[1].offset === offset + repeatedQuote.length + '😀'.length && report.findings[0].judgement === 'uncertain')
+  check('保存的报告正文来自通过校验的意见', report.text?.includes(uniqueQuote) &&
+    !report.text.includes('客户端附带的旧全文') && !report.text.includes('虚构的原句。'))
+
+  const before = fs.readdirSync(directory).length
+  const invalid = await submit({ findings: [{ ...finding, sourceRefs: [] }], text: '不可降级为旧格式' })
+  check('全部意见无效时拒绝保存', invalid.isError === true &&
+    invalid.structuredContent?.code === 'ERR_REVIEW_EVIDENCE_REQUIRED' && fs.readdirSync(directory).length === before)
+  const legacy = await submit({ text: '旧版报告。' })
+  const legacyReport = saved(legacy.structuredContent?.id)
+  check('旧版纯文本核对报告仍可保存', legacy.isError !== true &&
+    legacyReport.text === '旧版报告。' && !Object.hasOwn(legacyReport, 'findings'))
+  const empty = await submit({ findings: [] })
+  check('显式提交零条意见仍保存本次核对', empty.isError !== true &&
+    empty.structuredContent?.acceptedFindings === 0 && saved(empty.structuredContent?.id).findings?.length === 0)
+  write(chapterFile, chapterText + '\n本章已更新。')
+  const stale = await submit({ findings: [] })
+  check('章节改动后拒绝用旧哈希提交', stale.isError === true &&
+    stale.structuredContent?.code === 'ERR_REVIEW_STALE_CHAPTER')
+}
+
 async function checkStdio() {
   const client = new Client({ name: 'pinax-conformance', version: '1.0.0' }, { capabilities: {} })
   await client.connect(stdioTransport())
@@ -156,6 +209,7 @@ async function checkStdio() {
     check('业务错误用 isError=true 返回', business.isError === true && businessPayload.code === 'ERR_NOT_LOCAL_PROJECT', `${business.isError} ${businessPayload.code}`)
     check('业务错误带 structuredContent', business.structuredContent?.code === 'ERR_NOT_LOCAL_PROJECT', JSON.stringify(business.structuredContent || null).slice(0, 200))
 
+    await checkReviewEvidence(client)
     await client.ping()
     check('ping 返回正常', true)
   } finally {

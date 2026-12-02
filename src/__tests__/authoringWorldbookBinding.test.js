@@ -78,6 +78,8 @@ describe('authoring project worldbook binding', () => {
     // edits invalidate that frozen run without depending on updatedAt or entries.
     const { createWritingDocument } = await import('../services/writing/writingDocumentSchema.js')
     const { createAuthoringRunSessionAdapter } = await import('../services/agents/authoring/authoringRunSessionAdapter.js')
+    const { buildProjectWritingContext } = await import('../services/writing/projectWritingContext.js')
+    const { foreshadowLedgerEntryDraft } = await import('../services/worldbook/settlementService.js')
     const { collectAuthoringRunDependencyRevisions } = await import('../services/agents/context/authoringRunContextDependencies.js')
     const { reconcileManifestDependencies } = await import('../services/agents/context/contextManifestLifecycle.js')
     const { readAuthoringWorldbookFoundationCandidates, worldbookFoundationRevision } = await import('../services/agents/context/authoringRunContextReaders.js')
@@ -91,8 +93,15 @@ describe('authoring project worldbook binding', () => {
       writingStyle: '第三人称限知，克制而清晰。',
       forbidden: '不改变本书既定世界前提。',
       examples: '钟声越过潮水，门房抬头看向山坡。',
-      entries: []
+      entries: [{ ...foreshadowLedgerEntryDraft(), id: 'ledger-foundation', content: [
+        '| fid | 内容 | 埋点 | 预定回收 | 状态 |',
+        '| first | 密信为何消失 | 第一章 | 第1章 | open |',
+        '| paid | 已经偿还的债务 | 第一章 | 第一章 | paid |',
+        '| later | 不应提前揭晓的暗号 | 第二章 | 第一章 | open |'
+      ].join('\n') }]
     }
+    const book = { id: 'book-foundation', worldbookId: worldbook.id, authorIntent: '长期保持第三人称限知。', currentFocus: '本章让线索留在场景里。',
+      chapters: [{ id: 'chapter-foundation', title: '第一章' }, { id: 'chapter-next', title: '第二章' }] }
     const invocationTarget = {
       projectId: 'book-foundation', documentRole: 'manuscript', documentId: 'chapter-foundation', chapterId: 'chapter-foundation',
       unitId: unit.attrs.unitId, nodeId: node.attrs.nodeId, cursorLocalOffset: 0,
@@ -112,7 +121,8 @@ describe('authoring project worldbook binding', () => {
       repositoryAdapters: {
         liveTargetReader: expected => ({ ...expected, document, sceneProjection: projection }),
         worldbookRepository
-      }
+      },
+      readProjectContext: ({ target, worldbook }) => buildProjectWritingContext({ book, worldbook, chapterId: target.chapterId })
     })
     const request = { intent: { invocationTarget, turn: { operation: 'next-passage', instruction: '写第一章。' } } }
     const prepared = await adapter.prepareSession({ taskId: 'authoring.advance', request })
@@ -147,6 +157,20 @@ describe('authoring project worldbook binding', () => {
       resolveLiveContextDependencies: () => adapter.collectLiveDependencies(prepared.session)
     })
     expect(providerSerialization.serializedBlocks[foundationRef]).toBe(foundation.text)
+    const directionRef = 'author-note:project:book-foundation'
+    const ledgerRef = 'author-note:foreshadow:book-foundation'
+    expect(providerSerialization.serializedBlocks[directionRef]).toContain(book.authorIntent)
+    expect(providerSerialization.serializedBlocks[directionRef]).toContain(book.currentFocus)
+    const cluePrompt = providerSerialization.serializedBlocks[ledgerRef]
+    expect(cluePrompt).toContain('密信为何消失')
+    expect(cluePrompt).not.toMatch(/已经偿还的债务|不应提前揭晓的暗号/)
+    expect(buildProjectWritingContext({ book, worldbook: { ...worldbook, id: 'foreign' }, chapterId: invocationTarget.chapterId }).foreshadow).toBe('')
+    const previousFocus = book.currentFocus
+    book.currentFocus = '新的方向。'
+    expect(reconcileManifestDependencies(manifest, await adapter.collectLiveDependencies(prepared.session)))
+      .toEqual(expect.arrayContaining([expect.objectContaining({ dependency: directionRef })]))
+    book.currentFocus = previousFocus
+
     expect(generated.contextReceipt.entries.find(entry => entry.candidateId === foundationRef))
       .toMatchObject({ included: true, actualChars: foundation.text.length, cut: false })
     expect(generated.contextReconciliation).toEqual([])
@@ -189,7 +213,7 @@ describe('authoring project worldbook binding', () => {
 
     const initialWorldbook = worldbook
     const revision = worldbookFoundationRevision(worldbook)
-    worldbook = { ...initialWorldbook, updatedAt: 99, entries: [{ id: 'unused', content: '无关条目改动' }] }
+    worldbook = { ...initialWorldbook, updatedAt: 99, entries: [...initialWorldbook.entries, { id: 'unused', content: '无关条目改动' }] }
     expect(worldbookFoundationRevision(worldbook)).toBe(revision)
     expect(reconcileManifestDependencies(manifest, await adapter.collectLiveDependencies(prepared.session))).toEqual([])
     for (const field of ['name', 'worldDescription', 'writingStyle', 'forbidden', 'examples']) {

@@ -5,13 +5,16 @@
         <strong>{{ expanded ? tr('当前对话') : projectTitle || tr('未命名作品') }}</strong>
       </div></slot></div>
       <div v-if="!reviewOpen" class="authoring-knowledge__toolbar-actions">
+        <button v-if="projectId" type="button" :aria-label="tr('作品创作方向')" v-workbench-tooltip="tr('作品创作方向')" @click="openWritingDirection">
+          <WorkbenchIcon name="settings" :size="17" />
+        </button>
         <button v-if="messages.length" type="button" :class="{ active: searchOpen }" :aria-pressed="searchOpen" :aria-label="tr('搜索当前问答')" v-workbench-tooltip="tr('搜索当前问答')" @click="toggleSearch">
           <WorkbenchIcon name="search" :size="18" />
         </button>
         <button type="button" class="assistant-conversation-toggle" :class="{ active: historyOpen }" :aria-pressed="historyOpen" :aria-label="tr('对话')" v-workbench-tooltip="tr('对话')" @click="toggleHistory">
           <WorkbenchIcon name="history" :size="18" /><span>{{ tr('对话') }}</span>
         </button>
-        <AuthoringRunLogDrawer v-if="agentState.enabled || externalAssistant" :project-id="projectId" :messages="messages" :compacted="!!unref(assistant?.contextCompacted)" :can-compact="!!unref(assistant?.canCompactContext)" :compacting="!!unref(assistant?.compacting)" @compact="runCompaction()" />
+        <AuthoringRunLogDrawer :show-compaction="Boolean(agentState.enabled || externalAssistant)" :project-id="projectId" :messages="messages" :compacted="!!unref(assistant?.contextCompacted)" :can-compact="!!unref(assistant?.canCompactContext)" :compacting="!!unref(assistant?.compacting)" @compact="runCompaction()" />
       </div>
     </header>
     <AuthoringGoalReview v-if="reviewOpen" ref="goalReviewRef" :workflow="reviewWorkflow" @close="closeReview" />
@@ -198,6 +201,8 @@ import AssistantMessageQueue from './AssistantMessageQueue.vue'
 import { inlineChapterEdits, isInlineChapterChange } from '../../services/writing/assistantEditDecorations.js'
 import AssistantChangesDiff from './AssistantChangesDiff.vue'
 import { assistantChangeGroup } from '../../services/agents/authoring/assistantChangeDiff.js'
+import { useProjectInfoPanel } from '../../composables/useProjectInfoPanel.js'
+import { loadWritingBooksSnapshot } from '../../services/writing/writingBooksRepository.js'
 import { getItem } from '../../composables/useStorage.js'
 import { pendingAssistantEdit, assistantConversationWorkingSet, assistantEditActionGroups, resolveAssistantEditReview } from '../../services/agents/authoring/assistantEditReviewState.js'
 import AssistantToolActivity from './AssistantToolActivity.vue'
@@ -253,6 +258,11 @@ const props = defineProps({
   notice: { type: Object, default: null }
 })
 const emit = defineEmits(['update:draft', 'select-intent', 'ask', 'cancel', 'retry', 'open-evidence', 'review-notice', 'open-illustrator', 'direct-writing', 'active-question'])
+const projectInfo = useProjectInfoPanel()
+function openWritingDirection() {
+  const book = loadWritingBooksSnapshot().find(item => String(item.id) === props.projectId)
+  if (book) projectInfo.open({ mode: 'edit', book })
+}
 const copiedAnswerId = ref('')
 async function copyAnswer(message) {
   const text = message.text || message.answer?.answer || ''

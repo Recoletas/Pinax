@@ -157,6 +157,7 @@ export async function requestAdvisorTask({
   options = {},
   mode,
   settingsSnapshot = null,
+  retrieval = null,
   signal = null
 } = {}) {
   const normalizedQuestion = normalizeQuestion(question)
@@ -191,7 +192,8 @@ export async function requestAdvisorTask({
     projectId: built.envelope.projectId || '',
     startedAt: Date.now(),
     status: 'pending',
-    context: summarizeAgentEnvelope(built.envelope)
+    context: summarizeAgentEnvelope(built.envelope),
+    ...(retrieval ? { retrieval } : {})
   }
   recordAgentRequestTrace(traceBase)
   // Capture the exact submitted envelope and instruction. Server-side capability

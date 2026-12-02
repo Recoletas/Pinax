@@ -2,6 +2,7 @@
 // 所有入口按稳定项目/来源 ID 重读当前 repository；找不到、跨项目或 scope
 // 不一致一律返回 null/空列表，不回退页面当前对象，也不使用 frozen session 值。
 
+import { readProjectWritingContext } from '../context/projectWritingContextReaders.js'
 import { readWorldbookSnapshot } from '../../../stores/worldStore.js'
 import { getExplorationDocument } from '../../writing/authoringDocumentRepository.js'
 import { findWritingBook, loadWritingBooks } from '../../writing/writingBooksRepository.js'
@@ -257,12 +258,20 @@ async function readViewpointKnowledge({ projectId, worldbookId, actorId, storyAt
   }))
 }
 
+function readRunProjectWritingContext({ target, document, worldbook }) {
+  const unit = document?.content?.find(item => String(item.attrs?.unitId) === target.unitId)
+  const nearby = (unit?.content || [])
+    .map(node => node.content?.map(child => child.text || '').join('') || '').join('\n')
+  return readProjectWritingContext(target.projectId, worldbook, target.chapterId, nearby)
+}
+
 export function createAuthoringRunRepositoryAdapters({
   projectId = '',
   readLiveTarget = null
 } = {}) {
   const adapters = {
     readViewpointKnowledge,
+    readProjectContext: readRunProjectWritingContext,
     worldbookRepository: createAuthoringWorldbookRepository(),
     referenceRepositories: createAuthoringReferenceRepositories(),
     memoryRepository: createAuthoringMemoryRepository({ projectId })

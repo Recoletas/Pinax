@@ -25,7 +25,6 @@
     </label>
 
     <button v-if="selectedProject?.bookId" type="button" @click="configureSelectedProject">{{ tr('调整项目绑定') }}</button>
-    <ProjectInfoPanel />
     <p v-if="error" class="ai-settings-note" role="alert">{{ error }}</p>
 
     <FolderBrowserModal v-if="browserOpen" @close="browserOpen = false" @select="onFolderSelected" />
@@ -38,7 +37,6 @@ import { computed, onMounted, ref } from 'vue'
 import FolderBrowserModal from './FolderBrowserModal.vue'
 import { useProjectInfoPanel } from '../../composables/useProjectInfoPanel.js'
 import { loadWritingBooks } from '../../services/writing/writingBooksRepository.js'
-import ProjectInfoPanel from './ProjectInfoPanel.vue'
 import { getLocalMirrorLocation, getLocalMirrorSettings, listLocalProjects, pickFolderNative, setLocalMirrorSettings } from '../../services/localMirrorSettings.js'
 
 const projectPanel = useProjectInfoPanel()

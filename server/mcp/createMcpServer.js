@@ -135,7 +135,7 @@ export function createPinaxMcpServer({ name = MCP_SERVER_NAME, version = MCP_SER
   const toolsByName = new Map(available.map(tool => [tool.name, tool]))
   const server = new Server(
     { name, version },
-    { capabilities: { tools: {} }, instructions: reviewOnly ? '读取已指定的作品、章节和设定，以章节 contentHash 提交核对报告。' : INSTRUCTIONS }
+    { capabilities: { tools: {} }, instructions: reviewOnly ? '读取已指定的作品、章节和设定。提交核对报告时使用 findings，逐条引用原句，并附上读取时取得的 contentHash。' : INSTRUCTIONS }
   )
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: available.map(publicTool) }))

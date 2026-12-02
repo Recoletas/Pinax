@@ -1,6 +1,6 @@
 <script setup>
 import { tr, uiLocale } from './i18n/index.js'
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useViewportHeight } from './composables/useViewportHeight'
 import TipBanner from './components/tip/TipBanner.vue'
@@ -10,6 +10,10 @@ import { useThemeStore } from './stores/themeStore.js'
 import { useTipState } from './composables/useTipState'
 import { ensureDefaultImageConfig } from './services/media/imageProviderConfigStore'
 import DesktopProjectGate from './components/desktop/DesktopProjectGate.vue'
+import { useProjectInfoPanel } from './composables/useProjectInfoPanel.js'
+
+const ProjectInfoPanel = defineAsyncComponent(() => import('./components/workbench/ProjectInfoPanel.vue'))
+const { isOpen: projectInfoOpen } = useProjectInfoPanel()
 
 const themeStore = useThemeStore()
 themeStore.initTheme()
@@ -134,6 +138,7 @@ watch(
       </transition>
       <TipBanner />
     </DesktopProjectGate>
+    <ProjectInfoPanel v-if="projectInfoOpen" />
   </div>
 </template>
 

@@ -1,3 +1,5 @@
+import { buildProjectWritingContext, formatProjectWritingContext } from '../../writing/projectWritingContext.js'
+import { isForeshadowLedgerEntry } from '../../worldbook/settlementService.js'
 import { buildContextEnvelope, clipContextEnvelope } from '../agentContextEnvelope.js'
 import { createAuthoringKnowledgeEvidenceBridge } from '../../project/knowledgeReadModel/authoringEvidenceBridge.js'
 import {
@@ -236,7 +238,7 @@ function worldbookEvidence(projectId, worldbook) {
   const worldbookId = text(worldbook?.id)
   if (!worldbookId) return []
   return list(worldbook?.entries).flatMap((entry) => {
-    if (!belongsToProject(entry, projectId) || entry?.enabled === false) return []
+    if (!belongsToProject(entry, projectId) || entry?.enabled === false || isForeshadowLedgerEntry(entry)) return []
     const entryId = text(entry?.id)
     const name = text(entry?.name || entry?.keys?.[0])
     const content = text(entry?.content || entry?.description, 1200)
@@ -588,7 +590,7 @@ function knowledgeSearchQuery(question) {
 }
 
 function searchCatalogEvidence(catalog, question, intent, projectId, limit = MAX_EVIDENCE) {
-  if (intent === 'free') return []
+  if (intent === 'free') return { evidence: [], candidates: [] }
   const evidenceByRef = new Map(catalog.map((item) => [item.normalized.sourceRef, item.normalized]))
   const index = createNarrativeResourceIndex({
     projectId,
@@ -613,16 +615,21 @@ function searchCatalogEvidence(catalog, question, intent, projectId, limit = MAX
   const profile = INTENT_PROFILES[intent] || INTENT_PROFILES['whole-book']
   const requestedLimit = Math.max(1, Math.min(48, Number(limit) || MAX_EVIDENCE))
   const buckets = []
+  const candidates = []
   for (const [authority, quota] of profile) {
     const matches = searchNarrativeResources(index, `authoring-${authority}`, {
       query,
       limit: Math.max(1, Math.min(requestedLimit, quota))
-    })
+    }, { includeScore: true })
     const evidence = matches.flatMap((match) => {
       const item = evidenceByRef.get(match.id)
       if (!item) return []
-      if (intent === 'calculation' && !/-?\d+(?:\.\d+)?/.test(item.excerpt)) return []
-      return [item]
+      const unsuitable = intent === 'calculation' && !/-?\d+(?:\.\d+)?/.test(item.excerpt)
+      candidates.push({
+        sourceRef: item.sourceRef, label: item.label, score: match.searchScore,
+        reasons: match.matchReasons || [], ...(unsuitable ? { decision: 'missing-number' } : {})
+      })
+      return unsuitable ? [] : [item]
     }).slice(0, quota)
     buckets.push(evidence)
   }
@@ -639,7 +646,7 @@ function searchCatalogEvidence(catalog, question, intent, projectId, limit = MAX
     }
     bucketIndex += 1
   }
-  return selected
+  return { evidence: selected, candidates }
 }
 
 function blockKind(authority) {
@@ -698,9 +705,9 @@ function providerEvidenceContent(evidence, index) {
   ].join('\n')
 }
 
-function packProviderEvidence(evidence) {
+function packProviderEvidence(evidence, reservedChars = 0) {
   const packed = []
-  let usedChars = PROVIDER_RULES.length
+  let usedChars = PROVIDER_RULES.length + reservedChars
   for (const item of evidence) {
     const content = providerEvidenceContent(item, packed.length)
     if (usedChars + content.length > MAX_CONTEXT_CHARS) continue
@@ -710,8 +717,9 @@ function packProviderEvidence(evidence) {
   return packed
 }
 
-function buildProviderEnvelope({ projectId, projectRevision, evidenceEnvelope, discussion = null }) {
+function buildProviderEnvelope({ projectId, projectRevision, evidenceEnvelope, discussion = null, writingContext = '' }) {
   const blocks = [{ kind: 'rules', priority: 1000, content: evidenceEnvelope.queryIntent === 'free' ? DISCUSSION_RULES : PROVIDER_RULES, sourceRefs: [] }]
+  if (writingContext) blocks.push({ kind: 'rules', priority: 980, sourceRefs: [], content: writingContext })
   if (discussion?.excerpt) blocks.push({
     kind: 'selection', priority: 950, sourceRefs: [],
     content: `【${discussion.role === 'exploration' ? '当前速记（备选构思）' : '当前正文'}：${discussion.title}】${discussion.truncated ? '（仅提供文稿末尾片段）' : ''}\n${discussion.excerpt}`
@@ -868,6 +876,15 @@ export function createAuthoringKnowledgeQuerySession({
       catalogState.positionIndex,
       canonicalBook
     )
+    const projectWritingContext = buildProjectWritingContext({
+      book: snapshot.book, worldbook: snapshot.worldbook,
+      chapterId: targetResult.target?.chapterId || discussion.context?.chapterId || discussion.context?.documentId,
+      nearby: normalizedQuestion
+    })
+    const writingContext = formatProjectWritingContext(projectWritingContext)
+    const packEvidence = evidence => packProviderEvidence(evidence, writingContext.length)
+    let rankedCandidates = []
+    let shortlistedRefs = new Set()
     const requiredRefs = [...new Set(list(requiredSourceRefs).map((item) => text(item, 240)).filter(Boolean))]
     const scopedByRef = new Map(scopedCatalog.map((item) => [item.normalized.sourceRef, item.normalized]))
     if (requiredRefs.some((sourceRef) => !scopedByRef.has(sourceRef))) {
@@ -966,7 +983,7 @@ export function createAuthoringKnowledgeQuerySession({
           // 仅真运行故障（桥不可用/内部异常）降级：范围严格限于"本次点名
           // ∩ 原 F2 授权目录"的精确条目（按 sourceRef 排序），不运行检索、
           // 不扩大到整个目录；session 标明降级。
-          selected = packProviderEvidence(
+          selected = packEvidence(
             requestedRefs.map((sourceRef) => scopedByRef.get(sourceRef)).filter(Boolean).slice(0, evidenceLimit)
           )
           missingInformation = selected.length === 0
@@ -1007,7 +1024,7 @@ export function createAuthoringKnowledgeQuerySession({
           })
         }
       } catch {
-        selected = packProviderEvidence(
+        selected = packEvidence(
           requestedRefs.map((sourceRef) => scopedByRef.get(sourceRef)).filter(Boolean).slice(0, evidenceLimit)
         )
         missingInformation = selected.length === 0
@@ -1029,13 +1046,34 @@ export function createAuthoringKnowledgeQuerySession({
         projectId,
         evidenceLimit
       )
-      selected = packProviderEvidence([
+      const shortlist = [
         ...requiredRefs.map((sourceRef) => scopedByRef.get(sourceRef)),
-        ...retrieved.filter((item) => !requiredRefs.includes(item.sourceRef))
-      ].slice(0, evidenceLimit))
+        ...retrieved.evidence.filter((item) => !requiredRefs.includes(item.sourceRef))
+      ].slice(0, evidenceLimit)
+      shortlistedRefs = new Set(shortlist.map(item => item.sourceRef))
+      rankedCandidates = retrieved.candidates
+      selected = packEvidence(shortlist)
       missingInformation = queryIntent !== 'free' && selected.length === 0
         ? ['当前项目中没有检索到与问题直接相关的资料。']
         : []
+    }
+    const selectedRefs = new Set(selected.map(item => item.sourceRef))
+    const candidateRefs = new Set(rankedCandidates.map(item => item.sourceRef))
+    const retrieval = queryIntent === 'free' ? null : {
+      query: knowledgeSearchQuery(normalizedQuestion),
+      scope: retrievalScope,
+      catalogCount: scopedCatalog.length,
+      selectedCount: selected.length,
+      candidates: [
+        ...selected.filter(item => !candidateRefs.has(item.sourceRef)).map(item => ({
+          sourceRef: item.sourceRef, label: item.label, score: null, reasons: [requiredRefs.includes(item.sourceRef) ? 'required' : 'verified-source']
+        })),
+        ...rankedCandidates
+      ].map(item => ({
+        ...item,
+        decision: selectedRefs.has(item.sourceRef) ? 'selected' :
+          item.decision || (shortlistedRefs.has(item.sourceRef) ? 'context-budget' : 'result-limit')
+      })).sort((a, b) => Number(b.decision === 'selected') - Number(a.decision === 'selected')).slice(0, 36)
     }
     const evidenceEnvelope = createAuthoringEvidenceEnvelope({
       projectId,
@@ -1049,6 +1087,7 @@ export function createAuthoringKnowledgeQuerySession({
     const projectRevision = revision('knowledge-project', {
       projectId,
       chapterOrder: catalogState.positionIndex.chapterOrderRevision,
+      ...(writingContext ? { writingContext: projectWritingContext.dependencyRevisions } : {}),
       worldbookId: text(snapshot.book.worldbookId),
       outline: fingerprintOutline(snapshot.outlineNodes, snapshot.outlineEdges),
       ...(discussion.context ? { discussion: discussion.context.revision } : {}),
@@ -1056,7 +1095,7 @@ export function createAuthoringKnowledgeQuerySession({
         .map((item) => [item.normalized.sourceRef, item.normalized.revision])
         .sort(([left], [right]) => left.localeCompare(right))
     })
-    const contextEnvelope = buildProviderEnvelope({ projectId, projectRevision, evidenceEnvelope, discussion: discussion.context })
+    const contextEnvelope = buildProviderEnvelope({ projectId, projectRevision, evidenceEnvelope, discussion: discussion.context, writingContext })
     const session = deepFreeze({
       schemaVersion: AUTHORING_KNOWLEDGE_QUERY_SESSION_SCHEMA_VERSION,
       kind: 'authoring-knowledge-query-session',
@@ -1071,6 +1110,7 @@ export function createAuthoringKnowledgeQuerySession({
       question: normalizedQuestion,
       evidenceEnvelope,
       contextEnvelope,
+      ...(retrieval ? { retrieval } : {}),
       ...(discussion.context ? { discussionSource: { documentId: discussion.context.documentId, role: discussion.context.role, revision: discussion.context.revision } } : {}),
       toolAuthorization: clone(evidenceEnvelope.sourceAuthorization),
       ...(knowledgeState ? { knowledgeReadModel: knowledgeState } : {}),

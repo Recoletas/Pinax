@@ -1,4 +1,5 @@
 import { randomUUID } from '../../../shared/randomId.js'
+import { serializeAgentBlockContent } from '../../../shared/agentContextContract.js'
 
 const STORAGE_KEY = 'pinax_agent_request_trace_v1'
 const TRACE_LIMIT = 50
@@ -30,11 +31,14 @@ export function summarizeAgentEnvelope(envelope) {
     blocks: (envelope?.blocks || []).map((block, order) => ({
       order,
       kind: block.kind,
-      chars: Number(block.chars || block.retainedChars || 0),
+      chars: block.content == null
+        ? Number(block.chars ?? block.retainedChars) || 0
+        : serializeAgentBlockContent(block.content).length,
       priority: block.priority,
       sourceRefs: block.sourceRefs || [],
       truncated: Boolean(block.truncated),
-      retainedChars: block.retainedChars ?? null
+      retainedChars: block.retainedChars ?? null,
+      originalChars: block.originalChars ?? null
     })),
     dropped: envelope?.dropReport?.dropped || []
   }

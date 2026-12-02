@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { buildExperienceSceneView } from '../services/experience/experienceSceneView.js'
+import { projectExperienceReplies } from '../services/experience/experienceReplyVariants.js'
+import { createResourceState } from '../services/experience/roleplay/roleplayResources.js'
 import { buildRoleplayNarrationContext } from '../services/experience/roleplay/roleplayProjection.js'
 import { createScenarioRun, normalizeScenario } from '../services/experience/roleplay/roleplayScenario.js'
 import lampkeeperFixture from '../services/experience/roleplay/fixtures/lampkeeper-scenario.json'
@@ -105,6 +108,39 @@ describe('gameStore sessions', () => {
       expect(renarration).toContain('小屋方向传来一声门响')
       expect(renarration).not.toContain('另一轮后果')
       expect(renarration).not.toContain('灯下的第三个人')
+      const resources = createResourceState()
+      resources.deltas = [
+        { resource: 'lampOil', amount: -1, sourceRef: 'outcome:partial', branchId: 'sibling' },
+        { resource: 'lampOil', amount: -2, sourceRef: 'outcome:partial', branchId: 'main' }
+      ]
+      resources.items = { lampOilFlask: { count: 0 } }
+      const hud = buildExperienceSceneView({ roleplaySession: { ...state, mode: 'rules', resources }, activeBranchId: 'main' })
+      expect(hud).toMatchObject({ place: '灯塔值房', clueCount: 1, clues: [], holdings: [] })
+      expect(hud.resources.find(row => row.key === 'lampOil')).toMatchObject({ value: 8, delta: -2, reason: '部分成功' })
+      expect(JSON.stringify(hud)).not.toContain('有人提着重物上楼')
+
+      const turn = (id, branchId, userId, status = 'committed') => ({
+        id, branchId, status, userMessageIds: [userId], assistantMessageIds: [id], postRuntimeSnapshot: {}
+      })
+      const reply = (id, branchId, superseded = false) => ({ id, role: 'assistant', branchId, superseded })
+      const displayed = projectExperienceReplies({
+        messages: [
+          { id: 'user', role: 'user', branchId: 'main', superseded: true }, reply('original', 'main', true),
+          { id: 'other', role: 'user', superseded: true }, reply('unrelated', 'ancestor', true),
+          reply('selected', 'branch'), reply('failed', 'failed', true)
+        ],
+        turnRecords: {
+          original: turn('original', 'main', 'user'), selected: turn('selected', 'branch', 'user'),
+          unrelated: turn('unrelated', 'ancestor', 'other'), failed: turn('failed', 'failed', 'user', 'failed')
+        },
+        currentBranchVisibleMessageIds: () => new Set(['user', 'selected']),
+        currentBranchTurnIds: () => new Set(['selected'])
+      })
+      expect(displayed.map(row => row.index)).toEqual([0, 4])
+      const variants = displayed[0].variants
+      expect(variants.branches.slice().sort()).toEqual(['branch', 'main'])
+      expect(variants.branches[variants.index]).toBe('branch')
+
       const game = useGameStore()
       const diskSave = vi.spyOn(game, 'flushSaveSessions').mockReturnValueOnce(false)
       const modeBar = mount(RoleplayModeBar)

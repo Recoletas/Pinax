@@ -260,6 +260,7 @@ export function useAuthoringReviewWorkflow(host) {
           const taskResult = await requestAdvisorTask({
             context: {
               chapterTitle: source.title,
+              projectWritingContext: source.projectWritingContext,
               reviewBlocks: batch.reviewBlocks,
               evidence: batch.evidence,
               styleDirectives: batch.styleDirectives,

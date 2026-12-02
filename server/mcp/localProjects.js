@@ -189,7 +189,7 @@ function readText(file) {
   return text
 }
 
-export function readChapter(root, { index, title, offset = 0, maxChars = 20000 } = {}) {
+export function readChapterSnapshot(root, { index, title } = {}) {
   const { files } = chapterFiles(root)
   if (!files.length) throw failure('ERR_NO_CHAPTERS', '项目「正文/」下没有可读章节。')
 
@@ -207,21 +207,30 @@ export function readChapter(root, { index, title, offset = 0, maxChars = 20000 }
     throw failure('ERR_CHAPTER_NOT_FOUND', `未找到章节。可用章节（前 20）：${available.join(' / ')}`)
   }
 
-  const limit = Math.max(1000, Math.min(200000, Number(maxChars) || 20000))
-  const start = Math.max(0, Math.min(Number(offset) || 0, 10 * 1024 * 1024))
   const raw = readText(files[target])
   const content = raw.trim()
-  const slice = content.slice(start, start + limit)
   return {
     index: target,
     title: chapterTitle(path.basename(files[target]), target, root),
     file: path.relative(root, files[target]).split(path.sep).join('/'),
     chars: content.length,
     contentHash: createHash('sha256').update(raw).digest('hex'),
+    content
+  }
+}
+
+export function readChapter(root, { index, title, offset = 0, maxChars = 20000 } = {}) {
+  const chapter = readChapterSnapshot(root, { index, title })
+  const limit = Math.max(1000, Math.min(200000, Number(maxChars) || 20000))
+  const start = Math.max(0, Math.min(Number(offset) || 0, 10 * 1024 * 1024))
+  const slice = chapter.content.slice(start, start + limit)
+  const next = start + slice.length
+  return {
+    ...chapter,
     offset: start,
     content: slice,
-    truncated: start + slice.length < content.length,
-    nextOffset: start + slice.length < content.length ? start + slice.length : null
+    truncated: next < chapter.chars,
+    nextOffset: next < chapter.chars ? next : null
   }
 }
 

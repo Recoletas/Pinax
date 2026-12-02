@@ -54,6 +54,9 @@ export function adaptLegacyContextToEnvelope({
         !hasEvidenceAuthorization || allowedEvidenceRefs.has(sourceRef)
       ))
 
+      if (typeof context.projectWritingContext === 'string' && context.projectWritingContext.trim()) {
+        blocks.push({ kind: 'rules', content: context.projectWritingContext, priority: 1050, sourceRefs: [] })
+      }
       if (targetText) {
         blocks.push({
           kind: scope === 'selection' ? 'selection' : 'scene',

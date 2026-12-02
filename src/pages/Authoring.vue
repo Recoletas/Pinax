@@ -1576,7 +1576,7 @@ const AuthoringManuscriptImport = defineAsyncComponent(() => import('../componen
 const AuthoringFirstRunPath = defineAsyncComponent(() => import('../components/authoring/AuthoringFirstRunPath.vue'))
 const AuthoringCharacterPanel = defineAsyncComponent(() => import('../components/authoring/AuthoringCharacterPanel.vue'))
 const AuthoringWorldbookPanel = defineAsyncComponent(() => import('../components/authoring/AuthoringWorldbookPanel.vue'))
-import { buildWritingContextCandidates } from '../services/agents/context/writingContextReaders.js'
+import { buildWritingContextCandidates, readBookWritingDirection, readProjectWritingContext, readChapterWritingDirection, writingWorldbookSettings } from '../services/agents/context/writingContextReaders.js'
 import { collectWritingContextDependencyRevisions, discoverCrossChapterContext } from '../services/agents/context/crossChapterContext.js'
 import { buildManuscriptPositionIndex } from '../services/writing/manuscriptPositionIndex.js'
 import { buildAuthoringPositionIndex as buildWritingAuthoringPositionIndex } from '../services/writing/authoringPositionIndex.js'
@@ -2633,10 +2633,10 @@ function captureActiveDocumentSource() {
   return captureMainDocumentSource()
 }
 function captureActiveReviewSource() {
-  if (activeWritingPane.value === 'dual') {
-    return dualPaneRef.value?.captureReviewSource?.() || null
-  }
-  return captureMainDocumentSource()
+  const source = activeWritingPane.value === 'dual' ? dualPaneRef.value?.captureReviewSource?.() : captureMainDocumentSource()
+  if (!source) return null
+  const selected = source.chapterId === selectedChapterId.value ? getWritingSelectionSnapshot().end : 0
+  return { ...source, projectWritingContext: readChapterWritingDirection(source.projectId, boundWorldbook.value, source.chapterId, source.markdown, selected) }
 }
 function captureMainKnowledgeAssistantInvocation() {
   const projectId = String(selectedBookId.value || '')
@@ -3535,10 +3535,12 @@ const knowledgeAssistant = useAuthoringKnowledgeAssistant({
   desktopContext: () => {
     if (wt3ActiveDoc.value || !selectedChapterId.value) return null
     if (pendingGhostAdoption.value || blockPreview.value || dualPaneRef.value?.prepareClose?.() === false || !persistPendingDocument(saveBooks)) throw new Error('请先保存当前章节，再向助手提问。')
-    return { bookId: String(selectedBookId.value), chapterId: String(selectedChapterId.value), settings: (boundWorldbook.value?.entries || []).map(({ name, content }) => ({ name, content })) }
+    return { bookId: String(selectedBookId.value), chapterId: String(selectedChapterId.value),
+      writingDirection: readChapterWritingDirection(selectedBookId.value, boundWorldbook.value, selectedChapterId.value, markdownContent.value, getWritingSelectionSnapshot().end),
+      settings: writingWorldbookSettings(boundWorldbook.value?.entries).map(({ name, content }) => ({ name, content })) }
   },
   onReviewProposal: locateAssistantProposal,
-  agentEngine: createAuthoringStoryAgent({ projectId: selectedBookId, readWorldbookSnapshot, getBook: () => currentBook.value,
+  agentEngine: createAuthoringStoryAgent({ projectId: selectedBookId, readWorldbookSnapshot, getBook: () => readBookWritingDirection(currentBook.value),
     generateNarrative: args => generateAssistantNarrative(args, {
       readCurrent: () => ({ projectId: String(selectedBookId.value), chapterId: String(selectedChapterId.value), exploration: Boolean(wt3ActiveDoc.value), markdown: markdownContent.value, document: writingDocument.value, revision: currentDocumentRevision() }),
       resolveTarget: target => resolveBlockComposerTarget(target), readNarrative: () => getAuthoringNarrativeRun()
@@ -4884,6 +4886,7 @@ function getAuthoringRunSessionAdapter() {
     })
     authoringRunSessionAdapter = createAuthoringRunSessionAdapter({
       repositoryAdapters,
+      readProjectContext: repositoryAdapters.readProjectContext,
       readOutlineNodes: (target) => listProjectOutlineNodes(target.projectId),
       readSceneIntents: (target) => readAuthoringSceneRunIntentsForTarget(
         authoringSceneRunIntents.value,
@@ -7498,6 +7501,7 @@ function buildWritingTaskContext(task = {}, selectionOverride = null) {
     },
     selection,
     paragraph,
+    projectWritingContext: readChapterWritingDirection(selectedBookId.value, boundWorldbook.value, wt3ActiveDoc.value ? '' : selectedChapterId.value, markdownContent.value, selection.end),
     contextWindow,
     chapterOutline: buildChapterOutlineContext(chapterOutlineItems.value),
     referenceAsset: buildCopilotAssetContext(readCurrentCopilotReference())
@@ -7681,7 +7685,7 @@ function getWritingAgentPageContext(invocationTarget = null) {
     outlineNodes: wt3OutlineNodes.value,
     explorationDocuments: wt3ExplorationDocs.value,
     referenceAssets: selectedCopilotReferenceAssets(),
-    matchedEntries: [...contextWorldbookEntries.values()]
+    matchedEntries: writingWorldbookSettings([...contextWorldbookEntries.values()])
   })
   const crossChapter = discoverCrossChapterContext({
     book: selectedBook,
@@ -7689,8 +7693,12 @@ function getWritingAgentPageContext(invocationTarget = null) {
     outlineNodes: wt3OutlineNodes.value,
     outlineEdges: wt3OutlineEdges.value
   })
+  const projectContext = readProjectWritingContext(contextProjectId, boundWorldbook.value,
+    invocationTarget?.documentRole === 'exploration' || wt3ActiveDoc.value ? '' : contextChapterId,
+    contextText.slice(Math.max(0, contextCursor - 900), contextCursor + 200))
   const positionIndex = buildManuscriptPositionIndex(selectedBook)
   const contextDependencyRevisions = {
+    ...projectContext.dependencyRevisions,
     'chapter-order': positionIndex.chapterOrderRevision,
     outline: fingerprintOutline(wt3OutlineNodes.value, wt3OutlineEdges.value)
   }
@@ -7712,7 +7720,7 @@ function getWritingAgentPageContext(invocationTarget = null) {
     inboxAssets: inboxAssets.value,
     selectedInboxIds: selectedInboxAssetIds.value,
     worldbook: boundWorldbook.value || null,
-    contextCandidates: [...localContextCandidates, ...crossChapter.candidates],
+    contextCandidates: [...projectContext.candidates, ...localContextCandidates, ...crossChapter.candidates],
     contextCandidateReport: crossChapter.report,
     contextRunPinnedIds: contextRunPinnedIds.value,
     contextRunExcludedIds: contextRunExcludedIds.value,
@@ -7722,6 +7730,7 @@ function getWritingAgentPageContext(invocationTarget = null) {
 function buildLiveContextDependencyRevisions() {
   const selectedBook = books.value.find((book) => book.id === selectedBookId.value)
   return {
+    ...readProjectWritingContext(selectedBookId.value, boundWorldbook.value).dependencyRevisions,
     ...collectWritingContextDependencyRevisions({
       book: selectedBook,
       document: { ...writingDocument.value, chapterId: selectedChapterId.value || '' },

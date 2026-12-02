@@ -132,6 +132,7 @@ export function registerHarness({ ipcMain, trusted, project, app, dialog }) {
       const [runtime, { active, chapter }] = await Promise.all([resolveRuntime(input.runtime), readTarget(input)])
       const question = String(input.question || '').trim()
       if (!question && active.mode !== 'read-write') throw new Error('请以可写方式打开作品以保存报告')
+      const writingDirection = typeof input.writingDirection === 'string' ? input.writingDirection.slice(0, 2800) : ''
       const settings = Array.isArray(input.settings) ? input.settings.filter(e => typeof e?.name === 'string' && typeof e.content === 'string') : []
       const refs = await project.listText({ kind: 'reference' })
       if ((await project.getActive())?.projectId !== active.projectId) throw new Error('作品已切换，请重试')
@@ -218,7 +219,7 @@ export function registerHarness({ ipcMain, trusted, project, app, dialog }) {
       controller.signal.throwIfAborted()
       const prompt = !reuse && !resumed && question && typeof input.conversation === 'string'
         ? passageConversation(question, input.conversation) : question
-      const turn = await prepareReviewContext(warm, chapter, settings, refs, prompt, { hasSelection, neighborhoods, chapterEditsAllowed })
+      const turn = await prepareReviewContext(warm, chapter, settings, refs, prompt, { hasSelection, neighborhoods, chapterEditsAllowed, writingDirection })
       controller.signal.throwIfAborted()
       const onProgress = progress => {
         if (progress.tool?.name === 'read_chapter' && !progress.tool.input?.around) warm.passageSession = false

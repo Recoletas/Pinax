@@ -524,7 +524,7 @@ const wrapper = mountRail()
     expect(wrapper.emitted('edit')?.length).toBe(1)
     const experienceSource = readFileSync(resolve(__dirname, '../pages/Experience.vue'), 'utf8')
     const authoringRailSource = readFileSync(resolve(__dirname, '../components/authoring/AuthoringSceneRail.vue'), 'utf8')
-    expect(experienceSource).toContain('<SceneIndexSection')
+    expect(experienceSource).toContain('<ExperienceSceneRail')
     expect(authoringRailSource).toContain('<SceneIndexSection')
 }
 {

@@ -72,7 +72,7 @@
         v-if="!showSessionPicker && codexSheetOpen"
         class="ws-codex-backdrop"
         type="button"
-        aria-label="关闭现场索引"
+        aria-label="关闭现场"
         @click="closeCodexSheet"
       ></button>
       <aside
@@ -82,16 +82,12 @@
         class="ws-right-rail"
         :class="{ 'is-mobile-open': codexSheetOpen }"
         :tabindex="codexSheetOpen ? -1 : undefined"
-        aria-label="右栏档案"
+        aria-label="当前现场"
       >
         <ContourField density="narrative" entry="right" />
-        <!-- E17: right rail is now a live codex index. It does not
-             mount three always-open tool panels. 人物/地点/事件 stay
-             collapsed by default, show count/latest/+N, and reveal
-             compact details only after a deliberate click. -->
         <header class="ws-dossier-bar">
-          <span class="ws-dossier-bar__label">现场索引</span>
-          <button class="ws-dossier-bar__close control-icon" type="button" aria-label="关闭现场索引" @click="closeCodexSheet">×</button>
+          <span class="ws-dossier-bar__label">当前现场</span>
+          <button v-if="codexSheetOpen" class="ws-dossier-bar__close control-icon" type="button" aria-label="关闭现场" @click="closeCodexSheet">×</button>
           <button
             class="ws-dossier-bar__quick-cta"
             type="button"
@@ -102,41 +98,11 @@
             @click="quickNoteOpen = true"
           >速记</button>
         </header>
-        <section class="ws-live-codex" aria-label="现场索引">
-          <SceneIndexSection
-            v-for="section in codexSections"
-            :key="section.key"
-            :section="section"
-            :open="activeCodexSection === section.key"
-            @toggle="toggleCodexSection"
-            @open-detail="openCodexDetail"
-          >
-              <TimeQuickRail
-                v-if="section.key === 'time'"
-                class="ws-codex-time-rail"
-              />
-              <StatusBar
-                v-else-if="section.key === 'characters'"
-                rail-mode="codex"
-                @open-detail="openCodexDetail"
-              />
-              <GeographyPanel
-                v-else-if="section.key === 'locations'"
-                rail-mode="codex"
-                @open-detail="openCodexDetail"
-                @add-location="handleRailAddLocation"
-              />
-              <QuestLog
-                v-else
-                rail-mode="codex"
-                @open-detail="openCodexDetail"
-                @open-place="openPlaceContext"
-              />
-          </SceneIndexSection>
-        </section>
+        <ExperienceSceneRail :demo-scene="meta.isDemoMode ? meta.demoScene : null" @open-detail="openCodexDetail" />
       </aside>
       <SessionPicker
         v-if="showSessionPicker"
+        :status-message="experienceSourceStatus"
         :busy="isStarting || gameStore.isLoading" :scope-worldbook-id="props.workspaceEmbedded ? String(route.query.worldbookId || '') : ''"
         :worldbooks="props.workspaceEmbedded ? worldStore.worldbooksIndex.filter(world => world.id === route.query.worldbookId) : worldStore.worldbooksIndex"
         :selected-worldbook-id="sessionPickerWorldbookId"
@@ -323,11 +289,11 @@
           <Transition name="modal-scale" appear>
             <section class="ws-codex-detail-panel" :data-section="codexDetailSection">
               <header class="ws-codex-detail-header">
-                <span class="ws-codex-detail-kicker">现场索引 · 详情</span>
+                <span class="ws-codex-detail-kicker">会话档案</span>
                 <h2 class="ws-codex-detail-title">{{ codexDetailLabel }}</h2>
                 <button
                   type="button"
-                  class="ws-codex-detail-close control-icon"
+                  ref="codexDetailCloseRef" class="ws-codex-detail-close control-icon"
                   aria-label="关闭详情"
                   @click="closeCodexDetail"
                 >×</button>
@@ -344,7 +310,6 @@
                 />
                 <GeographyPanel
                   v-else-if="codexDetailSection === 'locations'"
-                  :auto-expand-id="lastAddedLocationId"
                 />
                 <QuestLog
                   v-else-if="codexDetailSection === 'events'"
@@ -452,7 +417,6 @@ import { computed, nextTick, onMounted, onUnmounted, proxyRefs, ref, watch } fro
 import { useRoute, useRouter } from 'vue-router'
 import { useGameStore } from '../stores/gameStore'
 import { useWorldStore } from '../stores/worldStore'
-import { useGeographyStore } from '../stores/geographyStore'
 import { useAdvisor } from '../composables/useAdvisor'
 import {
   AdvisorPanel,
@@ -467,10 +431,9 @@ import {
   MilestoneModal,
   NarrativeAgentStatus,
   QuestLog,
-  SceneIndexSection,
+  ExperienceSceneRail,
   SessionPicker,
   StatusBar,
-  TimeQuickRail,
   TimeSettings,
   ExperienceSessionHeader
 } from '../components/experience/experiencePageComponents.js'
@@ -505,7 +468,6 @@ const gameStore = useGameStore()
 defineExpose({ canCloseWorkspace: () => !gameStore.isLoading && !isStarting.value, getWorkspaceTaskSummary: () => gameStore.isLoading || isStarting.value ? { label: '跑团生成中', icon: 'adventure' } : null })
 const experienceSourceStatus = ref('')
 const worldStore = useWorldStore()
-const geographyStore = useGeographyStore()
 const router = useRouter()
 const route = useRoute()
 const tip = useTipState()
@@ -626,7 +588,7 @@ const {
   toggleAutoAdvance, handleManualInput, stopAutoAdvance
 } = autoAdvance
 const codexWorkspace = useExperienceCodexWorkspace({
-  gameStore, geographyStore, meta, router,
+  gameStore, router,
   overlayEscape: () => {
     if (writingCollectOpen.value) { closeWritingCollectDialog(); return true }
     if (inlineDetail.value) { closeInlineDetail(); return true }
@@ -638,9 +600,9 @@ const codexWorkspace = useExperienceCodexWorkspace({
   closeQuickNote: () => quickCapture.closeQuickNote()
 })
 const {
-  codexSheetOpen, codexTriggerRef, codexSheetRef, activeCodexSection, codexDetailSection,
-  codexDetailLabel, codexSections, openCodexSheet, closeCodexSheet, handleCodexKeydown,
-  openCodexDetail, openPlaceContext, closeCodexDetail, handleRailAddLocation, toggleCodexSection
+  codexSheetOpen, codexTriggerRef, codexSheetRef, codexDetailSection, codexDetailCloseRef,
+  codexDetailLabel, openCodexSheet, closeCodexSheet, handleCodexKeydown,
+  openCodexDetail, openPlaceContext, closeCodexDetail
 } = codexWorkspace
 function openCodexFromHeader(event) {
   codexTriggerRef.value = event?.currentTarget || null

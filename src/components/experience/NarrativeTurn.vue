@@ -19,8 +19,8 @@ const props = defineProps({
   canEdit: { type: Boolean, default: true },
   canCollectWriting: { type: Boolean, default: false },
   renderContent: { type: Function, required: true },
-  // R1b：该 user 消息之后是否有其它分支的 assistant 回复（显示"切换回复版本"按钮）
-  hasCandidates: { type: Boolean, default: false },
+  replyVariants: { type: Object, default: null },
+  branchBusy: Boolean,
   // C4：该 assistant 消息是否有多段续接（显示"撤销本次续接"按钮）
   canUndoExtension: { type: Boolean, default: false }
 })
@@ -84,15 +84,26 @@ function shouldShowBlockSpeaker(block, index) {
         <button v-if="message.role === 'assistant' && message.promptSnapshotKey" type="button" class="prose__action" :title="tr('查看本轮提示词')" :aria-label="tr('查看本轮提示词')" @click="openPromptPreview(message.promptSnapshotKey)"><WorkbenchIcon name="search" :size="13" /></button>
         <button v-if="canUndoExtension" type="button" class="prose__action prose__action--undo" title="撤销本次续接" aria-label="撤销本次续接" @click="$emit('undo-extension')"><WorkbenchIcon name="undo-extension" :size="13" /></button>
         <button type="button" class="prose__action prose__action--delete" title="删除" aria-label="删除消息" @click="$emit('delete')"><WorkbenchIcon name="trash" :size="13" /></button>
-        <button v-if="message.role === 'user'" type="button" class="prose__action prose__action--regen" title="重写后续" aria-label="重写后续" @click="$emit('regenerate')"><WorkbenchIcon name="refresh" :size="13" /></button>
-        <button v-if="message.role === 'user' && hasCandidates" type="button" class="prose__action prose__action--branch" title="切换回复版本" aria-label="切换回复版本" @click="$emit('switch-candidate')"><WorkbenchIcon name="network" :size="13" /></button>
+        <button v-if="message.role === 'user'" type="button" class="prose__action prose__action--regen" :title="tr('另开分支重跑')" :aria-label="tr('另开分支重跑')" :disabled="branchBusy" @click="$emit('regenerate')"><WorkbenchIcon name="refresh" :size="13" /></button>
       </span>
     </details>
+    <nav v-if="replyVariants && !editing" class="prose__variants" :aria-label="tr('本轮回复分支')">
+      <button type="button" :aria-label="tr('上一个回复分支')" :disabled="branchBusy || replyVariants.index === 0" @click="$emit('switch-candidate', -1)"><WorkbenchIcon name="arrow-left" :size="14" /></button>
+      <span aria-live="polite">{{ replyVariants.index + 1 }} / {{ replyVariants.branches.length }}</span>
+      <button type="button" :aria-label="tr('下一个回复分支')" :disabled="branchBusy || replyVariants.index === replyVariants.branches.length - 1" @click="$emit('switch-candidate', 1)"><WorkbenchIcon name="arrow-right" :size="14" /></button>
+    </nav>
     <PromptPreviewPanel v-if="promptPreviewOpen" :snapshot-key="message.promptSnapshotKey" />
   </div>
 </template>
 
 <style>
+.prose__variants { display: flex; align-items: center; gap: 4px; margin-top: 5px; color: var(--text-secondary); font: 12px/1 var(--font-sans); font-variant-numeric: tabular-nums; }
+.prose__variants button { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-control); background: transparent; color: inherit; cursor: pointer; }
+.prose__variants button:not(:disabled):hover { background: var(--nav-hover); }
+.prose__variants button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.prose__variants button:disabled { opacity: .4; cursor: default; }
+@media (max-width: 760px), (pointer: coarse) { .prose__variants button { width: 44px; height: 44px; } }
+
 .prose {
   position: relative;
 }

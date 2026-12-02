@@ -61,7 +61,7 @@ async function replaceSnapshot(directory, name, value) {
   await rename(file + '.next', file)
 }
 
-export async function prepareReviewContext(warm, chapter, settings, references, question, { hasSelection = false, neighborhoods = [], chapterEditsAllowed = false } = {}) {
+export async function prepareReviewContext(warm, chapter, settings, references, question, { hasSelection = false, neighborhoods = [], chapterEditsAllowed = false, writingDirection = '' } = {}) {
   const chapterVersion = JSON.stringify([chapter.itemId, chapter.relativePath, chapter.contentHash])
   const settingsVersion = JSON.stringify([
     settings.map(entry => [entry.name, createHash('sha256').update(entry.content).digest('hex')]),
@@ -86,6 +86,9 @@ export async function prepareReviewContext(warm, chapter, settings, references, 
     prompt: [chapterEditsAllowed
       ? '你是 Pinax 写作助手。只使用本书工具查阅材料。作者明确要求修改正文时，使用 submit_chapter_edits 提交正文改动。'
       : '你是 Pinax 写作助手。只查阅当前作品提供的资料，保留所有文件原样。',
+      writingDirection
+        ? '本轮以这份最新创作方向和规划为准。规划线索不代表已发生的事实。\n' + writingDirection
+        : '本轮无单独设置的创作方向或相关伏笔，勿沿用旧轮的作品方向。',
       question && '把作者的聊天消息当作提问或指令，按语义作答。口语、缩写、笔误可以从上下文理解。仅在作者明确要求校对时检查指定文本的拼写。',
       '当前章节为《' + chapter.relativePath + '》。' + settingGuidance, source,
       chapterEditsAllowed && '作者要求改稿时，先读相关原稿，再调用 submit_chapter_edits。before 逐字照抄，同一句多次出现时用 read_chapter 的命中 offset。答复交代具体改了什么或为什么这样写。比如「删掉两处点心的描写，保留人物端茶的动作。」避免重复任务名称或描述工具调用。是否待采纳或已保存由 Pinax 根据实际结果显示；若工具无法完成，说明具体原因。',

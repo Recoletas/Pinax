@@ -28,7 +28,13 @@ function antigravitySession(child, directory, mcp, model, chapterEditsAllowed) {
         turn.text += update.content.text
         turn.progress({ delta: update.content.text })
       } else {
-        const progress = acpToolProgress(update)
+        const previous = turn.tools.get(update.toolCallId)
+        const toolUpdate = previous ? { ...previous, ...update } : update
+        if (update.toolCallId && ['tool_call', 'tool_call_update'].includes(update.sessionUpdate)) {
+          if (['completed', 'failed'].includes(toolUpdate.status)) turn.tools.delete(update.toolCallId)
+          else turn.tools.set(update.toolCallId, { title: toolUpdate.title, name: toolUpdate.name, rawInput: toolUpdate.rawInput })
+        }
+        const progress = acpToolProgress(toolUpdate)
         if (progress?.tool.status === 'failed') turn.failedTool = update.name || update.title || '工具'
         if (progress) turn.progress(progress)
       }
@@ -64,7 +70,7 @@ function antigravitySession(child, directory, mcp, model, chapterEditsAllowed) {
       return { resumed, nativeSessionId: sessionId }
     },
     async prompt(text, progress) {
-      turn = { text: '', progress }
+      turn = { text: '', progress, tools: new Map() }
       try {
         const { stopReason, usage } = await agent.request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] })
         if (/^\s*⚠\s*Individual quota reached\b/i.test(turn.text)) throw new Error('Antigravity 账号额度已用尽。')

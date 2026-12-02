@@ -15,6 +15,39 @@ export function codexTurnUsage(total, baseline = {}) {
     cachedInputTokens: diff('cachedInputTokens'), reasoningTokens: diff('reasoningOutputTokens'), totalTokens: diff('totalTokens') }
 }
 
+function manuscriptRetrievalProgress(name, input, output) {
+  if (!/(?:^|[\s_/])search_chapters$/u.test(String(name || ''))) return null
+  let value = output
+  // Both MCP and ACP wrap the actual tool payload in text content blocks.
+  for (let depth = 0; depth < 5 && value; depth++) {
+    if (typeof value === 'string') {
+      try { value = JSON.parse(value) } catch { return null }
+    } else if (Array.isArray(value)) {
+      value = value.find(item => item?.type === 'text' || item?.content?.type === 'text')
+    } else if (Array.isArray(value.results)) {
+      const matches = new Map()
+      for (const result of value.results) {
+        for (const excerpt of result.excerpts || []) {
+          const sourceRef = `chapter:${excerpt.chapterId}`
+          if (!matches.has(sourceRef)) matches.set(sourceRef, {
+            sourceRef, label: excerpt.title || excerpt.chapterId, decision: 'selected', reasons: ['literal-match']
+          })
+        }
+      }
+      return {
+        query: value.results.map(result => result.term).join(' · '),
+        scope: input?.scope === 'previous' || input?.previousCount != null ? 'previous' : 'whole-book',
+        catalogCount: value.searched ?? value.chapterCount,
+        selectedCount: matches.size,
+        candidates: [...matches.values()].slice(0, 36)
+      }
+    } else {
+      value = value.structuredContent || value.text || value.content
+    }
+  }
+  return null
+}
+
 export function codexToolProgress(method, item) {
   if (!item?.id) return
   const fields = {
@@ -28,7 +61,8 @@ export function codexToolProgress(method, item) {
   const failed = item.status === 'failed' || item.result?.isError || (typeof item.exitCode === 'number' && item.exitCode !== 0)
   const status = failed ? 'failed' : method === 'item/completed' ? 'completed' : 'running'
   return { tool: { callId: item.id, name, status, input: inputPreview(input), error: preview(item.error?.message) },
-    ...(status !== 'running' ? { result: preview(output ?? item.error) } : {}) }
+    ...(status !== 'running' ? { result: preview(output ?? item.error) } : {}),
+    ...(status === 'completed' ? { retrieval: manuscriptRetrievalProgress(name, input, output) } : {}) }
 }
 
 export function acpToolProgress(update) {
@@ -38,5 +72,6 @@ export function acpToolProgress(update) {
   if (update.status || update.sessionUpdate === 'tool_call') tool.status = ['completed', 'failed'].includes(update.status) ? update.status : 'running'
   if (update.rawInput != null) tool.input = inputPreview(update.rawInput)
   const output = update.rawOutput ?? update.content
-  return { tool, ...(output != null ? { result: preview(output) } : {}) }
+  return { tool, ...(output != null ? { result: preview(output) } : {}),
+    ...(tool.status === 'completed' && output != null ? { retrieval: manuscriptRetrievalProgress(update.name || update.title, update.rawInput, output) } : {}) }
 }

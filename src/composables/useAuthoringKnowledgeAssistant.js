@@ -14,6 +14,7 @@ import { runAuthoringAgentTurn } from '../services/agents/storyagent/authoringAg
 import { normalizeAssistantSampling } from '../services/agents/authoring/assistantRegenerateOptions.js'
 import { computed, onScopeDispose, reactive, ref, unref, watch } from 'vue'
 import { useComposableWorkspace } from './useComposableWorkspace.js'
+import { recordAgentRequestTrace } from '../services/agents/agentRequestTrace.js'
 import { requestAdvisorTask } from '../services/advisorTaskService.js'
 import {
   createAuthoringKnowledgeAnswer,
@@ -764,6 +765,13 @@ export function createAuthoringKnowledgeAssistant({
           let rawDesktopText = ''
           const reply = await askDesktopAssistant(desktopRuntime, { ...context, permission: preparedEdit?.permission, sessionId: requestSessionId, previousMessageId, contextCompactedAt: state.contextCompactedAt, hasSelection: question !== draftQuestion, passages: passageRefs }, question, providerQuestion, controller.signal, id, progress => {
             if (token !== runtime.token || disposed || controller.signal.aborted) return
+            if (progress.retrieval && progress.tool?.callId) {
+              recordAgentRequestTrace({
+                kind: 'advisor', taskType: 'authoring.knowledge.query', requestId: `${id}:${progress.tool.callId}`,
+                projectId: project, status: 'completed', startedAt: message.createdAt,
+                completedAt: Date.now(), retrieval: progress.retrieval
+              })
+            }
             if (preparedEdit && (typeof progress.text === 'string' || typeof progress.delta === 'string')) {
               rawDesktopText = typeof progress.text === 'string' ? progress.text : rawDesktopText + progress.delta
               updateDesktopReply(message, { ...progress, text: desktopEditAnswerText(rawDesktopText, true), delta: undefined })
@@ -861,6 +869,11 @@ export function createAuthoringKnowledgeAssistant({
       const session = prepared.session
       let modelOutput
       if (intent !== 'free' && session.evidenceEnvelope.evidence.length === 0) {
+        recordAgentRequestTrace({
+          kind: 'advisor', taskType: session.taskId, requestId: messageId('retrieval'),
+          projectId: session.projectId, status: 'completed', startedAt: session.createdAt,
+          retrieval: session.retrieval
+        })
         modelOutput = {
           answer: '当前资料中没有找到足够依据。', claims: [],
           missingInformation: session.evidenceEnvelope.missingInformation, calculations: []
@@ -869,7 +882,7 @@ export function createAuthoringKnowledgeAssistant({
         const result = await executeQuery({
           envelope: session.contextEnvelope, question: providerQuestion,
           taskType: session.taskId, scope: 'writing', mode: 'review',
-          options: { knowledgeIntent: intent }, signal: controller.signal
+          options: { knowledgeIntent: intent }, retrieval: session.retrieval, signal: controller.signal
         })
         modelOutput = result?.result?.knowledgeAnswer
           || result?.rawAdvice || result?.advice || result?.result?.summary

@@ -1,5 +1,7 @@
 import { acknowledgeAssistantReview } from '@pinax/core'
 import { entryDetailsText } from '../../../../shared/assistantEntryDetails.js'
+import { buildProjectWritingContext, formatProjectWritingContext } from '../../writing/projectWritingContext.js'
+import { isForeshadowLedgerEntry } from '../../worldbook/settlementService.js'
 import { worldbookFoundation } from '../../worldbook/worldbookFoundation.js'
 import { matchWorldbookEntries } from '../../worldbook/worldbookContextBuilder.js'
 import { assistantProjectState } from '../authoring/assistantSuggestions.js'
@@ -56,6 +58,9 @@ export function createAuthoringStoryAgent({ projectId, getBook, getChapter, getW
     const books = (readBooks?.() || []).filter(item => item?.id)
     const workspaceBooks = [book, ...books.filter(item => String(item.id) !== String(book.id))]
     return {
+      writingDirection: formatProjectWritingContext(buildProjectWritingContext({
+        book, worldbook: world, chapterId: chapter?.id, nearby: text + '\n' + String(getLiveText?.() || '').slice(-1200)
+      })),
       projectState: assistantProjectState({ book, worldbook: world, manuscriptText: getLiveText?.() }),
       worldFoundation: world ? worldbookFoundation(world).content : '',
       worldConstraints: matchWorldbookEntries({ worldbook: world, chatHistory: [{ role: 'user', content: `${getLiveText?.() || ''}\n${text}` }], includeStarterEntries: false })
@@ -69,7 +74,7 @@ export function createAuthoringStoryAgent({ projectId, getBook, getChapter, getW
       bookTitle: book.title || '', chapterTitle: chapter?.title || '', manuscriptTail: String(getLiveText?.() || '').slice(-2400),
       chapterEntries: manuscriptItems,
       manuscriptItems,
-      worldEntries: (world?.entries || []).map(entry => ({ ...item({ ...entry, text: [entry.content, entryDetailsText(entry)].filter(Boolean).join('\n\n') }, 'worldbook'), entryType: String(entry.type || '') })),
+      worldEntries: (world?.entries || []).filter(entry => !isForeshadowLedgerEntry(entry)).map(entry => ({ ...item({ ...entry, text: [entry.content, entryDetailsText(entry)].filter(Boolean).join('\n\n') }, 'worldbook'), entryType: String(entry.type || '') })),
       sourceEntries: (world?.sourceDocuments || []).map(entry => item({ ...entry, content: entry.content || entry.contentPreview || '', title: entry.title || entry.sourceLabel }, 'source')),
       notesItems: (getNotes?.() || []).map(entry => item(entry, 'notes')),
       outlineItems: (getOutline?.() || []).map(entry => item({ ...entry, text: entry.intent || entry.summary || entry.description || entry.title }, 'outline'))

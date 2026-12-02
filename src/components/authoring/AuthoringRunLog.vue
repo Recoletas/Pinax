@@ -25,12 +25,35 @@
             <ul v-if="entry.context?.blocks?.length" class="authoring-run-log__blocks">
               <li v-for="block in entry.context.blocks" :key="block.order + ':' + block.kind">
                 <span class="authoring-run-log__kind">{{ tr(blockLabel(block.kind)) }}</span>
-                <span>{{ tr('{count} 字符', { count: block.chars ?? block.retainedChars ?? 0 }) }}</span>
+                <span>{{ block.originalChars == null
+                  ? tr('{count} 字符', { count: block.chars ?? block.retainedChars ?? 0 })
+                  : tr('保留 {used} / {total} 字符', { used: block.chars, total: block.originalChars }) }}</span>
                 <span v-if="block.truncated" class="authoring-run-log__badge">{{ tr('已截断') }}</span>
                 <span v-if="block.sourceRefs?.length">{{ tr('{count} 处来源', { count: block.sourceRefs.length }) }}</span>
               </li>
             </ul>
-            <p v-if="entry.context?.dropped?.length" class="authoring-run-log__meta">{{ tr('被丢弃 {count} 块', { count: entry.context.dropped.length }) }}</p>
+            <details v-if="entry.context?.dropped?.length" class="authoring-run-log__dropped">
+              <summary>{{ tr('被丢弃 {count} 块', { count: entry.context.dropped.length }) }}</summary>
+              <ul class="authoring-run-log__blocks">
+                <li v-for="(block, index) in entry.context.dropped" :key="index">
+                  <span class="authoring-run-log__kind">{{ tr(blockLabel(block.kind)) }}</span>
+                  <span v-if="block.estimatedChars != null">{{ tr('{count} 字符', { count: block.estimatedChars }) }}</span>
+                  <span v-if="dropReason(block.reason)">{{ tr(dropReason(block.reason)) }}</span>
+                </li>
+              </ul>
+            </details>
+            <details v-if="entry.retrieval" class="authoring-run-log__dropped" data-test="retrieval-decisions">
+              <summary>{{ tr('检索记录') }} · {{ tr('选用 {selected}／检索范围 {total} 条', { selected: entry.retrieval.selectedCount, total: entry.retrieval.catalogCount }) }}</summary>
+              <p class="authoring-run-log__meta">{{ tr(retrievalScopeLabel(entry.retrieval.scope)) }}<template v-if="entry.retrieval.query"> · {{ entry.retrieval.query }}</template></p>
+              <ul v-if="entry.retrieval.candidates?.length" class="authoring-run-log__blocks">
+                <li v-for="item in entry.retrieval.candidates" :key="item.sourceRef" :title="item.sourceRef">
+                  <span class="authoring-run-log__kind">{{ item.label }}</span>
+                  <span v-if="Number.isFinite(item.score)">{{ tr('匹配分 {score}', { score: item.score }) }}</span>
+                  <span>{{ tr(retrievalDecisionLabel(item.decision)) }}</span>
+                  <span v-for="reason in item.reasons" :key="reason">{{ retrievalMatchLabel(reason) }}</span>
+                </li>
+              </ul>
+            </details>
             <p v-if="errorText(entry)" class="authoring-run-log__error">{{ tr('错误：{detail}', { detail: errorText(entry) }) }}</p>
           </div>
 
@@ -110,6 +133,26 @@ function blockLabel(kind) {
   return BLOCK_LABELS[kind] || kind || ''
 }
 
+const DROP_REASONS = {
+  'budget-exhausted': '上下文预算已用尽',
+  'lower-priority-than-retained-context': '剩余预算不足，优先保留其他内容'
+}
+function dropReason(reason) {
+  return Object.hasOwn(DROP_REASONS, reason) ? DROP_REASONS[reason] : ''
+}
+
+function retrievalScopeLabel(scope) {
+  return { 'whole-book': '全书', 'through-target': '截至当前落笔处', project: '本书资料', previous: '前文章节' }[scope] || scope
+}
+function retrievalDecisionLabel(decision) {
+  return { selected: '已选用', 'missing-number': '缺少数值依据', 'context-budget': '超出上下文预算', 'result-limit': '超出取用条数' }[decision] || decision
+}
+function retrievalMatchLabel(reason) {
+  if (reason.startsWith('token-match:')) return tr('词项 {terms}', { terms: reason.slice('token-match:'.length) })
+  return tr({ 'exact-id': '编号命中', 'exact-name': '名称或别名命中', 'name-contains': '名称包含检索词',
+    'text-contains': '正文命中', 'literal-match': '原词命中', 'current-place': '当前地点', 'structured-filter': '按范围筛选', required: '指定引用', 'verified-source': '指定资料检索' }[reason] || reason)
+}
+
 function formatClock(value) {
   if (!value) return ''
   return new Date(Number(value)).toLocaleTimeString(uiLocale.value, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
@@ -144,17 +187,21 @@ function errorText(trace) {
 .authoring-run-log__empty { margin:0; padding:8px 2px; color: var(--text-muted, var(--archive-ink-soft)); font:12px/1.7 var(--font-interface, var(--font-sans)); text-align:start; }
 .authoring-run-log__list { display: flex; flex-direction: column; gap: 0; margin: 0; padding: 0; list-style: none; }
 .authoring-run-log__entry { border:0; border-bottom:1px solid var(--hairline-soft); }
-.authoring-run-log__entry summary { display: flex; min-width: 0; align-items: center; gap: 8px; padding: 8px 10px; color: var(--text-secondary); font: 12px/1.5 var(--font-interface, var(--font-sans)); cursor: pointer; list-style: none; }
-.authoring-run-log__entry summary::-webkit-details-marker { display: none; }
-.authoring-run-log__entry summary > svg { flex: none; color: var(--text-muted); }
+.authoring-run-log__entry > summary { display: flex; min-width: 0; align-items: center; gap: 8px; padding: 8px 10px; color: var(--text-secondary); font: 12px/1.5 var(--font-interface, var(--font-sans)); cursor: pointer; list-style: none; }
+.authoring-run-log__entry > summary::-webkit-details-marker { display: none; }
+.authoring-run-log__entry > summary > svg { flex: none; color: var(--text-muted); }
 .authoring-run-log__kind { overflow: hidden; min-width: 0; color: var(--text-primary); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .authoring-run-log__status { flex: none; color: var(--text-muted); }
 .authoring-run-log__status.is-completed { color: color-mix(in srgb, var(--accent-primary, var(--accent, #3b82f6)) 70%, var(--text-primary, #000)); }
 .authoring-run-log__status.is-failed { color: color-mix(in srgb, var(--archive-rose, #b4656f) 82%, var(--text-primary, #000)); }
 .authoring-run-log__duration { flex: none; margin-left: auto; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.authoring-run-log__entry summary time { flex: none; color: var(--text-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.authoring-run-log__entry > summary time { flex: none; color: var(--text-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .authoring-run-log__detail { display: grid; gap: 6px; padding: 2px 10px 10px; border-top: 1px solid color-mix(in srgb, var(--text-secondary, #666) 12%, transparent); }
 .authoring-run-log__meta { margin: 6px 0 0; color: var(--text-secondary); font: 11px/1.6 var(--font-interface, var(--font-sans)); }
+.authoring-run-log__dropped { color: var(--text-secondary); font: 11px/1.6 var(--font-interface, var(--font-sans)); }
+.authoring-run-log__dropped > summary { cursor: pointer; }
+.authoring-run-log__dropped li { flex-wrap: wrap; }
+.authoring-run-log__dropped .authoring-run-log__meta { overflow-wrap: anywhere; }
 .authoring-run-log__error { margin: 6px 0 0; color: var(--archive-rose, #b4656f); font: 11px/1.6 var(--font-interface, var(--font-sans)); overflow-wrap: anywhere; }
 .authoring-run-log__blocks, .authoring-run-log__tools { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 0; padding: 0; list-style: none; }
 .authoring-run-log__blocks li, .authoring-run-log__tools li { display: flex; align-items: baseline; gap: 8px; color: var(--text-muted); font: 11px/1.6 var(--font-interface, var(--font-sans)); }

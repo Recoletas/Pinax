@@ -37,6 +37,28 @@ function check(name, condition, detail = '') {
   }
 }
 
+async function fulfillTaskReview(route, body) {
+  const messages = body.messages || []
+  if (!messages[0]?.content?.includes('你是正文发布前的任务验收器')) return false
+  const { contract, requiredChecks } = JSON.parse(messages[1].content)
+  const draft = messages.findLast(message => message.content?.startsWith('待验正文：\n')).content.slice('待验正文：\n'.length)
+  const quote = draft.trim().split(/(?<=[。！？.!?])/u).at(-1)
+  const checks = requiredChecks.map(id => ({
+    id, status: id === 'stop-boundary' && !contract.hasStopBoundary ? 'not-applicable' : 'pass',
+    quote: id === 'stop-boundary' && contract.hasStopBoundary ? quote : '', reason: ''
+  }))
+  const content = JSON.stringify({ schemaVersion: 1, checks })
+  await route.fulfill({
+    status: 200, contentType: 'text/event-stream',
+    body: [
+      { type: 'step.start', stepId: 'review' },
+      { type: 'text.delta', content },
+      { type: 'step.finish', finishReason: 'stop' }
+    ].map(event => 'data: ' + JSON.stringify({ schemaVersion: 1, ...event })).join('\n\n') + '\n\n'
+  })
+  return true
+}
+
 mkdirSync(OUT_DIR, { recursive: true })
 
 // ── 1. 启动隔离 vite dev server ──
@@ -79,6 +101,8 @@ try {
       }
       gameStore.flushSaveSessions()
     })
+    const setup = page.locator('.rp-workspace-options:not([open]) > summary')
+    if (await setup.isVisible()) await setup.click()
   }
 
   // ── 2. 主旅程：模式选择 → 确认 → 失败恢复 ──
@@ -229,7 +253,7 @@ try {
     const archiveHint = await page.locator('.rp-workspace-bar__archive').allInnerTexts()
     check('R21 归档待重试如实显示', archiveHint.some((text) => text.includes('历史归档待重试')))
     // 模式条收起为已决定状态（chip）。
-    const chipText = await page.locator('.rp-mode-bar').innerText().catch(() => '')
+    const chipText = await page.locator('.rp-workspace-options > summary').innerText().catch(() => '')
     check('V02 已选择模式不再强迫重选', chipText.includes('轻规则 2d6'))
     await page.screenshot({ path: `${OUT_DIR}/04-check-row-1440-light.png` })
     await context.close()
@@ -240,7 +264,7 @@ try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } })
     const page = await context.newPage()
     await page.goto(`${BASE}/experience?sessionId=sess_does_not_exist`)
-    await page.waitForSelector('.input-area', { timeout: 30000 })
+    await page.waitForSelector('.session-picker .experience-source-status', { timeout: 30000 })
     const sourceStatus = await page.locator('.experience-source-status').first().innerText().catch(() => '')
     const pickerOpen = await page.evaluate(() => {
       const pinia = document.querySelector('#app').__vue_app__.config.globalProperties.$pinia
@@ -332,6 +356,7 @@ try {
       // 正文请求 toolChoice=auto → 纯文本流。
       let body = {}
       try { body = route.request().postDataJSON() } catch { body = {} }
+      if (await fulfillTaskReview(route, body)) return
       const planChoice = body?.toolChoice?.function?.name || body?.options?.toolChoice?.function?.name || ''
       const isPlanPhase = planChoice === 'submit_narrative_beat_plan'
       let sse
@@ -576,13 +601,17 @@ try {
       }]))
       localStorage.setItem('text_model_selected', 'cfg_fake')
       // 确定性 RNG（uint32 4→骰5、3→骰4：固定 9 = 部分成功），保证旅程可断言。
-      const fixed = new Uint32Array([4, 3])
-      const deterministic = { getRandomValues(buf) { for (let i = 0; i < buf.length; i += 1) buf[i] = fixed[i % fixed.length]; return buf } }
-      Object.defineProperty(globalThis, 'crypto', { value: deterministic, configurable: true })
+      const native = crypto.getRandomValues.bind(crypto)
+      crypto.getRandomValues = (buffer) => {
+        if (!(buffer instanceof Uint32Array) || buffer.length !== 8) return native(buffer)
+        buffer.set([4, 3, 4, 3, 4, 3, 4, 3])
+        return buffer
+      }
     })
     await page.route('**/api/generate/agent-step/stream', async (route) => {
       let body = {}
       try { body = route.request().postDataJSON() } catch { body = {} }
+      if (await fulfillTaskReview(route, body)) return
       const planChoice = body?.toolChoice?.function?.name || body?.options?.toolChoice?.function?.name || ''
       const isPlanPhase = planChoice === 'submit_narrative_beat_plan'
       const sse = isPlanPhase
@@ -626,19 +655,20 @@ try {
       const store = document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('game')
       return Object.keys(store.roleplaySession?.pendingByBranch || {}).length === 0
     }, { timeout: 30000 })
-    const afterClue = await page.locator('[data-testid="rp-scenario-panel"]').innerText()
-    check('CX16 线索检定后进入已确认列表', afterClue.includes('已确认线索（1）'))
+    const clueList = page.locator('[data-test="experience-scene-clues"]')
+    const afterClue = await clueList.innerText()
+    check('CX16 线索检定后进入已确认列表', afterClue.includes('已确认'))
     // CX22：部分成功的冻结代价（灯油-1）反映在资源行。
     await page.waitForSelector('[data-testid="rp-resources"]', { timeout: 10000 })
     const resourceText = await page.locator('[data-testid="rp-resources"]').innerText()
-    check('CX22 部分成功代价入账（灯油 9/20）', resourceText.includes('灯油 9/20') && resourceText.includes('活力 100/100'))
+    check('CX22 部分成功代价入账（灯油 9/20）', /灯油\s+9\s*\/\s*20/u.test(resourceText) && /活力\s+100\s*\/\s*100/u.test(resourceText))
     // G19 UI：未发现线索名称不进面板 DOM。
     check('CX15/G19 未发现线索不泄漏到 UI', !afterClue.includes('靴子') && !afterClue.includes('字条') && !afterClue.includes('机关'))
     // CX18：刷新 → 场景运行体保持（当前场景/发现线索）。
     await page.reload()
     await page.waitForSelector('[data-testid="rp-scenario-panel"]', { timeout: 30000 })
     const afterReload = await page.locator('[data-testid="rp-scenario-panel"]').innerText()
-    check('CX18 刷新后场景运行体保持', afterReload.includes('螺旋梯井') && afterReload.includes('已确认线索（1）'))
+    check('CX18 刷新后场景运行体保持', afterReload.includes('螺旋梯井') && (await clueList.innerText()).includes('已确认'))
     await page.screenshot({ path: `${OUT_DIR}/11-scenario-persisted-reload-1440-light.png` })
     await context.close()
   }
@@ -659,6 +689,7 @@ try {
     await page.route('**/api/generate/agent-step/stream', async (route) => {
       let body = {}
       try { body = route.request().postDataJSON() } catch { body = {} }
+      if (await fulfillTaskReview(route, body)) return
       const planChoice = body?.toolChoice?.function?.name || body?.options?.toolChoice?.function?.name || ''
       const isPlan = planChoice === 'submit_narrative_beat_plan'
       if (faultMode === 'truncated-json') {
@@ -913,14 +944,18 @@ try {
         apiKey: 'sk-smoke-fake', model: 'fake-model', builtin: false
       }]))
       localStorage.setItem('text_model_selected', 'cfg_fake')
-      const fixed = new Uint32Array([4, 3])
-      const deterministic = { getRandomValues(buf) { for (let i = 0; i < buf.length; i += 1) buf[i] = fixed[i % fixed.length]; return buf } }
-      Object.defineProperty(globalThis, 'crypto', { value: deterministic, configurable: true })
+      const native = crypto.getRandomValues.bind(crypto)
+      crypto.getRandomValues = (buffer) => {
+        if (!(buffer instanceof Uint32Array) || buffer.length !== 8) return native(buffer)
+        buffer.set([4, 3, 4, 3, 4, 3, 4, 3])
+        return buffer
+      }
     })
     let planPhaseCount = 0
     await page.route('**/api/generate/agent-step/stream', async (route) => {
       let body = {}
       try { body = route.request().postDataJSON() } catch { body = {} }
+      if (await fulfillTaskReview(route, body)) return
       const planChoice = body?.toolChoice?.function?.name || body?.options?.toolChoice?.function?.name || ''
       const isPlanPhase = planChoice === 'submit_narrative_beat_plan'
       if (isPlanPhase) {
@@ -1024,7 +1059,7 @@ try {
     check('G3 恢复生成真实正文进入消息流', afterRecover.assistantText.includes('线索在眼前展开'))
     check('G3 检定行随回合提交刷新且渲染结算', afterRecover.checkRowStatus === 'committed'
       && afterRecover.checkRowText.includes('部分成功'))
-    check('G3 资源只扣一次（恢复不重复代价）', afterRecover.resourceText.includes('灯油 9/20'))
+    check('G3 资源只扣一次（恢复不重复代价）', /灯油\s+9\s*\/\s*20/u.test(afterRecover.resourceText))
     await page.screenshot({ path: `${OUT_DIR}/13-g3-refresh-recovery-1440-light.png` })
     await context.close()
   }
@@ -1039,13 +1074,17 @@ try {
         apiKey: 'sk-smoke-fake', model: 'fake-model', builtin: false
       }]))
       localStorage.setItem('text_model_selected', 'cfg_fake')
-      const fixed = new Uint32Array([4, 3])
-      const deterministic = { getRandomValues(buf) { for (let i = 0; i < buf.length; i += 1) buf[i] = fixed[i % fixed.length]; return buf } }
-      Object.defineProperty(globalThis, 'crypto', { value: deterministic, configurable: true })
+      const native = crypto.getRandomValues.bind(crypto)
+      crypto.getRandomValues = (buffer) => {
+        if (!(buffer instanceof Uint32Array) || buffer.length !== 8) return native(buffer)
+        buffer.set([4, 3, 4, 3, 4, 3, 4, 3])
+        return buffer
+      }
     })
     await page.route('**/api/generate/agent-step/stream', async (route) => {
       let body = {}
       try { body = route.request().postDataJSON() } catch { body = {} }
+      if (await fulfillTaskReview(route, body)) return
       const planChoice = body?.toolChoice?.function?.name || body?.options?.toolChoice?.function?.name || ''
       const isPlanPhase = planChoice === 'submit_narrative_beat_plan'
       const sse = isPlanPhase

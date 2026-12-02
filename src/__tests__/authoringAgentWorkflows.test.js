@@ -285,6 +285,12 @@ describe('authoring project adapter', () => {
     expect(wholeBook.ok).toBe(true)
     const wholeEvidence = wholeBook.session.evidenceEnvelope.evidence
     expect(wholeEvidence.filter((item) => item.authority === 'manuscript')).toHaveLength(2)
+    expect(wholeBook.session.retrieval).toMatchObject({ scope: 'whole-book', selectedCount: wholeEvidence.length })
+    expect(wholeBook.session.retrieval.query).toContain('艾德加')
+    expect(wholeBook.session.retrieval.candidates).toEqual(expect.arrayContaining([
+      expect.objectContaining({ sourceRef: 'worldbook-entry:edgar', score: expect.any(Number), decision: 'selected' })
+    ]))
+    expect(wholeBook.session.retrieval.candidates.every(item => !Object.hasOwn(item, 'excerpt'))).toBe(true)
     expect(JSON.stringify(wholeEvidence)).not.toContain('艾德加跨项目哨兵')
     const authorizedRefs = wholeBook.session.toolAuthorization.sources.map((item) => item.sourceRef).sort()
     const serializedRefs = wholeBook.session.contextEnvelope.blocks.flatMap((block) => block.sourceRefs).sort()
@@ -307,6 +313,7 @@ describe('authoring project adapter', () => {
     })
     expect(throughTarget.ok).toBe(true)
     expect(throughTarget.session.retrievalScope).toBe('through-target')
+    expect(throughTarget.session.retrieval.candidates.some(item => item.sourceRef.startsWith('node:query-chapter-2:'))).toBe(false)
     expect(throughTarget.session.evidenceEnvelope.evidence.some((item) => item.sourceRef.startsWith('node:query-chapter-2:'))).toBe(false)
 
     const unsavedDocument = createWritingDocument('艾德加刚在当前内存稿刻下鸦羽印记。')

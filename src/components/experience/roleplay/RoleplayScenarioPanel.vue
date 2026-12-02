@@ -37,30 +37,12 @@
         <button class="control-quiet rp-scenario__confirm-cancel" type="button" :disabled="busy" @click="pendingClue = null">取消</button>
         <p v-if="errorText" class="rp-scenario__error" role="alert">{{ errorText }}</p>
       </div>
-      <details v-if="view.discoveredClues.length" class="rp-scenario__discovered">
-        <summary>已确认线索（{{ view.discoveredClues.length }}）</summary>
-        <ul>
-          <li v-for="clue in view.discoveredClues" :key="clue.id">{{ clue.name }}：{{ clue.summary }}</li>
-        </ul>
-      </details>
-      <p v-if="view.recentEvents.length" class="rp-scenario__events">{{ view.recentEvents.map((event) => event.text).join('；') }}</p>
-      <!-- CX19–CX24：资源行（确定性账本的只读投影）与消耗品使用 -->
-      <div v-if="resources" class="rp-scenario__resources" data-testid="rp-resources" role="group" aria-label="资源">
-        <span
-          v-for="(entry, key) in resources.values"
-          :key="key"
-          class="rp-scenario__resource"
-          data-testid="rp-resource-value"
-        >{{ entry.label }} {{ entry.value }}/{{ entry.max }}</span>
-        <button
-          v-for="(item, itemId) in resources.items"
-          :key="itemId"
-          v-show="item.count > 0"
-          class="control-quiet rp-scenario__item"
-          type="button"
-          @click="useItem(itemId)"
-        >{{ item.label }}×{{ item.count }}（使用）</button>
+      <div v-if="usableItems.length" class="rp-scenario__resources" role="group" aria-label="使用物品">
+        <button v-for="[itemId, item] in usableItems" :key="itemId" class="control-quiet rp-scenario__item" type="button" @click="useItem(itemId)">
+          {{ item.label }}×{{ item.count }}（使用）
+        </button>
       </div>
+      <p v-if="errorText && !pendingClue" class="rp-scenario__error" role="alert">{{ errorText }}</p>
       <!-- CX31–CX34：单一 AI 同伴（可停用；提案只建议，采纳需玩家点击） -->
       <!-- CX19：角色卡（稳定 actorRef；override 来源可区分） -->
       <div v-if="actorCard" class="rp-scenario__actor" data-testid="rp-actor-card" role="group" aria-label="角色卡">
@@ -217,7 +199,9 @@ const visible = computed(() => {
 })
 
 const view = computed(() => getRoleplayScenarioView(gameStore))
-const resources = computed(() => (state.value?.mode === 'rules' ? getRoleplayResourceView(gameStore) : null))
+const usableItems = computed(() => state.value?.mode === 'rules'
+  ? Object.entries(getRoleplayResourceView(gameStore)?.items || {}).filter(([, item]) => item.count > 0)
+  : [])
 const hostPlan = computed(() => state.value?.hostPlan || null)
 const hostBusy = computed(() => gameStore.isLoading)
 const actorCard = computed(() => (state.value?.mode === 'rules' ? getRoleplayActorCard(gameStore) : null))
@@ -373,13 +357,10 @@ const endingLabel = computed(() => {
   return ending?.label || run.value?.endingId || ''
 })
 
-// CX37：最近动作（场景事件优先，其次当前分支待回应行动的文本）。
+// 待回应行动保留在操作区，已确认进展由「当前现场」展示。
 const lastActionText = computed(() => {
-  const events = state.value?.scenarioRun?.publicEvents || []
-  const last = events.at(-1)
-  if (last) return `最近：${last.text}`
   const pending = state.value?.pendingByBranch?.[gameStore.activeBranchId || 'main']
-  return pending ? `最近：${pending.rawInput}` : ''
+  return pending ? `待回应：${pending.rawInput}` : ''
 })
 
 const ruleText = computed(() => describeRuleText({ modifier: pendingClue.value?.modifier || 0 }))
@@ -526,17 +507,6 @@ function abandon() {
 .rp-scenario__kp-status {
   font-size: 12px;
   color: color-mix(in srgb, var(--archive-ink) 68%, transparent);
-}
-
-.rp-scenario__discovered {
-  font-size: 12px;
-}
-
-.rp-scenario__discovered ul {
-  margin: 4px 0 0;
-  padding-left: 18px;
-  display: grid;
-  gap: 2px;
 }
 
 .rp-scenario__resources {

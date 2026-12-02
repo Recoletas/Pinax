@@ -17,6 +17,8 @@
       </button>
     </div>
 
+    <p v-if="statusMessage" class="experience-source-status" role="status">{{ statusMessage }}</p>
+
     <label class="worldbook-target">
       <span>新会话世界书</span>
       <select
@@ -70,6 +72,7 @@ const gameStore = useGameStore()
 const emit = defineEmits(['select', 'create', 'delete', 'update:selected-worldbook-id', 'close'])
 const props = defineProps({
   scopeWorldbookId: { type: String, default: '' },
+  statusMessage: { type: String, default: '' },
   busy: { type: Boolean, default: false },
   worldbooks: { type: Array, default: () => [] },
   selectedWorldbookId: { type: String, default: '' }
@@ -117,6 +120,7 @@ function handleDelete(session) {
 </script>
 
 <style scoped>
+.experience-source-status { margin: 0; color: var(--text-secondary); font: 13px/1.5 var(--font-sans); }
 .session-picker {
   flex: 1;
   display: flex;

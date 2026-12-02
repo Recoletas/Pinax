@@ -139,7 +139,7 @@ export function buildWritingAgentInput(snapshot, cursorPos) {
   })
   const manifestWorldbookBlocks = manifest.blocks.filter((block) => block.kind === 'worldbook-entry')
   const manifestContextText = manifest.blocks
-    .filter((block) => block.kind !== 'worldbook-entry')
+    .filter((block) => block.kind !== 'worldbook-entry' && block.kind !== 'author-note')
     .map((block) => block.text)
     .join('\n\n')
   const worldbook = {
@@ -184,11 +184,14 @@ export function buildWritingAgentInput(snapshot, cursorPos) {
     priority: 700,
     sourceRefs: chapterSourceRefs
   })
+  for (const block of manifest.blocks.filter((item) => item.kind === 'author-note')) {
+    envelope = addBlock(envelope, BLOCK_KINDS.RULES, block.text, { priority: 920, sourceRefs: block.sourceRefs })
+  }
   if (manifestContextText) {
     envelope = addBlock(envelope, BLOCK_KINDS.REFERENCES, manifestContextText, {
       priority: 360,
       sourceRefs: [...new Set(manifest.blocks
-        .filter((block) => block.kind !== 'worldbook-entry')
+        .filter((block) => block.kind !== 'worldbook-entry' && block.kind !== 'author-note')
         .flatMap((block) => block.sourceRefs))]
     })
   }

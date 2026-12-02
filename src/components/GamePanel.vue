@@ -43,14 +43,14 @@
          render as a horizontal divider above the next scene-entry so
          the scene boundary reads as a chapter break, not a content
          entry. Same data path (gameStore.messages), different visual. -->
-    <template v-for="(msg, index) in displayMessages" :key="`scene-${index}`">
+    <template v-for="({ message: msg, index, variants }, displayIndex) in displayMessages" :key="msg.id || `scene-${index}`">
       <!-- E16-NOVEL: scene-prompt is now a centered ornamental break
            (◇ + caption), not a horizontal divider with a chip.
            Matches 微信阅读 / 古龙 online chapter break convention. -->
       <div
         v-if="msg.type === 'scene'"
         class="scene-break"
-        :data-section-no="index + 1"
+        :data-section-no="displayIndex + 1"
         :aria-label="`场景 · ${msg.content}`"
       >
         <span class="scene-break__mark" aria-hidden="true">◇</span>
@@ -72,13 +72,14 @@
         :index="index"
         :blocks="messageBlocks(msg)"
         :editing="editingIndex === index"
-        :opening="isOpeningTurn(index)"
-        :show-turn-speaker="showSpeakerLabel(msg, index)"
+        :opening="isOpeningTurn(displayIndex)"
+        :show-turn-speaker="showSpeakerLabel(msg, displayIndex)"
         :turn-speaker="displayName(msg)"
         :compression-complete="isCompressionCompleteMessage(msg)"
         :can-edit="(msg.role || msg.type) !== 'system'"
         :can-collect-writing="canCollectWriting(msg)"
-        :has-candidates="msg.role === 'user' && gameStore.hasCandidateAfter(index)"
+        :reply-variants="variants"
+        :branch-busy="gameStore.isLoading"
         :can-undo-extension="(msg.role || msg.type) === 'assistant' && Array.isArray(msg.segments) && msg.segments.length > 1"
         :render-content="(block) => renderBlockContent(msg, block, index)"
         @body-click="onTextWrapperClick(index, msg, $event)"
@@ -88,7 +89,7 @@
         @edit="startEdit(index, msg.content)"
         @delete="gameStore.deleteMessage(index)"
         @regenerate="gameStore.executeExperienceAction({ type: 'retry', payload: { index }, source: 'regenerate-btn' })"
-        @switch-candidate="onSwitchCandidate(index, msg)"
+        @switch-candidate="onSwitchCandidate(variants, $event)"
         @undo-extension="gameStore.executeExperienceAction({ type: 'undo-extension', payload: { messageId: msg.id }, source: 'undo-btn' })"
         @collect-writing="collectWriting(msg)"
       />
@@ -100,6 +101,7 @@
 <script setup>
 import { ref, computed, watch, nextTick, onMounted } from 'vue'
 import { useGameStore } from '../stores/gameStore'
+import { projectExperienceReplies } from '../services/experience/experienceReplyVariants.js'
 import { renderRPText } from '../services/rpTextRenderer'
 import NarrativeTurn from './experience/NarrativeTurn.vue'
 import RoleplayCheckRow from './experience/roleplay/RoleplayCheckRow.vue'
@@ -153,14 +155,7 @@ function collectWriting(message) {
 // gameStore.messages stays the single source of truth — displayMessages
 // is a pure derived view, no store mutation.
 // ======================================================================
-const displayMessages = computed(() => {
-  // P0-1：可见性由 turn 链决定（当前分支祖先链上的消息 + 无 branchId 的共享历史），
-  // 避免嵌套分叉时子分支独有历史污染其它分支。
-  const visibleIds = gameStore.currentBranchVisibleMessageIds()
-  return (gameStore.messages || [])
-    .filter((msg) => msg && (msg.role || msg.type) !== undefined)
-    .filter((msg) => !msg.superseded && (!msg.branchId || visibleIds.has(msg.id)))
-})
+const displayMessages = computed(() => projectExperienceReplies(gameStore))
 
 // E16-NOVEL: speaker label + drop-cap helpers. The speaker label
 // appears inline at the start of a run (Disco Elysium "skill voice"
@@ -170,8 +165,8 @@ const displayMessages = computed(() => {
 // gravity of a novel chapter opening.
 const isOpeningTurn = (index) => {
   if (index === 0) return true
-  const prev = displayMessages.value[index - 1]
-  const curr = displayMessages.value[index]
+  const prev = displayMessages.value[index - 1]?.message
+  const curr = displayMessages.value[index]?.message
   if (!prev || !curr) return true
   if (prev.type === 'scene') return true
   return (prev.role || prev.type) !== (curr.role || curr.type)
@@ -215,16 +210,10 @@ const cancelEdit = () => {
   editingIndex.value = -1
 }
 
-// R1b：切换回复版本 —— 在当前 user 消息后的所有候选分支间循环。
-const onSwitchCandidate = (index) => {
-  const branches = gameStore.candidateBranchesAfter(index)
-  const current = gameStore.activeBranchId
-  if (branches.length === 0) return
-  // 把当前分支也纳入循环（切回当前即从旧分支回到新分支）
-  if (current && !branches.includes(current)) branches.push(current)
-  const idx = branches.indexOf(current)
-  const next = branches[(idx + 1) % branches.length]
-  if (next && next !== current) gameStore.switchBranch(next)
+const onSwitchCandidate = (variants, step) => {
+  if (!variants || gameStore.isLoading) return
+  const branch = variants.branches[variants.index + step]
+  if (branch && branch !== gameStore.activeBranchId) gameStore.switchBranch(branch)
 }
 
 const saveEdit = (index) => {
@@ -260,7 +249,10 @@ const displayName = (msg) => {
   if (explicitName && !['assistant', 'user', 'system'].includes(explicitName.toLowerCase())) {
     return explicitName
   }
-  if (msg.role === 'user') return gameStore.playerCharacter?.name || '主角'
+  if (msg.role === 'user') {
+    const playerName = String(gameStore.playerCharacter?.name || '').trim()
+    return playerName && playerName.toLowerCase() !== 'user' ? playerName : '主角'
+  }
   if (msg.role === 'system' || msg.type === 'system') return '系统'
   const aiName = String(gameStore.aiCharacter?.name || '').trim()
   return aiName && !['assistant', 'ai'].includes(aiName.toLowerCase()) ? aiName : '旁白'
@@ -275,10 +267,10 @@ const messageBlocks = (msg) => {
   }]
 }
 
-const renderBlockContent = (msg, block) => {
+const renderBlockContent = (msg, block, index) => {
   return renderRPText(block?.text || '', {
     mechanismTrigger: msg?.mechanismTrigger || null,
-    inlineEvents: gameStore.inlineEvents.filter((event) => event.messageId === displayMessages.value.indexOf(msg))
+    inlineEvents: gameStore.inlineEvents.filter((event) => event.messageId === (typeof event.messageId === 'number' ? index : msg.id))
   })
 }
 

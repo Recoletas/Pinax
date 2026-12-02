@@ -21,6 +21,16 @@
         </label>
 
 
+        <template v-if="panel.mode.value === 'edit'">
+          <label class="project-info__field">
+            <span>{{ tr('作者长期意图') }}</span>
+            <textarea v-model.trim="form.authorIntent" :maxlength="WRITING_DIRECTION_LIMIT" rows="3" data-test="project-author-intent"></textarea>
+          </label>
+          <label class="project-info__field">
+            <span>{{ tr('当前创作重点') }}</span>
+            <textarea v-model.trim="form.currentFocus" :maxlength="WRITING_DIRECTION_LIMIT" rows="3" data-test="project-current-focus"></textarea>
+          </label>
+        </template>
         <label class="project-info__field">
           <span>{{ tr('世界书绑定') }}</span>
           <select v-model="form.worldbookId" :disabled="worldbookSelectLocked">
@@ -66,11 +76,13 @@
 
 <script setup>
 import { tr } from '../../i18n/index.js'
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import FolderBrowserModal from './FolderBrowserModal.vue'
 import { useProjectInfoPanel } from '../../composables/useProjectInfoPanel.js'
 import { useRouter } from 'vue-router'
 import { createWritingBookRecord, loadWritingBooks, saveWritingBooksDurable, updateWritingBook } from '../../services/writing/writingBooksRepository.js'
+import { normalizeWritingDirection, WRITING_DIRECTION_LIMIT } from '../../services/writing/projectWritingContext.js'
+import { withWritingBooksLock } from '../../services/storage/writingBooksLock.js'
 import { createImportedWritingBook } from '../../services/writing/writingManuscriptImport.js'
 import { getLocalMirrorSettings, setLocalMirrorSettings, listLocalProjects, pickFolderNative } from '../../services/localMirrorSettings.js'
 import { useWorldStore } from '../../stores/worldStore.js'
@@ -136,6 +148,7 @@ async function preload() {
     return
   }
   form.value = {
+    ...normalizeWritingDirection(current),
     title: current?.title || '',
     description: current?.description || '',
     manuscriptLanguage: current?.manuscriptLanguage || '',
@@ -158,9 +171,7 @@ watch(() => panel.isOpen.value, async (open) => {
   await preload()
   await nextTick()
   if (panel.mode.value !== 'attach') titleInput.value?.focus()
-})
-
-onMounted(() => { void preload() })
+}, { immediate: true })
 
 function buildBookPayload() {
   return {
@@ -268,18 +279,29 @@ async function confirm() {
   try {
     if (panel.mode.value === 'edit') {
       const current = panel.book.value
-      const updated = updateWritingBook(current.id, (draft) => {
-        draft.title = form.value.title
-        draft.description = form.value.description
-      })
+      const values = { ...form.value }
+      const direction = normalizeWritingDirection(values)
+      const baseline = normalizeWritingDirection(current)
+      let directionChangedElsewhere = false
+      const updated = await withWritingBooksLock(() => updateWritingBook(current.id, (draft) => {
+        const latest = normalizeWritingDirection(draft)
+        for (const field of ['authorIntent', 'currentFocus']) {
+          if (direction[field] === baseline[field]) continue
+          if (latest[field] !== baseline[field] && latest[field] !== direction[field]) {
+            directionChangedElsewhere = true
+            return false
+          }
+          draft[field] = direction[field]
+        }
+        draft.title = values.title
+        draft.description = values.description
+        if (values.manuscriptLanguage && values.manuscriptLanguage !== current.manuscriptLanguage) draft.manuscriptLanguage = values.manuscriptLanguage
+      }))
       if (!updated.ok) {
-        error.value = tr('保存失败：书稿不存在。')
+        error.value = tr(directionChangedElsewhere ? '创作方向已在其他窗口更新，请重新打开项目资料。' : '项目资料未能保存。')
         return
       }
-      if (form.value.manuscriptLanguage && form.value.manuscriptLanguage !== current.manuscriptLanguage) {
-        updateWritingBook(current.id, (draft) => { draft.manuscriptLanguage = form.value.manuscriptLanguage })
-      }
-      if (boundProject.value) {
+      if (boundProject.value && (values.title !== current.title || values.kind !== boundProject.value.kind)) {
         const updateResponse = await fetch('/api/localmirror/projects/update', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

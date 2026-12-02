@@ -35,7 +35,7 @@ function navigate(name) {
     </div>
     <div class="ws-topstrip__actions">
       <button v-if="sourcesEnabled" class="ws-topstrip__sources control-quiet" type="button" title="在旁边打开资料" @click="emit('open-sources')">资料</button>
-      <button class="ws-topstrip__codex-toggle control-quiet" type="button" aria-controls="experience-codex" :aria-expanded="codexOpen.toString()" @click="emit('open-codex', $event)">索引</button>
+      <button class="ws-topstrip__codex-toggle control-quiet" type="button" aria-controls="experience-codex" :aria-expanded="codexOpen.toString()" @click="emit('open-codex', $event)">现场</button>
       <button class="ws-more-trigger control-icon" data-transient-trigger="advisor-review" type="button" aria-label="更多体验设置" :aria-expanded="moreOpen.toString()" @click="moreOpen = !moreOpen">
         <WorkbenchIcon name="more" :size="18" />
       </button>
