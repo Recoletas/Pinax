@@ -20,12 +20,12 @@ jobs:
     permissions:
       contents: write
     env:
-      RELEASE_TAG: pinax0.0.1
+      RELEASE_TAG: pinax0.0.2
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: pinax0.0.1
+          ref: pinax0.0.2
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
@@ -51,27 +51,28 @@ jobs:
         shell: bash
         run: |
           mkdir -p release
-          mv out/pinax-win32-x64 release/Pinax-0.0.1
-          test -f release/Pinax-0.0.1/pinax.exe
-          test -f release/Pinax-0.0.1/resources/app.asar
-          test "$(head -c 2 release/Pinax-0.0.1/resources/app.asar.unpacked/node_modules/better-sqlite3/build/Release/better_sqlite3.node)" = MZ
+          mv out/pinax-win32-x64 release/Pinax-0.0.2
+          test -f release/Pinax-0.0.2/pinax.exe
+          test -f release/Pinax-0.0.2/resources/app.asar
+          test "$(head -c 2 release/Pinax-0.0.2/resources/app.asar.unpacked/node_modules/better-sqlite3/build/Release/better_sqlite3.node)" = MZ
           cd release
-          zip -qr Pinax-0.0.1-win32-x64.zip Pinax-0.0.1
-          unzip -tq Pinax-0.0.1-win32-x64.zip
-          sha256sum Pinax-0.0.1-win32-x64.zip > Pinax-0.0.1-win32-x64.zip.sha256
+          zip -qr Pinax-0.0.2-win32-x64.zip Pinax-0.0.2
+          unzip -tq Pinax-0.0.2-win32-x64.zip
+          sha256sum Pinax-0.0.2-win32-x64.zip > Pinax-0.0.2-win32-x64.zip.sha256
       - name: Publish GitHub Release
         if: steps.release.outputs.exists != 'true'
         shell: bash
         run: |
           cat > "$RUNNER_TEMP/pinax-release-notes.md" <<'EOF'
-          Pinax 的第一个 Windows x64 桌面版本。
+          Pinax 0.0.2 Windows x64 桌面版。
 
-          - 写作工作区包含章节目录、标签页、写作工具和段落整理。
-          - 迁移到项目目录的正文可从文件打开，并直接保存回同一文件。
-          - 设定工作区包含人物、相关事实、人物见闻与关系图。
+          - **桌面助手与本机/WSL 运行器**：支持自动检测本机与 WSL 中的 Codex（只读检索）与 Antigravity（审阅/自动修改与 ACP 会话恢复），支持 `/compact` 摘要压缩、选段引用与稿面行内差异采纳（`Ctrl+Z` 撤销）。
+          - **全局助手与工作台**：新增顶栏全局助手入口、原稿绑定与 SQLite v3 原子写入/崩溃恢复。
+          - **小说世界模型（`@pinax/core v0.46.0`）**：支持双轴正史账本、人物见闻、读者揭示、地图事件回溯与试写分支。
+          - **写作与体验增强**：支持「项目资料」长期创作方向与当前重点、本章相关伏笔上下文、运行日志检索溯源、MCP 逐条原句核对报告，以及体验页现场栏与同回合回复分支切换。
 
-          解压 ZIP 后运行 `pinax.exe`，可在启动页新建或打开本地项目。
+          解压 ZIP 后运行 `pinax.exe`，可在启动页新建或打开本地项目。配套规格说明书与用户手册见仓库 `docs/releases/pinax0.0.2/`。
           EOF
-          gh release create "$RELEASE_TAG" --verify-tag --title "Pinax 0.0.1" \
+          gh release create "$RELEASE_TAG" --verify-tag --title "Pinax 0.0.2" \
             --notes-file "$RUNNER_TEMP/pinax-release-notes.md" \
-            release/Pinax-0.0.1-win32-x64.zip release/Pinax-0.0.1-win32-x64.zip.sha256
+            release/Pinax-0.0.2-win32-x64.zip release/Pinax-0.0.2-win32-x64.zip.sha256
