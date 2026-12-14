@@ -27,6 +27,7 @@ export function useAuthoringBlockWorkflow({
   activeDocumentSourceRef,
   isEmptyDocument,
   getTargetContext,
+  getDocumentTarget,
   defaultTarget,
   targetScopeKey,
   referenceTargetKey,
@@ -77,12 +78,17 @@ export function useAuthoringBlockWorkflow({
   let recoveryWarningShown = false
   let lastStreamingSaveAt = 0
   const recoveryRevision = ref(0)
-  const recoverableDraft = computed(() => {
-    // Invalidate after writes as storage itself is not reactive.
+  // The caret identifies a paragraph, not the document that owns a draft.
+  const recovery = computed(() => {
     void recoveryRevision.value
     if (preview.value || composer.staleResult) return null
-    return readGeneratedDraft(defaultTarget())
+    const target = getDocumentTarget()
+    if (!target.projectId || !target.documentId) return null
+    try { return { draft: readGeneratedDraft(target) } }
+    catch (error) { return { error } }
   })
+  const recoverableDraft = computed(() => recovery.value?.draft ?? null)
+  const recoveryError = computed(() => recovery.value?.error)
 
   const recoveryTarget = () => preview.value?.candidate?.target || composer.staleResult?.target || composer.target
   watch([draftText, () => composer.staleResult?.text, () => composer.staleResult?.streaming], () => {
@@ -91,13 +97,15 @@ export function useAuthoringBlockWorkflow({
     if (composer.staleResult?.streaming && Date.now() - lastStreamingSaveAt < 1000) return
     lastStreamingSaveAt = Date.now()
     try { saveGeneratedDraft(recoveryTarget(), text); recoveryWarningShown = false; recoveryRevision.value += 1 }
-    catch {
-      if (!recoveryWarningShown) notify('草稿备份未能保存，请先复制文字。')
+    catch (error) {
+      if (!recoveryWarningShown) notify('推演草稿未能保存。' + error.message)
       recoveryWarningShown = true
     }
   }, { flush: 'sync' })
   function forgetRecovery(target = recoveryTarget()) {
-    try { clearGeneratedDraft(target); recoveryRevision.value += 1 } catch { /* Keep the extra recovery copy if storage is unavailable. */ }
+    if (!target) return
+    try { clearGeneratedDraft(target); recoveryRevision.value += 1 }
+    catch (error) { notify('推演草稿未能清除。' + error.message) }
   }
 
   const people = computed(() => {
@@ -231,7 +239,11 @@ export function useAuthoringBlockWorkflow({
     const frozenTarget = resolveTarget(target || {})
     if (!frozenTarget.unitId && !isEmptyDocument()) return false
     if (!preview.value && !composer.staleResult) {
-      const recovered = readGeneratedDraft(frozenTarget)
+      if (recoveryError.value) {
+        notify(recoveryError.value.message)
+        return false
+      }
+      const recovered = recoverableDraft.value
       if (recovered) composer.staleResult = { ...recovered, recovered: true, adoptable: false }
     }
     const retained = composer.staleResult
@@ -534,6 +546,7 @@ export function useAuthoringBlockWorkflow({
     preview,
     savedExploration,
     recoverableDraft,
+    recoveryError,
     draftText,
     originalText,
     previousText,

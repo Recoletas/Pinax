@@ -4,6 +4,43 @@
 
 - 2026-12-14（`feat/framework-optimization`）将 `WritingNotebookEditor.vue` 的行内联想、快捷键和实时 Markdown 装饰拆到 `inlineSuggestionExtension.js` 与 `liveMarkdownExtension.js`。组件保留联想锚点和菜单状态，任务高亮只遍历顶层写作单元。用实际事件验证重试、取消、按句采纳和切换方向。浏览器用例通过菜单开启自动联想，读取正文时排除文本块按钮，并核对有明确指令时直接生成一次正文。Node 22.22.3 隔离副本 `npm run verify:full` 退出码 0（30 文件、290 例，缺少 storyflow-kit 的桥和工具清单对照跳过）。原版与重构版 `JOURNEYS=deterministic npm run smoke:authoring-journeys` 均以 0 退出，覆盖空行菜单、合成输入法事件和草稿编辑、采纳及刷新恢复。使用模拟模型，未验证系统输入法或真实模型。
 
+- 2026-12-14 [框架优化四阶段](./plan/framework-optimization-next-wave-20261214.md)在 main 主工作区实施，执行前基线为 `b671a6e9` 及当时已有的未提交修改。相对开工快照，`src/`、`server/`、`shared/`、`electron/`、`scripts/` 的源码和脚本共净减 10,351 行。清理退役模块入口，拆分构思、双栏、介入和场景状态，按架构检查口径，写作页 10,195 → 5,975 行，世界书 3,009 → 1,218 行，正文编辑器 2,333 → 1,081 行。生产循环依赖 0，页面直连仓储与存储 18 → 16。
+  - 将 MCP、目录、知识检索、作品资料和设定条目切到现有 Node 内核。清除文件镜像、独立目录服务、客户端同步队列及对应测试。独立 Core 的 `refactor/worldbook-single-owner-20261214` 分支移除二次同步（`7ad3425`），统一设定简介的保存、索引及导出（`7c5aa06`）。宿主固定 0.51.1 包及来源校验信息。
+  - 组合验证。分步架构、定向 ESLint、Vitest、构建通过。`npm run verify:ci` exit 0，30 文件 / 288 用例，增量 lint 0 错误、4 警告，StoryAgent 36/36，写作、并发、540 章书架、分域存储、世界模型、助手日志和工作区备份通过。`smoke:mcp` 81 项、`mcp:conformance` 61 项、`data:conformance` 20/20、知识运行器 21 项通过。Core 94 例及消费端冒烟通过。Core 独立 lint 缺配置，使用宿主 ESLint 配置检查修改文件。
+  - 设定页作品选择器随书架通知同步书名。收尾检查覆盖改名、冲突、设定保存、配置重开和目录切章。记忆质量 15/15，账本、历史、资料、媒体冒烟通过。
+  - 隔离作品验证。桌面助手、世界书编辑与结算通过，核对项目资料冲突、设定落盘、文档刷新、跨段输入和撤销。修正打开章节直接推演时的定位、去掉时间筛选后的历法选择，以及跨块中文组合输入后的编辑状态。无头 Chromium 使用合成输入。未访问作者原稿、未替换 F 版、未调用付费模型。
+- 2026-12-14 精简 9 个单测文件、2 条桌面助手脚本和 1 个模拟运行器，共减少 5,425 行。移除 96 处读取源码的检查，合并重复的会话初始化。用实际路由、项目存储和编辑事务验证选书、冲突、重试、撤销及跨章隔离。`npm run verify:contract` 30 文件、289 例通过。修改文件的 ESLint、`git diff --check`、`desktop-assistant-context-smoke.mjs` 与 `desktop-kernel-assistant-smoke.mjs` 均退出 0。PDF 样例仍有字体和索引提示。
+- 2026-12-14 [桌面助手查证与章回结算](./plan/inkos-assistant-workflow-plan-20261203.md)已同步 Windows F 版开发环境。重复光标通知不再清空当前联想候选。前一阶段 `npm run verify:full` 通过，ESLint 有 5 条警告。Data Kernel 20 项、MCP 协议 61 项、世界书结算 109 项通过。桌面助手使用临时作品与模拟运行器，未调用真实模型。
+
+- 2026-12-13 主工作区及 Windows F 版开发环境已实施[桌面项目绑定与提交](./reference/data-kernel/api-and-lifecycle.md)。关闭、切书、读取失败不会把工作区写入改送浏览器。项目资料按文件提交，面板重开读取最新版本。设定按类型映射到实体、事件或概念，采用 Core 注入的条目写入接口。Windows 审阅工具经命名管道调用，WSL 经 Unix 域套接字转发。主进程与 5180 入口文件已核对，预加载脚本未变。
+- 2026-12-13 组合验证。Core 0.50.3（`7c191c2`）的 `npm test` 94 项及 `npm run smoke` 退出 0。主工程 `npm run verify:full` 30 文件、290 项，`npm run data:conformance` 20 项，`npm run mcp:conformance` 61 项，`npm run smoke:mcp` 144 项，`npm run smoke:desktop-kernel-assistant`、桌面存储、迁移、会话、上下文、写作并发和世界书编辑与结算均退出 0。缺少 Storyflow Kit，工具清单及两份桥接文件未比对。独立知识检索未安装，索引新鲜度与检索命中两项跳过。Windows 隔离项目验证了外部改名冲突、保留输入、重新读取保存、设定更新、损坏草稿与工具请求。工具运行器使用测试程序，未调用在线模型。
+
+- 2026-12-12 Windows F 版开发环境接入项目书架、导入、章内资料、四分区设定、媒体、跨书偏好与桌面助手。书架按登记键打开项目，移除只影响登记表。主进程、预加载和 5180 前端已更新并核验。隔离 Windows 作品验证了从旧项目切换、按目录区分作品、书架搜索和移除、切书前写盘、CRLF 与空行、片段历史、备份、设定编辑和 WSL 工具协议。协议测试用临时命令行程序，不调用在线模型。原稿及作者在用进程保留。 [接口与边界](./reference/data-kernel/api-and-lifecycle.md)
+- 2026-12-12 组合验证均退出 0。Core 0.50.1（`ec5d6ed`）通过 `npm test` 92 项和 `npm run smoke`。主工程 `npm run verify:full` 30 文件、290 项，`npm run data:conformance` 20 项，`npm run mcp:conformance` 61 项，`npm run smoke:mcp` 144 项通过，另有 2 项依赖独立知识内核的检查跳过。桌面存储、迁移、会话、上下文与 `npm run smoke:desktop-kernel-assistant` 通过。新格式内建 SQLite 搜索单独验收。
+
+- 2026-12-11 新格式正文进入 Windows F 盘桌面开发版，在该版 Electron 和独立测试作品内验证了标题、CRLF 正文写回、外部编辑冲突、恢复稿和快照。更新 F 版 5180 前端及 Windows 主进程／preload，作者使用中的进程和原稿保留。Kernel C1–C20、MCP 60 项和完整门禁 290 项通过。 [接口](./reference/data-kernel/api-and-lifecycle.md#桌面写作入口)
+
+- 2026-12-11 本机 MCP 接入 Data Kernel。新格式项目按稳定章节 ID 查询原稿，目录只匹配正式设定，问答沿用上下文预算，核对报告写入运行库。协议门禁 60 项通过，旧 MCP 烟测 144 项通过、2 项按原环境条件跳过，C1–C20 通过。 [接口](./reference/data-kernel/api-and-lifecycle.md#本机-mcp-入口)
+
+- 2026-12-11 Data Kernel Stage 2 接入 Electron IPC 与本机 Express，按项目身份隔离写入。C20 经正式 HTTP 路由与 IPC 处理器验证同一原稿的读写和版本冲突。验证包括 C1–C20、verify:full（30 文件／290 用例）、旧项目回归、真实 Express 挂载和隔离 Linux 打包应用的 preload／IPC 落盘。旧调用切换和旧服务删除仍待完成。 [接口](./reference/data-kernel/api-and-lifecycle.md#stage-2-宿主接口)
+
+- 2026-12-11 Data Kernel Stage 1 在主工作区接入 Core 0.50.0、原子文件命令和分离的索引／运行库。C1–C20 使用隔离项目验收，C20 在 Chromium 中验证新内核链路。应用入口切换、旧后端删除和现有页面存储迁移分别进入 Stage 2／3。 [规格](./reference/data-kernel/README.md)
+
+- 2026-12-04 助手上下文接入跨书偏好和无例句文风。新增助手内的最近重点编辑、对话确认和选词收录。会话压缩与动态作品方向分开。[实现与验收](./plan/assistant-personalization-and-context-plan-20261203.md)
+
+- 2026-12-04 公网升级到基于 `b671a6e9` 的当前工作区构建，固定 Core 0.49.2。启用 HTTPS 和自动续期，提供旧 HTTP 书库导出入口。部署前 `npm run verify:full` 退出码 0（30 文件、290 例），上线后 HTTPS 和助手 API 正常。[部署与恢复说明](./engineering/agent-runtime-deployment.md#_6-https-与用户数据迁移)
+
+- 2026-12-03 桌面助手权限与 Core 0.49.2 对齐。Codex 和 Antigravity 支持章节创建、改名、正文、大纲和设定提案，超范围修改可按次或按会话授权。[实现与验收](./plan/assistant-permission-and-capabilities-plan-20261203.md)
+
+- 2026-12-03 桌面 Codex 和 Antigravity 按作品对话复用原生会话，支持换模型、逐轮授权、停止后追问和 API 对话增量接续。章节核对和摘要单独运行。[协议与回归入口](./plan/desktop-harness-session-reuse-plan-20261203.md)
+
+- 2026-12-03 助手审稿可从本地重复词命中直接发起带位置的正文修复，改稿范围与高影响动作在采纳前核对。新增作品文风档案、会话压缩摘要约束及当轮审稿技法。[实现与验证](./plan/inkos-assistant-workflow-plan-20261203.md)
+
+- 2026-12-03 主工作区完成 InkOS 路线的写作与体验接入，固定 Core 0.48.0。修复新会话继承旧回合父节点、空白体验页缺少小说入口的问题。改稿回执样例由 5,951 字符缩至 207 字符。隔离浏览器验证配图缓存、候选回流、正式事实撤回和离线 HTML 播放；独立 Core 验证 30 回合物品守恒。详见[实施记录](./plan/inkos-remaining-roadmap-20261203.md)。
+
+- 写作上下文可按中文短名召回未回收伏笔。「章回结算」可让 AI 基于当前填写的章名和正文片段提出埋设、推进、回收建议，逐条显示原句。采纳前核对台账行并保存证据，拒绝直接移出待审列表。
+- MCP、桌面章节核对与编辑器模型校对共用原句证据校验。桌面报告按当前章节版本保存，编辑器显示略过的模型意见数量。
+
 - 交付 pinax0.0.2 软件规格与设计说明书及用户手册，提供 Word、PDF 和可编辑 UML。
 
 - 反重力聊天保存 ACP 会话 ID。切换对话、运行器退出或重启桌面时，优先恢复已保存的运行器会话。需要新建会话时使用有限的历史，手动压缩后使用新的摘要。

@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { resolveAppData } from '../../services/localMirrorService.js'
+import { userDirectory } from '../../services/dataKernel/projectAccess.mjs'
 import { resolveAskTask } from '../agentAsk.js'
 
 // 批次 3：专家 = 纯数据配置（任务类型 + 上下文选择 + 提问模板 + 字数上限）。
@@ -154,7 +154,7 @@ function readConfigFile(file) {
 
 /** 内置 + 应用数据目录 experts.json 的合并结果；文件缺失不创建、不写入。 */
 export function loadExperts({ appDataPath } = {}) {
-  const dir = appDataPath || resolveAppData()
+  const dir = appDataPath || userDirectory()
   const file = path.join(dir, EXPERT_FILE)
   const config = readConfigFile(file)
   const warnings = [...config.warnings]

@@ -1,4 +1,4 @@
-// NC06：结构化记忆提取任务存储（localStorage，有界；schema 演进只追加）。
+// NC06：结构化记忆提取任务存储（有界，按项目隔离）。
 // 任务语义：queued → running → completed | partial | no-fact | failed | cancelled | source-changed
 // 去重键 = scopeKey + fingerprint（来源 revision + 内容指纹）；429/超时可退避重试，
 // 401/403 不盲重试；刷新后遗留 running 任务在下一轮对账时标为中断（不假称自动续跑成功）。
@@ -17,30 +17,48 @@ export const EXTRACTION_JOB_LIMIT = 200
 export const EXTRACTION_MAX_ATTEMPTS = 3
 export const EXTRACTION_MAX_FORMAT_REPAIRS = 1
 import { STORAGE_KEYS } from '../../../composables/useStorage'
+import { workspacePort } from '../../storage/workspaceBinding.js'
+import { createKernelRuntimeRecord } from '../../storage/kernelRuntimeRecord.js'
 
 const STORAGE_KEY = STORAGE_KEYS.MEMORY_EXTRACTION_JOBS
+const jobsPort = workspacePort({
+  local: () => ({
+    read: () => JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'),
+    write(jobs) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(jobs))
+      return true
+    },
+    clear: () => localStorage.removeItem(STORAGE_KEY)
+  }),
+  kernel(owner) {
+    const record = createKernelRuntimeRecord(owner)
+    const id = 'extraction-jobs'
+    return {
+      projectId: owner.projectId,
+      read: () => record.read(id) ?? [],
+      write(jobs) {
+        if (jobs.some(job => job.projectId !== owner.projectId)) {
+          throw Object.assign(new Error('提取任务与当前作品不符。'), { code: 'PROJECT_CHANGED' })
+        }
+        return record.write(id, jobs)
+      },
+      clear() { record.read(id); record.write(id, []) }
+    }
+  }
+})
 
 function readJobs() {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
-    return Array.isArray(parsed) ? parsed : []
-  } catch {
-    return []
-  }
+  const rows = jobsPort().read()
+  if (!Array.isArray(rows)) throw Object.assign(new Error('提取任务记录格式无效。'), { code: 'INVALID_JSON' })
+  return rows
 }
 
 function writeJobs(jobs) {
-  const capped = jobs.slice(0, EXTRACTION_JOB_LIMIT)
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(capped))
-    return true
-  } catch {
-    return false
-  }
+  return jobsPort().write(jobs.slice(0, EXTRACTION_JOB_LIMIT))
 }
 
 export function resetExtractionJobsForTest() {
-  try { localStorage.removeItem(STORAGE_KEY) } catch { /* ignore */ }
+  jobsPort().clear()
 }
 
 export function listExtractionJobs(filter = {}) {
@@ -64,6 +82,7 @@ export function enqueueExtractionJob({
   text = '',
   maxBlocks = 8
 } = {}) {
+  if (jobsPort().projectId && projectId !== jobsPort().projectId) return { ok: false, reason: 'project-changed', job: null }
   const jobs = readJobs()
   const dedupeKey = `${projectId}:${fingerprint}:${sourceRevision}`
   const existing = jobs.find((job) => job.dedupeKey === dedupeKey)

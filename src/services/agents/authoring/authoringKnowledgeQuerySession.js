@@ -1,5 +1,7 @@
+import { readAuthorPreferences } from '../../writing/assistantPersonalization.js'
+import { isReferenceOnlyQuestion } from '../../writing/authorStyleProfile.js'
 import { buildProjectWritingContext, formatProjectWritingContext } from '../../writing/projectWritingContext.js'
-import { isForeshadowLedgerEntry } from '../../worldbook/settlementService.js'
+import { isChapterLedgerEntry, isForeshadowLedgerEntry } from '../../worldbook/settlementService.js'
 import { buildContextEnvelope, clipContextEnvelope } from '../agentContextEnvelope.js'
 import { createAuthoringKnowledgeEvidenceBridge } from '../../project/knowledgeReadModel/authoringEvidenceBridge.js'
 import {
@@ -238,7 +240,7 @@ function worldbookEvidence(projectId, worldbook) {
   const worldbookId = text(worldbook?.id)
   if (!worldbookId) return []
   return list(worldbook?.entries).flatMap((entry) => {
-    if (!belongsToProject(entry, projectId) || entry?.enabled === false || isForeshadowLedgerEntry(entry)) return []
+    if (!belongsToProject(entry, projectId) || entry?.enabled === false || isChapterLedgerEntry(entry) || isForeshadowLedgerEntry(entry)) return []
     const entryId = text(entry?.id)
     const name = text(entry?.name || entry?.keys?.[0])
     const content = text(entry?.content || entry?.description, 1200)
@@ -827,6 +829,7 @@ export function createAuthoringKnowledgeQuerySession({
     projectId: rawProjectId,
     queryIntent,
     question,
+    authorQuestion = question,
     target = null,
     liveSource = null,
     sceneProjection = null,
@@ -869,23 +872,28 @@ export function createAuthoringKnowledgeQuerySession({
     const retrievalScope = queryIntent === 'whole-book'
       ? 'whole-book'
       : (targetResult.target ? 'through-target' : 'project')
-    const scopedCatalog = catalogForRetrievalScope(
+    const evidenceOnly = isReferenceOnlyQuestion(text(authorQuestion, 1200))
+    const requiredRefs = [...new Set(list(requiredSourceRefs).map((item) => text(item, 240)).filter(Boolean))]
+    const eligible = catalogForRetrievalScope(
       catalogState.catalog,
       queryIntent,
       targetResult.target,
       catalogState.positionIndex,
       canonicalBook
     )
-    const projectWritingContext = buildProjectWritingContext({
+    // Keep explicitly requested comparisons possible. Unrequested plans and
+    // speculative drafts cannot compete with manuscript evidence in a lookup.
+    const scopedCatalog = evidenceOnly ? eligible.filter(({ normalized }) =>
+      !['outline', 'suggestion'].includes(normalized.authority) || requiredRefs.includes(normalized.sourceRef)) : eligible
+    const projectWritingContext = evidenceOnly ? null : buildProjectWritingContext({
       book: snapshot.book, worldbook: snapshot.worldbook,
       chapterId: targetResult.target?.chapterId || discussion.context?.chapterId || discussion.context?.documentId,
-      nearby: normalizedQuestion
+      nearby: normalizedQuestion, authorPreferences: readAuthorPreferences().map(row => row.content)
     })
     const writingContext = formatProjectWritingContext(projectWritingContext)
     const packEvidence = evidence => packProviderEvidence(evidence, writingContext.length)
     let rankedCandidates = []
     let shortlistedRefs = new Set()
-    const requiredRefs = [...new Set(list(requiredSourceRefs).map((item) => text(item, 240)).filter(Boolean))]
     const scopedByRef = new Map(scopedCatalog.map((item) => [item.normalized.sourceRef, item.normalized]))
     if (requiredRefs.some((sourceRef) => !scopedByRef.has(sourceRef))) {
       return Object.freeze({ ok: false, reason: 'knowledge-required-source-missing' })

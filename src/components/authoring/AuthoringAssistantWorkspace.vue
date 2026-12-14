@@ -53,7 +53,8 @@
           <small>{{ tr(authorityLabel(preview.authority)) }}</small>
           <h3>{{ preview.label }}</h3>
           <p v-if="preview.stale" class="authoring-assistant-workspace__stale" role="status">{{ tr('这条引用的来源已更新，打开原文后请核对。') }}</p>
-          <blockquote>{{ preview.excerpt }}</blockquote>
+          <blockquote v-if="passage">{{ passage.before }}<mark>{{ passage.match }}</mark>{{ passage.after }}</blockquote>
+          <blockquote v-else>{{ preview.excerpt }}</blockquote>
           <button type="button" class="authoring-assistant-workspace__open-original" @click="openOriginal"><WorkbenchIcon name="document" :size="16" />{{ tr('打开原文') }}<WorkbenchIcon name="arrow-right" :size="15" /></button>
         </div>
       </aside>
@@ -109,6 +110,12 @@ function updateDraft(value) {
   props.assistant.updateDraft(value)
 }
 
+const passage = computed(() => {
+  const { excerpt, excerptOffset, locator } = preview.value || {}
+  if (!Number.isInteger(excerptOffset) || !locator?.matchText) return null
+  return { before: excerpt.slice(0, excerptOffset), match: locator.matchText, after: excerpt.slice(excerptOffset + locator.matchText.length) }
+})
+
 function previewEvidence(evidence, trigger) {
   if (!evidence || evidence.projectId !== props.projectId) return
   const answers = state.value.messages.map((message) => message.answer).filter(Boolean)
@@ -141,7 +148,9 @@ function closePreview({ restoreFocus = true } = {}) {
 
 function openOriginal() {
   if (!preview.value || preview.value.projectId !== props.projectId) return
-  emit('open-evidence', preview.value)
+  const source = preview.value
+  if (source.locator?.kind === 'manuscript') closePreview({ restoreFocus: false })
+  emit('open-evidence', source)
 }
 
 defineExpose({ focusDraft: () => knowledgeRef.value?.focusDraft() })
@@ -163,6 +172,7 @@ watch(() => state.value.messages.length, (length) => {
 watch(() => state.value.messages, (messages) => {
   if (!preview.value) return
   const source = preview.value
+  if (messages.some(message => message.references?.some(ref => ref.sourceRef === source.sourceRef && ref.revision === source.revision))) return
   const answer = messages.map(message => message.answer).find(answer => answer?.evidence?.some(evidence => evidence.sourceRef === source.sourceRef && evidence.revision === source.revision))
   if (!answer) closePreview()
   else preview.value = { ...source, stale: Boolean(answer.staleSources?.some(evidence => evidence.sourceRef === source.sourceRef)) }
@@ -199,6 +209,7 @@ watch(() => state.value.messages, (messages) => {
 .authoring-assistant-workspace__preview-scroll > small { color: var(--text-secondary); font-size: 12px; }
 .authoring-assistant-workspace__preview-scroll h3 { margin: 8px 0 18px; font: 500 18px/1.5 var(--font-interface, var(--font-sans)); overflow-wrap: anywhere; }
 .authoring-assistant-workspace__preview-scroll blockquote { margin: 0; white-space: pre-wrap; font: 14px/1.85 var(--font-interface, var(--font-sans)); overflow-wrap: anywhere; }
+.authoring-assistant-workspace__preview-scroll mark { background: color-mix(in srgb, var(--accent) 17%, transparent); color: inherit; border-radius: 2px; }
 .authoring-assistant-workspace__preview-scroll .authoring-assistant-workspace__open-original { display: inline-flex; min-height: 36px; align-items: center; gap: 6px; margin-top: 24px; padding: 6px 0; border: 0; background: transparent; color: var(--accent); font: 14px/1.5 var(--font-interface, var(--font-sans)); cursor: pointer; }
 .authoring-assistant-workspace__stale { margin: 0 0 16px; color: var(--signal-warm); font-size: 13px; line-height: 1.6; }
 

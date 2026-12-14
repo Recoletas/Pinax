@@ -1,15 +1,16 @@
 <template>
   <div class="agent-tools">
-    <details ref="menuRef" @focusout="leave" @keydown.esc.stop="close">
+    <details ref="menuRef" @toggle="menuOpen = $event.currentTarget.open" @focusout="leave" @keydown.esc.stop="close">
       <summary :aria-label="tr('参考资料与写作技法')"><WorkbenchIcon name="sources" :size="15" /><span>{{ tr('参考与技法') }}</span></summary>
-      <div class="agent-tools__menu">
+      <div v-if="menuOpen" class="agent-tools__menu">
         <div class="agent-tools__tabs" aria-label="参考与技法分类"><button type="button" :aria-pressed="tab === 'references'" @click="tab = 'references'">{{ tr('参考资料') }}<small v-if="state.refs?.length">{{ state.refs.length }}</small></button><button type="button" :aria-pressed="tab === 'skills'" @click="tab = 'skills'">{{ tr('写作技法') }}<small v-if="state.skills?.length">{{ state.skills.length }}</small></button></div>
         <div class="agent-tools__list">
           <template v-if="tab === 'references'">
             <div class="agent-tools__search"><WorkbenchIcon name="search" :size="14" /><input v-model="query" type="search" :placeholder="tr('搜索正文与设定')" :aria-label="tr('搜索参考资料')" /></div>
             <button v-for="entry in candidates" :key="entry.type + ':' + entry.id" type="button" :aria-pressed="selected(entry)" :disabled="busy || (!selected(entry) && state.refs?.length >= 8)" @click="toggleReference(entry)"><WorkbenchIcon :name="referenceIcon(entry)" :size="16" /><span>{{ entry.title }}<small>{{ referenceType(entry) }}</small></span><WorkbenchIcon v-if="selected(entry)" name="check" :size="14" /></button>
             <button v-if="candidates.length < matchedCandidates.length" type="button" class="agent-tools__show-more" @click="showMore">{{ tr('显示更多') }}</button>
-            <p v-if="!candidates.length">{{ tr('当前没有匹配的参考') }}</p>
+            <p v-if="directory.error" role="alert">{{ directory.error }}</p>
+            <p v-else-if="!candidates.length">{{ tr('当前没有匹配的参考') }}</p>
           </template>
           <template v-else>
             <button v-for="skill in SKILL_PRESETS" :key="skill.id" type="button" :aria-pressed="state.skills?.some(s => s.id === skill.id)" :disabled="busy" @click="toggleSkill(skill)"><WorkbenchIcon name="document" :size="16" /><span>{{ tr(skill.label) }}<small>{{ skillHint(skill.id) }}</small></span><WorkbenchIcon v-if="state.skills?.some(s => s.id === skill.id)" name="check" :size="14" /></button>
@@ -19,7 +20,6 @@
       </div>
     </details>
     <button v-if="state.taskId" type="button" :disabled="busy || state.adoptionBusy" :title="tr('开始空白对话，旧消息保留在对话列表中')" @click="assistant.newAgentTask()">{{ tr('重新开始') }}</button>
-    <button v-for="reference in (state.refs || []).filter(ref => ref.type !== 'selection')" :key="reference.type + ':' + reference.id" type="button" class="agent-tools__reference" :disabled="busy" :aria-label="tr('移除参考 {title}', { title: reference.title })" :title="reference.title" @click="assistant.setAgentReferences(state.refs.filter(ref => !(ref.id === reference.id && ref.type === reference.type)))"><span>{{ reference.title }}</span><WorkbenchIcon name="close" :size="12" /></button>
     <button v-for="skill in state.skills || []" :key="skill.id" type="button" class="agent-tools__reference" :disabled="busy" :aria-label="tr('移除技法') + ' ' + tr(skill.label)" @click="assistant.setAgentSkills(state.skills.filter(item => item.id !== skill.id))"><span>{{ tr(skill.label) }}</span><WorkbenchIcon name="close" :size="12" /></button>
   </div>
 </template>
@@ -35,10 +35,11 @@ const query = ref('')
 const tab = ref('references')
 const visibleLimit = ref(12)
 watch(query, () => { visibleLimit.value = 12 })
-const referenceType = entry => tr(({ chapter: '章节', entry: '设定', source: '资料', worldbook: '设定' })[entry.type] || '参考')
-const referenceIcon = entry => entry.type === 'chapter' ? 'chapter' : entry.type === 'source' ? 'source-file' : 'setting-file'
+const referenceType = entry => tr(({ chapter: '章节', entry: '设定', source: '资料', document: '资料', worldbook: '设定' })[entry.type] || '参考')
+const referenceIcon = entry => entry.type === 'chapter' ? 'chapter' : ['document', 'source'].includes(entry.type) ? 'source-file' : 'setting-file'
 const skillHint = id => tr(SKILL_PRESETS.find(skill => skill.id === id)?.description || '用于本轮写作')
 const menuRef = ref(null)
+const menuOpen = ref(false)
 // A label/padding press can temporarily blur to null before the click lands.
 // Keep its details subtree visible until the pointer action completes.
 function leave(event) { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false }
@@ -47,10 +48,13 @@ onMounted(() => document.addEventListener('pointerdown', closeOutside))
 onBeforeUnmount(() => document.removeEventListener('pointerdown', closeOutside))
 watch(() => props.projectId, () => { query.value = ''; visibleLimit.value = 12; if (menuRef.value) menuRef.value.open = false })
 const state = computed(() => unref(props.assistant.agentState) || {})
+const directory = computed(() => {
+  if (!menuOpen.value || !props.projectId || tab.value !== 'references') return {}
+  try { return props.assistant.agentContext() }
+  catch (error) { return { error: error.message } }
+})
 const matchedCandidates = computed(() => {
-  // Consume projectId so the catalogue refreshes when the same component changes books.
-  if (!props.projectId) return []
-  const context = props.assistant.agentContext()
+  const context = directory.value
   const search = query.value.trim().toLowerCase()
   return [...(context.worldEntries || []), ...(context.chapterEntries || []), ...(context.sourceEntries || [])].sort((a, b) => Number(selected(b)) - Number(selected(a))).filter(entry => !search || [entry.title, ...(entry.aliases || [])].some(value => String(value || '').toLowerCase().includes(search)))
 })

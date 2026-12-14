@@ -2,6 +2,8 @@ import { nextTick, onMounted, onScopeDispose, unref, watch } from 'vue'
 import { openOrFocusWorkspaceTab } from '../services/workspace/workspaceRouteAdapter.js'
 import { recordWorkspaceRecentLocation } from '../services/workspace/workspaceRecentHistory.js'
 import { getNodePlainText } from '../services/writing/writingDocumentSchema.js'
+import { manuscriptSelection, titleSelection } from '../services/writing/manuscriptSelection.js'
+import { desktopManuscript } from '../services/writing/desktopProjectBridge.js'
 import { getExplorationDocument } from '../services/writing/authoringDocumentRepository.js'
 import { useComposableWorkspace } from './useComposableWorkspace.js'
 
@@ -10,9 +12,7 @@ const SETTINGS_ROUTES = Object.freeze({
   settings: 'settings-structured',
   map: 'settings-world-map',
   entries: 'settings-worldbook-advanced',
-  materials: 'materials',
-  canvas: 'prose-essay',
-  comics: 'comics'
+  materials: 'materials'
 })
 
 export function authoringTabKey(bookId) {
@@ -35,6 +35,7 @@ export function useAuthoringWorkspaceNavigation({
   chapters,
   selectedBookId,
   selectedChapterId,
+  chapterTitleInput,
   selectedWorldbookId,
   activeWritingUnitId,
   writingDocument,
@@ -106,12 +107,35 @@ export function useAuthoringWorkspaceNavigation({
     if (disposed || text(selectedValue(selectedBookId)) !== resource.bookId) return false
     if (resource.type === 'exploration') return text(selectedValue(activeDocument)?.id) === resource.id
     if (selectedValue(activeDocument) || text(selectedValue(selectedChapterId)) !== resource.id) return false
-    if (resource.nodeId && resource.matchText) {
-      const nodes = selectedValue(writingDocument)?.content?.flatMap(unit => unit.content || []) || []
-      const node = nodes.find(item => item.attrs?.nodeId === resource.nodeId)
-      const content = getNodePlainText(node)
-      if (!node || content.slice(resource.start, resource.end) !== resource.matchText) { notify?.('这处正文已变化，请返回设定重新定位。'); return false }
-      return selectedValue(notebookEditorRef)?.selectNodeRange?.(resource.nodeId, resource.start, resource.nodeId, resource.end) ?? false
+    // The chapter is open even if the referenced passage has since changed.
+    if (resource.matchText && (resource.contentHash || resource.nodeId)) {
+      const document = selectedValue(writingDocument)
+      let selection
+      if (resource.nodeId) {
+        const node = document?.content?.flatMap(unit => unit.content || []).find(item => item.attrs?.nodeId === resource.nodeId)
+        if (node && getNodePlainText(node).slice(resource.start, resource.end) === resource.matchText) {
+          selection = [resource.nodeId, resource.start, resource.nodeId, resource.end]
+        }
+      } else {
+        const chapter = selectedValue(chapters).find(row => text(row.id) === resource.id)
+        // The tab might already be open. Check the bound file even when
+        // navigation did not trigger another chapter load.
+        const file = desktopManuscript({ action: 'read', bookId: resource.bookId, chapterId: resource.id })
+        const title = selectedValue(chapterTitleInput)
+        const range = titleSelection(chapter, resource, file?.contentHash, title?.value)
+        if (range && !title.disabled) {
+          title.focus({ preventScroll: true })
+          title.setSelectionRange(...range)
+          title.scrollIntoView({ block: 'nearest' })
+          return true
+        }
+        selection = manuscriptSelection(document, chapter, resource, file?.contentHash)
+      }
+      if (!selection) return { notice: '已打开章节。原文已变化，无法定位这条引用。' }
+      if (!selectedValue(notebookEditorRef)?.selectNodeRange?.(...selection, true)) {
+        return { notice: '已打开章节，未能选中引用的原句。' }
+      }
+      return true
     }
     const previous = chapterPositions.get(resource.id)
     if (previous && text(previous.documentRevision) === text(getDocumentRevision?.())) {

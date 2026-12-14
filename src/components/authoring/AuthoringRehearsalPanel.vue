@@ -379,7 +379,7 @@ function paragraphs(text) { return String(text || '').split(/\n\s*\n/).filter(Bo
           </div>
         </template>
         <p v-else-if="!stale" class="rehearsal-limit">{{ tr('已完成四步推演。可以写成正文，或从前面的步骤重新推演。') }}</p>
-        <p v-if="stale && !retainedText" class="rehearsal-stale" role="status">{{ tr('正文或参考已变化：这条路仍可回看和留作构思，需要重新确定起点才能继续。') }}</p>
+        <p v-if="stale && !retainedText" class="rehearsal-stale" role="status">{{ tr('基于旧设定或旧稿。重新确定起点后可继续推演。') }}</p>
         <details v-if="otherRoutes.length || steps.length" class="rehearsal-route-library" @toggle="onRoutesToggle">
           <summary>{{ tr('其他结果') }}<span v-if="otherRoutes.length">{{ otherRoutes.length }}</span><WorkbenchIcon name="chevron-down" :size="14" /></summary>
           <div class="rehearsal-routes" :aria-label="tr('其他推演结果')">

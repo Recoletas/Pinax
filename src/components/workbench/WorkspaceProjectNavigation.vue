@@ -8,10 +8,8 @@ import { loadWritingBooks, subscribeWritingBooks } from '../../services/writing/
 import { useWorkspaceTabsStore } from '../../stores/workspaceTabsStore.js'
 import WorkbenchIcon from './WorkbenchIcon.vue'
 import { useComposableWorkspace } from '../../composables/useComposableWorkspace.js'
-import { workspaceExtensions } from '../../services/workspace/workspaceExtensions.js'
 
 const contentWorkspace = useComposableWorkspace()
-const extensionRegistry = contentWorkspace?.extensions || workspaceExtensions
 
 const props = defineProps({
   bookId: { type: String, default: '' },
@@ -42,8 +40,8 @@ const moreOpen = ref(false)
 
 const routes = Object.freeze({
   writing: 'authoring', assistant: 'authoring', settings: 'settings-structured',
-  sources: 'settings-sources', materials: 'materials', map: 'settings-world-map',
-  comics: 'comics', canvas: 'prose-essay', entries: 'settings-worldbook-advanced', experience: 'experience', online: 'online-experience'
+  sources: 'settings-sources', map: 'settings-world-map',
+  entries: 'settings-worldbook-advanced', experience: 'experience', online: 'online-experience'
 })
 const mainSurfaces = Object.freeze([
   { key: 'writing', label: '正文', icon: 'writing' },
@@ -51,16 +49,13 @@ const mainSurfaces = Object.freeze([
   { key: 'settings', label: '设定', icon: 'worldbook' },
   { key: 'sources', label: '资料', icon: 'sources' }
 ])
-const extraSurfaceDefinitions = Object.freeze([
+const extraSurfaces = Object.freeze([
   { key: 'map', label: '地图', icon: 'map' },
-  { key: 'comics', label: '漫画', icon: 'comics' },
-  { key: 'canvas', label: '视频', icon: 'film' },
   { key: 'entries', label: '条目', icon: 'list' },
   { key: 'experience', label: '跑团', icon: 'adventure' },
   { key: 'online', label: '联机', icon: 'users' }
 ])
-const extraSurfaces = computed(() => extraSurfaceDefinitions.filter(item => !({ comics: 'pinax.comics', canvas: 'pinax.director', materials: 'pinax.materials' })[item.key] || extensionRegistry.enabled(({ comics: 'pinax.comics', canvas: 'pinax.director', materials: 'pinax.materials' })[item.key])))
-const currentExtra = computed(() => extraSurfaces.value.find(surface => surface.key === currentSurface.value))
+const currentExtra = computed(() => extraSurfaces.find(surface => surface.key === currentSurface.value))
 function closeMore(restoreFocus = false) {
   if (!moreMenuRef.value?.open) return
   moreMenuRef.value.open = false
@@ -211,7 +206,7 @@ watch(currentSurface, () => closeMore())
         <WorkbenchIcon :name="surface.icon" :size="17" /><span>{{ surface.key === 'writing' ? writingLabel : tr(surface.label) }}</span>
       </button>
       <details ref="moreMenuRef" class="workspace-project-nav__more" @toggle="moreOpen = $event.target.open" @keydown.esc.stop.prevent="closeMore(true)">
-        <summary ref="moreTriggerRef" :class="{ 'is-current': currentExtra }" :aria-expanded="moreOpen" :aria-label="tr('更多作品工具')" :title="tr('灵感、地图、漫画与视频')"><WorkbenchIcon :name="currentExtra?.icon || 'more'" :size="17" /><span>{{ tr(currentExtra?.label || '更多工具') }}</span><WorkbenchIcon name="chevron-down" :size="13" /></summary>
+        <summary ref="moreTriggerRef" :class="{ 'is-current': currentExtra }" :aria-expanded="moreOpen" :aria-label="tr('更多作品工具')" :title="tr('地图、条目、跑团与联机')"><WorkbenchIcon :name="currentExtra?.icon || 'more'" :size="17" /><span>{{ tr(currentExtra?.label || '更多工具') }}</span><WorkbenchIcon name="chevron-down" :size="13" /></summary>
         <div class="workspace-project-nav__more-list">
           <button v-for="surface in extraSurfaces" :key="surface.key" type="button" :data-project-surface="surface.key" :class="{ 'is-current': currentSurface === surface.key }" :aria-current="currentSurface === surface.key ? 'page' : null" :disabled="isDisabled(surface.key)" :title="surfaceTitle(surface.key, surface.label)" @click="selectSurface(surface.key)"><WorkbenchIcon :name="surface.icon" :size="17" /><span>{{ tr(surface.label) }}</span></button>
         </div>

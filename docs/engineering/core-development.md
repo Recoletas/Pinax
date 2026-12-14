@@ -39,6 +39,6 @@ npm run core:update -- /path/to/pinax-core
 
 ## 当前范围
 
-Web 与 Pinix 都提供 `core:dev`、`core:restore`、`core:status`、`core:update`，使用同一份工具逻辑。本仓库的小说世界模型使用 Core 0.45.0，仍用仓库内固定 tarball 分发；私有 npm registry 尚未配置。本轮不更新 Next，也不自动推送、发布或部署。
+Web 与 Pinix 共用 `core:dev`、`core:restore`、`core:status`、`core:update`。本仓库和 Windows F 版开发环境固定使用 Core 0.50.3（`7c191c2`）。源码提交、安装包和完整性校验见 `vendor/core/pinax-core-0.50.3.provenance.json`。各端独立选择升级时间。
 
 `npm run core:workflow:smoke` 使用临时 Core 仓库和两个临时宿主验证开发连接、Vite 读取、固定版本隔离、恢复、更新与 npm ci，不碰真实稿件或用户服务。

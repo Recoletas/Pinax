@@ -1,46 +1,82 @@
-/* global require, __dirname, process */
-// This standalone stdio server is staged beside the active session's context.
+/* global require, process */
+const stateDir = process.env.PINAX_REVIEW_STATE_DIR
+if (!stateDir) throw new Error('缺少会话资料目录')
 // Book chapter IDs come from the active book’s desktop bindings.
 const fs = require('node:fs')
-const { createHash } = require('node:crypto')
+const { createHash, randomUUID } = require('node:crypto')
 const path = require('node:path')
 const readline = require('node:readline')
-const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
-const tools = [
-  { annotations, name: 'search_chapters', description: '检索本书已绑定的原稿。terms 可同时比较多个原词，返回出现次数、章名、行号和引文；省略 terms 则返回章节目录及 ID。默认全书，scope=previous 仅查前文，previousCount 限定前几章。',
-    inputSchema: { type: 'object', properties: { terms: { type: 'array', maxItems: 6, items: { type: 'string', minLength: 1, maxLength: 80 } },
-      scope: { type: 'string', enum: ['book', 'previous'] }, previousCount: { type: 'integer', minimum: 1 }, offset: { type: 'integer', minimum: 0, description: '目录或每个检索词的命中行分页，从 0 开始，用 nextOffset 继续' } } } },
-  { annotations, name: 'read_chapter', description: '默认读当前章。around 可填短词或原句；多处命中返回带行号的片段。保留 around 并传 nextOffset 可翻候选；选中片段后去掉 around，用 readOffset 读附近正文。跨章传 chapterId。',
-    inputSchema: { type: 'object', properties: { around: { type: 'string' }, chapterId: { type: 'string' }, offset: { type: 'integer', minimum: 0 } } } },
-  { annotations, name: 'find_settings', description: '按关键词查找本书设定并返回来源和匹配片段', inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } }
-]
-const editTool = {
-  name: 'submit_chapter_edits',
-  description: '提交本轮章节正文修改。先读原文。before 必须逐字匹配原文；有多处相同时传 read_chapter 返回的命中 offset，after 为空表示删除。将同一轮修改合并提交。成功仅表示已交给 Pinax 处理。',
-  annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
-  inputSchema: { type: 'object', additionalProperties: false, required: ['changes'], properties: {
-    changes: { type: 'array', minItems: 1, maxItems: 20, items: {
-      type: 'object', additionalProperties: false, required: ['chapterId', 'before', 'after'], properties: {
-        chapterId: { type: 'string' }, offset: { type: 'integer', minimum: 0 }, before: { type: 'string', minLength: 1, maxLength: 8000 },
-        after: { type: 'string', maxLength: 12000 }
-      }
-    } }
-  } }
+const textHash = text => createHash('sha256').update(text).digest('hex')
+const prose = text => text.replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n')
+const currentChapter = () => JSON.parse(fs.readFileSync(path.join(stateDir, 'chapter.json'), 'utf8'))
+let chapterTitle, pageOffset, requestTool
+let catalog
+function saveProposal(grant, changes) {
+  const file = path.join(stateDir, 'edit-proposal.json')
+  let prior = []
+  if (fs.existsSync(file)) {
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'))
+    if (saved.turnId === grant.turnId) prior = saved.changes
+  }
+  for (const change of changes) {
+    const index = prior.findIndex(row => row.kind === change.kind && row.targetId === change.targetId &&
+      row.field === change.field && row.before === change.before && row.source?.offset === change.source?.offset)
+    if (index < 0) prior.push(change)
+    else prior[index] = change
+  }
+  if (prior.length > 20) throw new Error('每轮最多二十处修改')
+  fs.writeFileSync(file + '.next', JSON.stringify({ turnId: grant.turnId, changes: prior }), { mode: 0o600 })
+  fs.renameSync(file + '.next', file)
+  return { submitted: changes.length, saved: false }
 }
-function submitChapterEdits({ changes } = {}) {
-  let grant
-  try { grant = JSON.parse(fs.readFileSync(path.join(__dirname, 'edit-grant.json'), 'utf8')) }
+function structuredEdits(name, args) {
+  const grant = readGrant()
+  const { chapters } = bookIndex()
+  const titleValid = title => typeof title === 'string' && title.trim() && title.length <= 120 && !/[\r\n]/u.test(title)
+  let changes
+  if (name === 'create_chapter' || name === 'rename_chapter') {
+    if (!titleValid(args.title)) throw new Error('请提供有效的章名')
+    const create = name === 'create_chapter'
+    const chapter = chapters.find(row => row.id === args.chapterId)
+    if (create && args.afterChapterId && !chapters.some(row => row.id === args.afterChapterId)) throw new Error('本书没有该插入位置')
+    if (!create && !chapter) throw new Error('本书没有该章')
+    changes = [{ kind: 'chapter', targetId: create ? randomUUID() : chapter.id, operation: create ? 'create' : 'replace',
+      field: create ? 'content' : 'title', before: create ? '' : chapter.title,
+      after: create ? args.content : args.title, title: args.title, reason: args.reason || args.title,
+      ...(create && args.afterChapterId ? { afterChapterId: args.afterChapterId } : {}) }]
+  } else {
+    const kind = name === 'submit_outline_edits' ? 'outline' : 'worldbook'
+    if (!Array.isArray(args.changes) || !args.changes.length || args.changes.length > 20) throw new Error('需要一至二十处修改')
+    changes = args.changes.map(row => {
+      if (!['replace', 'create'].includes(row.operation) || (row.operation === 'create' && !titleValid(row.title))) throw new Error('修改操作或标题无效')
+      if (kind === 'worldbook' && row.operation === 'create' && !catalog.entryTypes.includes(row.entryType)) {
+        throw new Error('新建设定必须提供有效的 entryType。')
+      }
+      return { kind, operation: row.operation, targetId: row.operation === 'create' ? randomUUID() : row.targetId,
+        field: row.field, before: row.before || '', after: row.after, reason: row.reason || '作者请求修改', title: row.title, entryType: row.entryType }
+    })
+  }
+  if (changes.some(row => typeof row.after !== 'string' || !row.after.trim() || row.after.length > 100000)) throw new Error('请提供有效的修改内容')
+  return saveProposal(grant, changes)
+}
+function readGrant() {
+  try { return JSON.parse(fs.readFileSync(path.join(stateDir, 'edit-grant.json'), 'utf8')) }
   catch { throw new Error('本轮没有正文修改权限') }
+}
+async function submitChapterEdits({ changes } = {}) {
+  const grant = readGrant()
   if (!Array.isArray(changes) || changes.length < 1 || changes.length > 20) throw new Error('请提交一至二十处正文修改')
-  const { root, chapters } = bookIndex()
+  const book = bookIndex()
+  const { chapters } = book
   const chapterSources = new Map()
-  const edits = changes.map(({ chapterId, before, after, offset: requestedOffset } = {}) => {
-    if (!grant.chapterIds.includes(chapterId)) throw new Error('目标章节超出本轮修改权限')
+  const edits = []
+  for (const { chapterId, before, after, offset: requestedOffset } of changes) {
+    if (!(grant.bookChapterIds || grant.chapterIds).includes(chapterId)) throw new Error('目标章节超出本轮修改权限')
     if (typeof before !== 'string' || !before.trim() || before.length > 8000 ||
         typeof after !== 'string' || after.length > 12000 || after === before) throw new Error('请提供有效的原文和替换文字')
     if (!chapterSources.has(chapterId)) {
-      const text = chapterFile(root, chapters.find(item => item.id === chapterId))
-      chapterSources.set(chapterId, { text, hash: createHash('sha256').update(text).digest('hex') })
+      const text = await chapterFile(book, chapters.find(item => item.id === chapterId))
+      chapterSources.set(chapterId, { text, hash: textHash(text) })
     }
     const { text, hash } = chapterSources.get(chapterId)
     const offset = requestedOffset == null ? text.indexOf(before) : pageOffset(requestedOffset)
@@ -52,97 +88,47 @@ function submitChapterEdits({ changes } = {}) {
       const matches = locatePassage(text, before, 0, true).matches
       throw new Error(`章节 ${chapterId} 有多处相同文字，请按上下文选一个 offset 重试：${JSON.stringify(matches)}`)
     }
-    return { offset, change: { kind: 'chapter', targetId: chapterId, field: 'content', operation: after ? 'replace' : 'delete', before, after,
+    edits.push({ offset, change: { kind: 'chapter', targetId: chapterId, field: 'content', operation: after ? 'replace' : 'delete', before, after,
       source: { hash, offset, unique, prefix: text.slice(Math.max(0, offset - 96), offset), suffix: text.slice(offset + before.length, offset + before.length + 96) },
-      reason: '作者通过 Antigravity 请求修改正文' } }
-  })
+      reason: '作者请求修改正文' } })
+  }
   const ordered = edits.slice().sort((a, b) => a.change.targetId.localeCompare(b.change.targetId) || a.offset - b.offset)
   if (ordered.some((edit, index) => {
     const previous = ordered[index - 1]
     return previous?.change.targetId === edit.change.targetId && previous.offset + previous.change.before.length > edit.offset
   })) throw new Error('同一章节的修改范围不能重叠')
-  fs.writeFileSync(path.join(__dirname, 'edit-proposal.json'), JSON.stringify({ turnId: grant.turnId, changes: edits.map(edit => edit.change) }), { mode: 0o600 })
-  return { submitted: edits.length, saved: false }
+  if (readGrant().turnId !== grant.turnId) throw new Error('修改权限已过期。')
+  return saveProposal(grant, edits.map(edit => edit.change))
 }
 function search(settings, query) {
   if (typeof query !== 'string' || !query.trim()) throw new Error('需要查询关键词')
-  const hits = []
+  const term = query.trim()
+  const exact = [], names = [], mentions = []
   for (const entry of settings) {
-    const index = entry.content.indexOf(query)
-    if (index < 0 && !entry.name.includes(query)) continue
+    const alias = entry.aliases?.find(value => value === term) || entry.aliases?.find(value => value.includes(term))
+    const index = entry.content.indexOf(term)
+    if (index < 0 && !alias && !entry.name.includes(term)) continue
+    const group = entry.name === term || alias === term ? exact : alias || entry.name.includes(term) ? names : mentions
+    if (group.length >= 16) continue
     const start = Math.max(0, index - 180)
-    hits.push({ name: entry.name, excerpt: entry.content.slice(start, start + 1500) })
-    if (hits.length === 16) break
+    group.push({ ...(entry.id ? { id: entry.id, kind: entry.kind } : {}), name: entry.name,
+      ...(alias ? { matchedAlias: alias } : {}), excerpt: entry.content.slice(start, start + 1500) })
   }
-  return hits
+  return [...exact, ...names, ...mentions].slice(0, 16)
+}
+// The stdio worker may run in WSL while its only project owner runs on Windows.
+// The host resolves every manuscript ID against the active book. The worker
+// receives no book root and holds no separate copy of previously read chapters.
+function hostRequest(book, action, input) {
+  if (!book.turnId || !book.address) throw new Error('本轮查阅已结束。')
+  return requestTool(book.address, { turnId: book.turnId, action, input })
 }
 function bookIndex() {
-  return JSON.parse(fs.readFileSync(path.join(__dirname, 'book.json'), 'utf8'))
+  return JSON.parse(fs.readFileSync(path.join(stateDir, 'book.json'), 'utf8'))
 }
-function chapterFile(root, chapter) {
+function chapterFile(book, chapter, around) {
   if (!chapter?.file) throw new Error('章节没有绑定原稿文件')
-  const base = fs.realpathSync(root)
-  const file = path.resolve(base, chapter.file)
-  const rel = path.relative(base, file)
-  if (!rel || rel.startsWith('..' + path.sep) || rel === '..' || path.isAbsolute(rel) ||
-      path.relative(file, fs.realpathSync(file)) !== '') throw new Error('原稿绑定路径已变化')
-  return fs.readFileSync(file, 'utf8').replace(/^\uFEFF/u, '').replace(/\r\n?/g, '\n')
-}
-function chapterTitle(chapter, text) {
-  const line = text.split('\n', 1)[0].trim()
-  return /^第[^\s]{1,12}[章节回]/u.test(line) && line.length <= 100 ? line : chapter.title
-}
-function searchChapters(args) {
-  const { root, chapters, currentId } = bookIndex()
-  const earlier = args.scope === 'previous' || args.previousCount != null
-  const currentIndex = chapters.findIndex(chapter => chapter.id === currentId)
-  if (currentIndex < 0) throw new Error('当前章节不在本书目录内')
-  let scope = earlier ? chapters.slice(0, currentIndex) : chapters
-  if (args.previousCount != null) scope = scope.slice(-positiveInt(args.previousCount))
-  const values = args.terms ?? []
-  if (!Array.isArray(values) || values.length > 6 || values.some(q => typeof q !== 'string' || !q.trim() || q.length > 80)) throw new Error('terms 需要一至六个有效原词，或留空列出章节')
-  const terms = [...new Set(values.map(q => q.trim()))]
-  const offset = pageOffset(args.offset)
-  if (!terms.length) {
-    const page = scope.slice(offset, offset + 30).map(chapter => {
-      try { return { ...chapter, title: chapterTitle(chapter, chapterFile(root, chapter)) } }
-      catch { return { ...chapter, unreadable: true } }
-    })
-    return { chapterCount: scope.length, chapters: page, nextOffset: offset + 30 < scope.length ? offset + 30 : null }
-  }
-  const results = terms.map(term => ({ term, count: 0, matchedLines: 0, excerpts: [] }))
-  const unreadable = []
-  for (const chapter of scope) {
-    let text
-    try { text = chapterFile(root, chapter) }
-    catch { unreadable.push(chapter.id); continue }
-    const title = chapterTitle(chapter, text)
-    const lines = text.split('\n')
-    let lineStart = 0
-    for (const [i, line] of lines.entries()) {
-      for (const result of results) {
-        let found = line.indexOf(result.term)
-        if (found < 0) continue
-        if (result.matchedLines++ >= offset && result.excerpts.length < 5) result.excerpts.push({ chapterId: chapter.id, title, file: chapter.file, line: i + 1, offset: lineStart + found,
-          text: line.slice(Math.max(0, found - 65), found + result.term.length + 75).trim() })
-        while (found >= 0) {
-          result.count++
-          found = line.indexOf(result.term, found + result.term.length)
-        }
-      }
-      lineStart += line.length + 1
-    }
-  }
-  for (const result of results) result.nextOffset = offset + 5 < result.matchedLines ? offset + 5 : null
-  return { chapterCount: scope.length, searched: scope.length - unreadable.length, unreadable, results }
-}
-function positiveInt(value) {
-  if (!Number.isSafeInteger(value) || value < 1) throw new Error('章节数须为正整数')
-  return value
-}
-function pageOffset(value = 0) {
-  if (!Number.isSafeInteger(value) || value < 0) throw new Error('offset 须为非负整数')
-  return value
+  return hostRequest(book, 'chapter', { chapterId: chapter.id, around })
 }
 function chapterPage(text, offset) {
   return { text: text.slice(offset, offset + 1800), nextOffset: offset + 1800 < text.length ? offset + 1800 : null }
@@ -173,54 +159,97 @@ function locatePassage(text, around, offset, includeLocation = false) {
   return { found: matchCount > 0, ambiguous: matchCount > 1, matchCount, matches, nextOffset,
     ...(matchCount === 0 ? { hint: '本章没有命中原词。用较短的连续原词重试，或用 search_chapters 查其他章节。' } : {}) }
 }
-function readBookChapter(args) {
-  const { root, chapters } = bookIndex()
+async function readBookChapter(args, book = bookIndex()) {
+  const { chapters } = book
   const chapter = chapters.find(item => item.id === args.chapterId)
   if (!chapter) throw new Error('未找到本书的章节 ID')
-  const text = chapterFile(root, chapter)
-  const source = { chapterId: chapter.id, title: chapterTitle(chapter, text), file: chapter.file }
+  const text = await chapterFile(book, chapter, args.around)
+  const source = { chapterId: chapter.id, title: book.kernel ? chapter.title : chapterTitle(chapter, text), file: chapter.file, textHash: textHash(text) }
   if (args.around?.trim()) {
     return { ...source, ...locatePassage(text, args.around, pageOffset(args.offset), editGrantPresent()) }
   }
   return { ...source, ...chapterPage(text, pageOffset(args.offset)) }
 }
-const editGrantPresent = () => fs.existsSync(path.join(__dirname, 'edit-grant.json'))
-function handle(method, params) {
+async function readReference({ referenceId, offset, around }) {
+  const book = bookIndex()
+  const file = path.join(stateDir, 'references.json')
+  const grant = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null
+  const files = grant?.turnId && grant.turnId === book.turnId ? grant.files : []
+  if (referenceId === undefined) return files.map(({ referenceId, title, type, length, chapterId }) => ({ referenceId, title, type, length, chapterId }))
+  const row = files.find(item => item.referenceId === referenceId)
+  if (!row) throw new Error('本轮没有引用这份资料。')
+  if (row.type === 'chapter') return { referenceId, ...await readBookChapter({ chapterId: row.chapterId, offset, around }, book) }
+  const start = pageOffset(offset)
+  const page = around?.trim() ? locatePassage(row.text, around, start, true) : { offset: start, ...chapterPage(row.text, start) }
+  return { referenceId, title: row.title, textHash: textHash(row.text), ...page }
+}
+const editGrantPresent = () => fs.existsSync(path.join(stateDir, 'edit-grant.json'))
+async function handle(method, params) {
   if (method === 'initialize') return { protocolVersion: params.protocolVersion, serverInfo: { name: 'pinax-review', version: '1' }, capabilities: { tools: {} } }
   if (method === 'ping') return {}
-  if (method === 'tools/list') return { tools: editGrantPresent() ? [...tools, editTool] : tools }
+  if (method === 'tools/list') {
+    const enabled = catalog.readTools(process.env.PINAX_REVIEW_KERNEL === '1')
+    return { tools: process.env.PINAX_REVIEW_EDIT_TOOL === '1' ? [...enabled, ...catalog.writeTools] : enabled }
+  }
   if (method === 'tools/call') {
     let text
-    if (params.name === editTool.name) text = JSON.stringify(submitChapterEdits(params.arguments))
-    else if (params.name === 'search_chapters') text = JSON.stringify(searchChapters(params.arguments || {}))
-    else if (params.name === 'read_chapter' && params.arguments?.chapterId) text = JSON.stringify(readBookChapter(params.arguments))
+    if (catalog.writeTools.some(tool => tool.name === params.name)) {
+      if (process.env.PINAX_REVIEW_EDIT_TOOL !== '1') throw new Error('本轮没有正文修改权限')
+      text = JSON.stringify(params.name === 'submit_chapter_edits' ? await submitChapterEdits(params.arguments) : structuredEdits(params.name, params.arguments || {}))
+    }
+    else if (params.name === 'check_continuity') text = JSON.stringify(await hostRequest(bookIndex(), 'continuity', params.arguments || {}))
+    else if (params.name === 'check_story_time') text = JSON.stringify(await hostRequest(bookIndex(), 'checkTime', params.arguments || {}))
+    else if (params.name === 'read_reference') text = JSON.stringify(await readReference(params.arguments || {}))
+    else if (params.name === 'search_chapters') text = JSON.stringify(await hostRequest(bookIndex(), 'search', params.arguments || {}))
+    else if (params.name === 'read_chapter' && params.arguments?.chapterId) text = JSON.stringify(await readBookChapter(params.arguments))
     else if (params.name === 'read_chapter') {
-      const input = JSON.parse(fs.readFileSync(path.join(__dirname, 'chapter.json'), 'utf8'))
+      const input = currentChapter()
       const editable = editGrantPresent()
-      text = editable ? input.text.replace(/^\uFEFF/u, '') : input.text
+      text = input.nonce ? input.text : prose(input.text)
       const around = params.arguments?.around
       if (typeof around === 'string' && around.trim()) {
+        if (!input.nonce) {
+          const book = bookIndex()
+          text = await hostRequest(book, 'chapter', { chapterId: book.currentId, around })
+        }
         const result = locatePassage(text, around, pageOffset(params.arguments?.offset), editable)
         text = editable ? JSON.stringify(result) : result.text ?? JSON.stringify(result)
       } else if (params.arguments?.offset != null || !input.nonce && text.length > 1800) {
-        text = JSON.stringify(chapterPage(text, pageOffset(params.arguments?.offset)))
-      } else if (input.nonce) fs.writeFileSync(path.join(__dirname, 'chapter-read'), input.nonce)
+        text = JSON.stringify({ textHash: textHash(text), ...chapterPage(text, pageOffset(params.arguments?.offset)) })
+      } else if (input.nonce) fs.writeFileSync(path.join(stateDir, 'chapter-read'), input.nonce)
     }
     else if (params.name === 'find_settings') {
-      const settings = JSON.parse(fs.readFileSync(path.join(__dirname, 'settings.json'), 'utf8'))
-      text = JSON.stringify(search(settings, params.arguments?.query))
+      const book = fs.existsSync(path.join(stateDir, 'book.json')) && bookIndex()
+      text = JSON.stringify(book?.kernel
+        ? await hostRequest(book, 'settings', { query: params.arguments?.query })
+        : search(JSON.parse(fs.readFileSync(path.join(stateDir, 'settings.json'), 'utf8')), params.arguments?.query))
     }
     else throw new Error('未知工具')
     return { content: [{ type: 'text', text }] }
   }
   throw new Error('Unsupported method')
 }
-readline.createInterface({ input: process.stdin }).on('line', line => {
-  let request
-  try { request = JSON.parse(line) } catch { return }
-  if (request.id == null) return
-  let reply
-  try { reply = { result: handle(request.method, request.params || {}) } }
-  catch (error) { reply = { error: { code: -32602, message: error.message } } }
-  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id, ...reply }) + '\n')
-})
+async function main() {
+  catalog = await import('./reviewToolCatalog.mjs')
+  const searchModule = await import('../../shared/manuscriptSearch.mjs')
+  requestTool = (await import('./toolSocket.mjs')).requestTool
+  chapterTitle = searchModule.chapterTitle
+  pageOffset = searchModule.pageOffset
+  for await (const line of readline.createInterface({ input: process.stdin })) {
+    let request
+    try { request = JSON.parse(line) } catch (error) {
+      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: error.message } }) + '\n')
+      continue
+    }
+    if (typeof request?.method !== 'string') {
+      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request?.id ?? null, error: { code: -32600, message: 'Invalid request' } }) + '\n')
+      continue
+    }
+    if (request.id == null) continue
+    let reply
+    try { reply = { result: await handle(request.method, request.params || {}) } }
+    catch (error) { reply = { error: { code: -32602, message: error.message } } }
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id, ...reply }) + '\n')
+  }
+}
+void main()

@@ -4,91 +4,85 @@ import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
-import { parseWorldbookEntryFile, buildWorldbookGraphFile } from '../../shared/worldbookFileContract.js'
+import { withKernelProject } from './dataKernel/projectAccess.mjs'
+import { decodeText } from './dataKernel/files.mjs'
+import { planningObject } from './dataKernel/assistant.mjs'
 import { sourceChunkLocator } from '../../src/services/workspace/sourceChunkLocator.js'
 
 const exec = promisify(execFile)
 const hash = value => createHash('sha256').update(value).digest('hex')
 const fail = (code, message) => Object.assign(new Error(message), { code, status: 409 })
-const INPUT_DIRS = ['世界书', '资料', '规则', '约束', '文风']
 
-// This is a disposable projection. Nothing in the author's folder is rewritten.
-export async function collectKnowledgeSources(rootPath, signal) {
+// Only the canonical projection and reference documents participate in RAG.
+// The cache key uses the same rows as compilation, without reading every file on a hit.
+export function collectKnowledgeSources(project, signal) {
   signal?.throwIfAborted()
-  const root = await fs.realpath(rootPath)
+  return withKernelProject(project, query => knowledgeInputs(query('object.directory'), query('document.list')))
+}
+
+export function knowledgeInputs(objects, documents) {
   const files = []
-  let bytes = 0
-  async function walk(dir, depth = 0) {
-    signal?.throwIfAborted()
-    const actualDir = await fs.realpath(dir).catch(error => { if (error.code === 'ENOENT') return null; throw error })
-    if (actualDir && actualDir !== dir) throw fail('KNOWLEDGE_SYMLINK', '索引目录含符号链接，请使用项目内的普通资料文件。')
-    if (depth > 12) throw fail('KNOWLEDGE_LIMIT', '资料目录层级超过索引上限。')
-    let entries
-    try { entries = await fs.readdir(dir, { withFileTypes: true }) } catch (error) { if (error.code === 'ENOENT') return; throw error }
-    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-      signal?.throwIfAborted()
-      const file = path.join(dir, entry.name)
-      if (entry.isSymbolicLink()) throw fail('KNOWLEDGE_SYMLINK', '索引目录含符号链接，请使用项目内的普通资料文件。')
-      if (entry.isDirectory()) { await walk(file, depth + 1); continue }
-      const relative = path.relative(root, file).split(path.sep).join('/')
-      if (!entry.isFile() || !/\.(md|txt)$/i.test(entry.name) && !/^世界书\/(graph|manifest)\.json$/.test(relative) && !/^资料\/归档\/[^/]+\.json$/.test(relative)) continue
-      const stat = await fs.lstat(file)
-      bytes += stat.size
-      if (stat.isSymbolicLink() || stat.size > 16 * 1024 * 1024 || bytes > 64 * 1024 * 1024 || files.length >= 2000) throw fail('KNOWLEDGE_LIMIT', '本书资料超过单次索引容量，请拆分较大的归档后重试。')
-      const handle = await fs.open(file, 'r')
-      try {
-        const actual = await fs.realpath(file)
-        if (!actual.startsWith(root + path.sep)) throw fail('KNOWLEDGE_PATH', '资料路径已变化，请重试。')
-        const opened = await handle.stat()
-        const current = await fs.stat(file)
-        if (opened.dev !== current.dev || opened.ino !== current.ino || opened.size > 16 * 1024 * 1024) throw fail('KNOWLEDGE_PATH', '资料路径已变化，请重试。')
-        files.push({ relative, text: await handle.readFile('utf8') })
-      } finally { await handle.close() }
-    }
+  for (const object of objects) {
+    if (planningObject(object)) continue
+    const { id, title, aliases = [], tags = [], canonical_facts } = object
+    const header = { id, title, tags: [...tags, ...aliases] }
+    const text = `---\n${JSON.stringify(header, null, 2)}\n---\n\n# ${title}\n\n${canonical_facts}`
+    files.push({ relative: object.relativePath, text, bytes: Buffer.byteLength(text), contentHash: hash(text) })
   }
-  for (const dir of INPUT_DIRS) await walk(path.join(root, dir))
-  return { files, revision: hash(JSON.stringify(files)), root }
+  for (const { id, bytes, contentHash } of documents) {
+    if (/^documents\/(构思|大纲|日志|世界书辅助)\//u.test(id) || /(^|\/)README\.md$/iu.test(id)) continue
+    if (/\.(md|markdown|txt)$/iu.test(id) || /^documents\/归档\/[^/]+\.json$/u.test(id)) files.push({ relative: id, bytes, contentHash })
+  }
+  const bytes = files.reduce((sum, file) => sum + file.bytes, 0)
+  if (bytes > 64 * 1024 * 1024 || files.some(file => file.bytes > 16 * 1024 * 1024) || files.length > 500) {
+    throw fail('KNOWLEDGE_LIMIT', '本书资料超过单次索引容量，请拆分较大的归档后重试。')
+  }
+  const revision = hash(JSON.stringify(files.map(({ relative, contentHash }) => [relative, contentHash])))
+  return { files, bytes, revision }
+}
+
+function loadDocuments(project, files, signal) {
+  withKernelProject(project, query => {
+    for (const file of files) {
+      if (file.text !== undefined) continue
+      signal.throwIfAborted()
+      const { base64 } = query('document.read', { id: file.relative, expectedHash: file.contentHash })
+      file.text = decodeText(Buffer.from(base64, 'base64'))
+    }
+  })
 }
 
 export function createKnowledgeProjectIndexer({ runtimeRoot, cacheRoot }) {
-  const inflight = new Map()
-  async function prepare(entry, signal) {
-    const snapshot = await collectKnowledgeSources(entry.rootPath, signal)
+  async function prepare(project, signal) {
+    const { projectId } = project.manifest
+    const snapshot = collectKnowledgeSources(project, signal)
     const runtimeSource = JSON.parse(await fs.readFile(path.join(runtimeRoot, 'runtime-source.json'), 'utf8'))
-    const cacheKey = hash(JSON.stringify([3, runtimeSource.commit, runtimeSource.lockSha256, snapshot.root, entry.bookId, snapshot.revision]))
-    const projectRoot = path.join(cacheRoot, entry.projectId)
+    const cacheKey = hash(JSON.stringify([4, runtimeSource.commit, runtimeSource.lockSha256, project.root, snapshot.revision]))
+    const projectRoot = path.join(cacheRoot, projectId)
     const destination = path.join(projectRoot, cacheKey)
     try {
       const coverage = JSON.parse(await fs.readFile(path.join(destination, 'coverage.json'), 'utf8'))
       return { directory: destination, coverage }
-    } catch { /* first build */ }
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+    loadDocuments(project, snapshot.files, signal)
     await fs.mkdir(projectRoot, { recursive: true })
     const stage = path.join(projectRoot, `.building-${randomUUID()}`)
     await fs.mkdir(path.join(stage, 'cards'), { recursive: true })
     const provenance = {}
     let cards = 0
-    const worldEntries = []
-    let originalGraph = null
     try {
       for (const file of snapshot.files) {
         signal?.throwIfAborted()
-        if (file.relative === '世界书/graph.json') {
-          originalGraph = JSON.parse(file.text)
-          await fs.mkdir(path.join(stage, '世界书'), { recursive: true })
-          await fs.writeFile(path.join(stage, file.relative), file.text)
-        }
-        if (/\.(md|txt)$/i.test(file.relative) && !/(^|\/)README\.md$/i.test(file.relative)) {
+        if (!file.relative.endsWith('.json')) {
           const cardRef = `cards/${file.relative}.md`
           const target = path.join(stage, cardRef)
-          if (file.relative.startsWith('世界书/') && !['世界书/纪律.md', '世界书/伏笔/台账.md', '世界书/底牌/暗线底牌.md', '世界书/编年/章账.md'].includes(file.relative)) {
-            const parsed = parseWorldbookEntryFile(file.text)
-            if (parsed.ok) worldEntries.push({ ...parsed.entry, _sourcePath: file.relative })
-          }
           await fs.mkdir(path.dirname(target), { recursive: true })
           await fs.writeFile(target, file.text)
           provenance[cardRef] = { path: file.relative, revision: hash(file.text) }
           cards++
-        } else if (/^资料\/归档\/.+\.json$/.test(file.relative)) {
+        } else {
           const archive = JSON.parse(file.text)
           if (!archive.docId || !Array.isArray(archive.chunks)) throw fail('KNOWLEDGE_ARCHIVE_INVALID', '资料归档格式不完整，未更新索引。')
           for (const [index, chunk] of archive.chunks.entries()) {
@@ -112,19 +106,8 @@ export function createKnowledgeProjectIndexer({ runtimeRoot, cacheRoot }) {
         await exec(process.env.PINAX_PYTHON || 'python3', [path.join(runtimeRoot, 'tools/kit-compile.py'), '--src', path.join(stage, 'cards'), '--out', path.join(stage, 'kit/hypergraph.rag.json')], { signal, timeout: 45000, maxBuffer: 1024 * 1024 })
       } else await fs.writeFile(path.join(stage, 'kit/hypergraph.rag.json'), JSON.stringify({ entries: [], relations: [] }))
       const compiled = JSON.parse(await fs.readFile(path.join(stage, 'kit/hypergraph.rag.json'), 'utf8'))
-      const graph = buildWorldbookGraphFile({ entries: worldEntries })
-      for (const item of graph.entries) item.path = worldEntries.find(entry => entry.id === item.id)?._sourcePath || item.path
-      const comparable = graph => JSON.stringify((graph?.entries || []).map(({id, title, summary, tags, links, status}) => ({id, title, summary, tags, links, status})).sort((a,b) => a.id.localeCompare(b.id)))
-      const diskEdited = comparable(graph) !== comparable(originalGraph)
-      if (worldEntries.length || originalGraph) {
-        await fs.mkdir(path.join(stage, '世界书'), { recursive: true })
-        await fs.writeFile(path.join(stage, '世界书/graph.json'), JSON.stringify(graph))
-      }
-      let worldbook = {}
-      const manifest = snapshot.files.find(file => file.relative === '世界书/manifest.json')
-      if (manifest) worldbook = JSON.parse(manifest.text)
-      const coverage = { projectId: entry.projectId, bookId: String(entry.bookId || ''), projectCards: compiled.entries.length, indexRevision: snapshot.revision, compilerCommit: runtimeSource.commit, worldbookId: String(worldbook.worldbookId || ''), worldbookRevision: diskEdited ? `file:${snapshot.revision}` : String(worldbook.updatedAt || ''), indexedAt: new Date().toISOString() }
-      if ((await collectKnowledgeSources(entry.rootPath, signal)).revision !== snapshot.revision) throw fail('KNOWLEDGE_CHANGED', '资料在建立索引时发生变化，请重新检索。')
+      const coverage = { projectId, projectCards: compiled.entries.length, indexRevision: snapshot.revision,
+        compilerCommit: runtimeSource.commit, indexedAt: new Date().toISOString() }
       await fs.writeFile(path.join(stage, 'coverage.json'), JSON.stringify(coverage))
       await fs.writeFile(path.join(stage, 'provenance.json'), JSON.stringify(provenance))
       await fs.rename(stage, destination)
@@ -138,10 +121,5 @@ export function createKnowledgeProjectIndexer({ runtimeRoot, cacheRoot }) {
       throw fail('KNOWLEDGE_INDEX_FAILED', error.killed ? '资料索引耗时过长，请减少本书片段后重试。' : '资料索引建立失败，请检查资料文件和 Python 3 环境。')
     }
   }
-  return { prepare(entry, signal) {
-    const key = `${entry.projectId}:${entry.rootPath}`
-    const task = (inflight.get(key) || Promise.resolve()).catch(() => {}).then(() => { signal?.throwIfAborted(); return prepare(entry, signal) })
-    inflight.set(key, task)
-    return task.finally(() => { if (inflight.get(key) === task) inflight.delete(key) })
-  } }
+  return { prepare }
 }

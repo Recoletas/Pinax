@@ -63,3 +63,30 @@ export function editorDocumentPositionAtBlockOffset(location, requestedOffset = 
   }
   return Math.max(nodePos + 1, nodePos + node.nodeSize - 1)
 }
+
+export function resolveEditorBlockSelection(currentEditor, probePosition, cursorPosition = probePosition) {
+  const resolved = currentEditor.state.doc.resolve(
+    Math.max(0, Math.min(currentEditor.state.doc.content.size, probePosition))
+  )
+  let unitDepth = -1
+  for (let depth = resolved.depth; depth > 0; depth -= 1) {
+    if (resolved.node(depth).type.name === 'writingUnit') {
+      unitDepth = depth
+      break
+    }
+  }
+  const blockDepth = unitDepth + 1
+  if (unitDepth > 0 && blockDepth <= resolved.depth) {
+    const unit = resolved.node(unitDepth)
+    const node = resolved.node(blockDepth)
+    const pos = resolved.before(blockDepth)
+    return {
+      node,
+      unit,
+      unitPos: resolved.before(unitDepth),
+      pos,
+      localOffset: editorBlockTextOffsetAtPosition(node, pos, cursorPosition)
+    }
+  }
+  return null
+}

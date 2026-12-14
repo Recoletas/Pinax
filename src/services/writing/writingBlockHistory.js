@@ -8,10 +8,23 @@ import {
   normalizeWritingBlockHistoryEntry
 } from '../../../shared/writingBlockHistoryContract.js'
 import { mutationFailure, mutationSuccess, storageWriteFailure } from '../storage/durableMutationResult.js'
+import { workspacePort } from '../storage/workspaceBinding.js'
+import { createKernelRuntimeRecord } from '../storage/kernelRuntimeRecord.js'
+
+const history = workspacePort({
+  local: () => ({
+    read: () => getItem(STORAGE_KEYS.WRITING_BLOCK_HISTORY),
+    write: value => setItem(STORAGE_KEYS.WRITING_BLOCK_HISTORY, value)
+  }),
+  kernel(owner) {
+    const record = createKernelRuntimeRecord(owner)
+    return { read: () => record.read('block-history'), write: value => record.write('block-history', value) }
+  }
+})
 
 export { readHistory as listAllWritingBlockHistory }
 function readHistory() {
-  return normalizeWritingBlockHistory(getItem(STORAGE_KEYS.WRITING_BLOCK_HISTORY))
+  return normalizeWritingBlockHistory(history().read())
 }
 
 function writeHistory(values) {
@@ -23,8 +36,10 @@ function writeHistory(values) {
   if (getWritingBlockHistoryStorageSize(candidate) > MAX_WRITING_BLOCK_HISTORY_STORAGE_CHARS) {
     return mutationFailure('storage-budget-exceeded')
   }
-  if (!setItem(STORAGE_KEYS.WRITING_BLOCK_HISTORY, candidate)) {
-    return storageWriteFailure({ resource: 'writing-block-history' })
+  try {
+    if (!history().write(candidate)) return storageWriteFailure({ resource: 'writing-block-history' })
+  } catch (error) {
+    return mutationFailure(error.code || 'storage-write-failed', { resource: 'writing-block-history', message: error.message, details: error.details })
   }
   return mutationSuccess({ entries: candidate })
 }

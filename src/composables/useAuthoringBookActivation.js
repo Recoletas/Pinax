@@ -1,10 +1,15 @@
 import { loadWritingBooks, loadWritingChapter, persistWritingChapterChange, publishWritingBooks, saveWritingBooksDurable } from '../services/writing/writingBooksRepository'
-import { ORIGINAL_MANUSCRIPT_LAYOUT_VERSION, desktopManuscript, manuscriptText, originalManuscriptHeading, originalManuscriptLayout } from '../services/writing/desktopManuscript.js'
+import { ORIGINAL_MANUSCRIPT_LAYOUT_VERSION, desktopManuscript, manuscriptText, mergeEditedManuscript, originalManuscriptHeading, originalManuscriptLayout } from '../services/writing/desktopManuscript.js'
 import { tr } from '../i18n/index.js'
 import { chapterRevision } from '@pinax/core'
 import { mergeWritingBookChanges } from '../services/writing/mergeWritingBookChanges.js'
 import { publishAcceptedAuthoringBookId } from '../services/writing/acceptedAuthoringBook.js'
 import { getExplorationDocument } from '../services/writing/authoringDocumentRepository.js'
+import { commitKernelAssistantEdit } from '../services/writing/kernelAssistantEdits.js'
+import { updateKernelChapter } from '../services/writing/kernelWritingBook.js'
+import { chapterNotesEdit, hydrateChapterNotes, singleChangedChapter } from '../services/writing/kernelChapterNotes.js'
+import { countWritingText } from '../../shared/writingTextMetrics.js'
+import { requireWorkspace, workspaceBinding } from '../services/storage/workspaceBinding.js'
 
 // Owns the book-level activation transaction. Chapter hydration and editor DOM
 // work remain adapters supplied by Authoring because they belong to the editor.
@@ -42,11 +47,23 @@ export function useAuthoringBookActivation({
   let pendingActivationBoundary = false
 
   let pageBaseline = []
+  let pageWorkspace = workspaceBinding()
   const manuscriptFiles = new Map()
   const fileKey = (bookId, chapterId) => JSON.stringify([bookId, chapterId])
   function acceptPageBooks(nextBooks) {
+    if (pageWorkspace !== workspaceBinding()) {
+      pageWorkspace = workspaceBinding()
+      manuscriptFiles.clear()
+    }
     books.value = nextBooks
     pageBaseline = JSON.parse(JSON.stringify(nextBooks))
+  }
+
+  // A merge with freshly loaded rows must not rebase old edits onto a copy.
+  function pageIsCurrent() {
+    if (pageWorkspace === workspaceBinding()) return true
+    notify?.(tr('作品已切换，请重新打开原作品。'))
+    return false
   }
 
   function rejectConcurrentChange() {
@@ -57,6 +74,7 @@ export function useAuthoringBookActivation({
   // Accept only the chapter about to be opened. Other rows still belong to
   // the page's current view (a second editor can be working on one of them).
   function refreshChapterForSelection(bookId, chapterId) {
+    if (!pageIsCurrent()) return null
     const findBook = list => list.find(book => String(book.id) === String(bookId))
     const matches = chapter => String(chapter.id) === String(chapterId)
     let stored = loadWritingChapter(bookId, chapterId)
@@ -73,18 +91,24 @@ export function useAuthoringBookActivation({
       if (file) {
         const textChanged = manuscriptText(stored).replace(/\n+$/, '') !== file.text.replace(/\n+$/, '')
         const heading = originalManuscriptHeading(file)
-        const headingChanged = heading && (stored.desktopSourceHeading?.projectId !== file.projectId || stored.desktopSourceHeading?.title !== heading)
+        const kernel = findBook(books.value)?.storage === 'data-kernel'
+        const title = kernel ? file.title : heading
+        const headingChanged = kernel ? stored.title !== title
+          : title && (stored.desktopSourceHeading?.projectId !== file.projectId || stored.desktopSourceHeading?.title !== title)
+        const sourceChanged = kernel && (stored.kernelSourceHash !== file.contentHash ||
+          stored.kernelNotesHash !== file.notesHash || !manuscriptFiles.has(key))
+        if (kernel && file.notesError) notify?.(tr('无法读取章内资料，请检查') + ' ' + file.notesError.relativePath)
         const layout = textChanged || stored.desktopSourceLayout?.projectId !== file.projectId ||
             stored.desktopSourceLayout?.version !== ORIGINAL_MANUSCRIPT_LAYOUT_VERSION
           ? originalManuscriptLayout(file, heading, stored.desktopSourceLayout, stored.editorDocument)
           : null
-        if (textChanged || headingChanged || layout) {
+        if (textChanged || headingChanged || layout || sourceChanged) {
           const edited = JSON.stringify(local[localIndex])
           if (edited !== before && edited !== JSON.stringify(stored)) { rejectConcurrentChange(); return null }
           const changed = { ...stored, revision: chapterRevision(stored) + 1 }
           if (headingChanged) {
-            changed.title = heading
-            changed.desktopSourceHeading = { projectId: file.projectId, title: heading }
+            changed.title = title
+            if (!kernel) changed.desktopSourceHeading = { projectId: file.projectId, title }
           }
           if (layout) {
             changed.content = file.text.slice(layout.source.headingLine.length)
@@ -99,7 +123,12 @@ export function useAuthoringBookActivation({
             delete changed.editorDocumentSchemaVersion
             delete changed.desktopSourceLayout
           }
-          if (!persistWritingChapterChange({ bookId, original: stored, chapter: changed, updatedAt: findBook(books.value)?.updatedAt })) {
+          if (kernel) {
+            changed.kernelSourceHash = file.contentHash
+            hydrateChapterNotes(changed, file)
+            changed.wordCount = countWritingText(changed.content)
+            if (!updateKernelChapter(findBook(books.value), chapterId, changed)) return null
+          } else if (!persistWritingChapterChange({ bookId, original: stored, chapter: changed, updatedAt: findBook(books.value)?.updatedAt })) {
             const fresh = loadWritingBooks()
             const target = findBook(fresh)
             const index = target?.chapters.findIndex(matches) ?? -1
@@ -126,15 +155,53 @@ export function useAuthoringBookActivation({
     return local[localIndex]
   }
 
-  function persistDesktopAssistantEdit(before, after, changes, commit) {
+  function persistDesktopAssistantEdit(before, after, changes, commit, options = {}) {
+    requireWorkspace(pageWorkspace)
+    const { projectId, proposalId } = options
+    if (before.storage === 'data-kernel') return commitKernelAssistantEdit(before, after, changes, options, (id, file) => {
+      const key = fileKey(before.id, id)
+      if (file) manuscriptFiles.set(key, file)
+      else manuscriptFiles.delete(key)
+    })
     const bookId = String(before.id)
+    const binding = { bookId, projectId, proposalId }
+    if (projectId && !desktopManuscript({ ...binding, action: 'verify-write' })) throw new Error('本地项目无法写入。')
     const pending = [...new Set(changes.filter(change => change.kind === 'chapter').map(change => change.targetId))]
       .map(chapterId => {
         const original = before.chapters.find(chapter => String(chapter.id) === chapterId)
         const updated = after.chapters.find(chapter => String(chapter.id) === chapterId)
         const file = desktopManuscript({ action: 'read', bookId, chapterId })
-        if (!original || !updated || !file || manuscriptText(original).replace(/\n+$/u, '') !== file.text.replace(/\n+$/u, '')) {
+        const change = changes.find(row => row.targetId === chapterId && row.kind === 'chapter')
+        if (!original && updated && !file && change.operation === 'create') {
+          const known = before.chapters.filter(row => row.editorDocument)
+          if (known.filter(row => row.editorDocument.meta?.indentedTxt).length > known.length / 2) {
+            const body = manuscriptText(updated).split(/\n+/u).filter(line => line.trim()).map(line => '　　' + line.trimStart()).join('\n')
+            const headingLine = updated.title + '\n'
+            const layout = originalManuscriptLayout({ projectId, text: headingLine + body }, updated.title, { projectId })
+            if (layout) {
+              updated.desktopSourceLayout = layout.source
+              updated.desktopSourceHeading = { projectId, title: updated.title }
+              updated.editorDocument = layout.document
+              updated.content = body
+            }
+          }
+          return { chapterId, create: true, title: updated.title, text: manuscriptText(updated), afterChapterId: change.afterChapterId }
+        }
+        if (!original || !file || (projectId && file.projectId !== projectId) || manuscriptText(original).replace(/\n+$/u, '') !== file.text.replace(/\n+$/u, '')) {
           throw new Error('原稿文件已变化，请重新打开相关章节后再采用。')
+        }
+        if (!updated && manuscriptText(original) !== file.text) throw new Error('新建章节已在外部修改，无法撤销。')
+        if (!updated && change.created) return { chapterId, remove: true, file, title: original.title, text: file.text, afterChapterId: change.afterChapterId }
+        if (!updated) throw new Error('章节已移除。')
+        if (original.title !== updated.title) {
+          if (original.desktopSourceLayout?.headingLine) {
+            updated.desktopSourceLayout = { ...original.desktopSourceLayout, headingLine: original.desktopSourceLayout.headingLine.replace(original.title, () => updated.title) }
+            updated.desktopSourceHeading = { projectId: file.projectId, title: updated.title }
+          } else if (file.text.split('\n', 1)[0].trim() === original.title) {
+            const text = manuscriptText(updated).replace(original.title, () => updated.title)
+            updated.content = text
+            updated.editorDocument = mergeEditedManuscript(text, updated.editorDocument)
+          }
         }
         return { chapterId, file, text: manuscriptText(updated) }
       })
@@ -146,18 +213,34 @@ export function useAuthoringBookActivation({
       manuscriptFiles.set(fileKey(bookId, chapterId), current)
       return current
     }
+    function create(edit) {
+      const saved = desktopManuscript({ ...binding, action: 'create', chapterId: edit.chapterId, title: edit.title,
+        text: edit.text, afterChapterId: edit.afterChapterId })
+      if (!saved) throw new Error('新章节未写入本地项目。')
+      manuscriptFiles.set(fileKey(bookId, edit.chapterId), saved)
+      return saved
+    }
+    function remove(edit, file) {
+      if (!desktopManuscript({ ...binding, chapterId: edit.chapterId, action: 'remove-created', revision: file.revision,
+        contentHash: file.contentHash })) throw new Error('新章节未能撤销。')
+      manuscriptFiles.delete(fileKey(bookId, edit.chapterId))
+    }
     const written = []
     try {
       for (const edit of pending) {
-        if (edit.text === edit.file.text) continue
-        written.push({ ...edit, saved: write(edit.chapterId, edit.file, edit.text) })
+        if (edit.create) written.push({ ...edit, saved: create(edit) })
+        else if (edit.remove) { remove(edit, edit.file); written.push(edit) }
+        else if (edit.text !== edit.file.text) written.push({ ...edit, saved: write(edit.chapterId, edit.file, edit.text) })
       }
       return commit()
     } catch (error) {
       const failures = []
       for (const edit of written.reverse()) {
-        try { write(edit.chapterId, edit.saved, edit.file.text) }
-        catch { failures.push(edit.file.relativePath) }
+        try {
+          if (edit.create) remove(edit, edit.saved)
+          else if (edit.remove) create(edit)
+          else write(edit.chapterId, edit.saved, edit.file.text)
+        } catch { failures.push(edit.file?.relativePath || edit.title) }
       }
       if (failures.length) throw new Error('原稿回滚失败，请核对文件：' + failures.join('、'), { cause: error })
       throw error
@@ -186,6 +269,16 @@ export function useAuthoringBookActivation({
       if (method === 'create') list.push(value)
       else if (method === 'remove') list.splice(index, 1)
       else list[index] = value
+    }
+    if (storedBook.storage === 'data-kernel') {
+      if (!saveKernelChapter({ book: pageBook, chapterId, method, original, edited })) return false
+      if (!updateKernelChapter(pageBook, chapterId, method === 'remove' ? null : edited)) return false
+      apply(storedBook.chapters, storedIndex, edited)
+      storedBook.kernelOrderHash = baseBook.kernelOrderHash = pageBook.kernelOrderHash
+      publishWritingBooks(fresh)
+      apply(baseBook.chapters, baseIndex, edited && JSON.parse(JSON.stringify(edited)))
+      baseBook.updatedAt = pageBook.updatedAt
+      return true
     }
     if (method === 'create' || (method === 'update' && manuscriptText(original) !== manuscriptText(edited))) {
       const key = fileKey(bookId, chapterId)
@@ -221,12 +314,69 @@ export function useAuthoringBookActivation({
     return true
   }
 
+  function saveKernelChapter({ book, chapterId, method, original, edited }) {
+    const key = fileKey(book.id, chapterId)
+    const target = { bookId: book.id, projectId: book.id, chapterId }
+    try {
+      if (method === 'create') {
+        edited.title ||= tr('未命名章节')
+        const saved = desktopManuscript({ ...target, action: 'create', title: edited.title, text: manuscriptText(edited),
+          ...chapterNotesEdit(null, edited, true) })
+        edited.kernelSourceHash = saved.contentHash
+        edited.kernelNotesHash = saved.notesHash
+        edited.wordCount = countWritingText(manuscriptText(edited))
+        book.kernelOrderHash = saved.orderHash
+        manuscriptFiles.set(key, { ...saved, text: manuscriptText(edited), originalNewline: saved.layout.newline })
+        return true
+      }
+      if (method === 'remove') {
+        const saved = desktopManuscript({ ...target, action: 'delete', expectedTitle: original.title,
+          expectedNotesHash: original.kernelNotesHash, contentHash: original.kernelSourceHash })
+        book.kernelOrderHash = saved.orderHash
+        manuscriptFiles.delete(key)
+        return true
+      }
+      const file = manuscriptFiles.get(key) || desktopManuscript({ ...target, action: 'read' })
+      if (!file || file.contentHash !== original.kernelSourceHash) {
+        notify?.(tr('请先从项目文件重新打开这章，再保存修改。'))
+        return false
+      }
+      const rename = original.title !== edited.title
+      const text = manuscriptText(edited)
+      const textChanged = text !== manuscriptText(original)
+      const notesEdit = chapterNotesEdit(original, edited, textChanged)
+      if (!rename && !textChanged && notesEdit.notes === undefined) return true
+      const saved = desktopManuscript({ ...target, action: 'write', contentHash: file.contentHash,
+        ...notesEdit, keepText: !textChanged, expectedPath: file.relativePath,
+        ...(rename ? { title: edited.title, expectedTitle: original.title } : {}),
+        text: file.originalNewline === '\r\n' ? text.replace(/\n/gu, '\r\n') : text })
+      edited.kernelSourceHash = saved.contentHash
+      if ('notesHash' in saved) edited.kernelNotesHash = saved.notesHash
+      if (textChanged) edited.wordCount = countWritingText(text)
+      if (saved.orderHash) book.kernelOrderHash = saved.orderHash
+      manuscriptFiles.set(key, { ...file, ...saved, ...(textChanged ? { text } : {}) })
+      return true
+    } catch (error) {
+      notify?.(error.code === 'CONFLICT' || error.code === 'NOT_FOUND'
+        ? tr('章节文件已在外部修改。当前输入保留，请对照文件后再保存。') : error.message)
+      return false
+    }
+  }
+
   function saveBooks({ preserveOutlineBookId = '', chapterChange } = {}) {
+    if (!pageIsCurrent()) return false
     const fresh = loadWritingBooks()
     if (chapterChange) return saveChapterChange(fresh, chapterChange)
+    const changed = singleChangedChapter(pageBaseline[0], books.value[0])
+    if (changed) return saveChapterChange(fresh, { bookId: pageBaseline[0].id, chapterId: changed.id,
+      method: 'update', expectedRevision: chapterRevision(changed) })
     const merged = mergeWritingBookChanges(pageBaseline, books.value, fresh, preserveOutlineBookId)
     if (!merged) return rejectConcurrentChange()
-    if (!saveWritingBooksDurable(merged).ok) return false
+    const saved = saveWritingBooksDurable(merged)
+    if (!saved.ok) {
+      notify?.(saved.message || tr('项目资料未能保存。'))
+      return false
+    }
     // An open editor still reflects its own page view. Do not advance its
     // baseline to remote content it has not loaded.
     pageBaseline = JSON.parse(JSON.stringify(books.value))

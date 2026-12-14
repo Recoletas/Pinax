@@ -11,12 +11,21 @@ const desktopBridge = Object.freeze({
   chapterReview: (action, input) => ipcRenderer.invoke('pinax:chapter-review', action, input),
   platform: 'desktop',
   os: process.platform,
+  kernel: Object.freeze({
+    open: () => ipcRenderer.invoke(DESKTOP_CHANNELS.KERNEL_OPEN),
+    query: request => ipcRenderer.invoke(DESKTOP_CHANNELS.KERNEL_QUERY, request),
+    command: request => ipcRenderer.invoke(DESKTOP_CHANNELS.KERNEL_COMMAND, request),
+    close: () => ipcRenderer.invoke(DESKTOP_CHANNELS.KERNEL_CLOSE)
+  }),
   window: Object.freeze({ setAppearance: dark => ipcRenderer.send(DESKTOP_CHANNELS.WINDOW_APPEARANCE, dark === true) }),
   project: Object.freeze({
     chooseDirectory: () => ipcRenderer.invoke(DESKTOP_CHANNELS.PROJECT_CHOOSE_DIRECTORY),
     create: (input) => ipcRenderer.invoke(DESKTOP_CHANNELS.PROJECT_CREATE, input),
     open: (input) => ipcRenderer.invoke(DESKTOP_CHANNELS.PROJECT_OPEN, input),
     getActive: () => ipcRenderer.invoke(DESKTOP_CHANNELS.PROJECT_GET_ACTIVE),
+    listRecent: () => ipcRenderer.invoke(DESKTOP_CHANNELS.PROJECT_LIST_RECENT),
+    reopen: input => ipcRenderer.invoke(DESKTOP_CHANNELS.PROJECT_REOPEN, input),
+    forget: input => ipcRenderer.invoke(DESKTOP_CHANNELS.PROJECT_FORGET, input),
     listText: (input) => ipcRenderer.invoke(DESKTOP_CHANNELS.PROJECT_LIST_TEXT, input),
     manuscript: input => ipcRenderer.sendSync(DESKTOP_CHANNELS.PROJECT_MANUSCRIPT, input),
     readText: (input) => ipcRenderer.invoke(DESKTOP_CHANNELS.PROJECT_READ_TEXT, input),

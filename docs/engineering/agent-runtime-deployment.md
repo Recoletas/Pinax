@@ -48,12 +48,12 @@ Express 的 `startStoryAgentRuntime` 先探测 loopback 任务面，健康时复
 | --- | --- |
 | `PINAX_RUNTIME_DIR` | 显式指定运行包；未指定时优先使用协议 2 的 storyagent-next，否则 storyagent |
 | `PINAX_ADAPTER_ENDPOINT` | 任务面地址，默认 loopback 8451；拒绝公网主机 |
-| `PINAX_ADAPTER_CONFIG` | 显式模型配置文件路径 |
+| `PINAX_ADAPTER_CONFIG` | 显式模型配置文件路径。相对路径按 Express 的启动目录解析。缺省读取 `server/storyagent.config.json` |
 | `PINAX_ADAPTER_TASKS_DIR` | 任务日志位置，默认 `.runtime/data/storyagent-tasks` |
 | `PINAX_STORYAGENT_ENABLED=0` | 禁止由 Express 自动拉起运行器 |
 | `PINAX_PUBLIC_ORIGINS` | 公网来源配置；同时收紧模型配置和本机能力 |
 
-模型配置示例见 [server/.env.example](../../server/.env.example)。只有 `MINIMAX_API_KEY`、没有其他显式模型密钥/配置时，启动器采用代码中的 MiniMax 默认配置；已有显式配置优先。密钥不写入前端构建变量、发布日志或提交。
+模型配置示例见 [server/storyagent.config.json.example](../../server/storyagent.config.json.example)，环境变量见 [server/.env.example](../../server/.env.example)。从仍使用旧目录的部署升级时，把现有配置移到新默认位置，或设置 `PINAX_ADAPTER_CONFIG` 指向其实际位置。只有 `MINIMAX_API_KEY` 且没有其他显式模型密钥或配置时，启动器采用代码中的 MiniMax 默认配置。已有显式配置优先。密钥不写入前端构建变量、发布日志或提交。
 
 本地开发维护按 [AGENTS.md](../../AGENTS.md) 的持续授权执行：需要启用修复时直接更新受影响服务，保留原配置与任务记录；已验证产物只做必要启用核对，不逐次要求作者确认或重复全套测试。公网发布仍按明确发布指令执行。
 
@@ -87,9 +87,11 @@ Express 在按需工作线程中调用真实知识内核，不再要求另启 84
 
 ## 6. HTTPS 与用户数据迁移
 
-截至 2026-10-15，公网 HTTP 可用，HTTPS 握手失败；现有 Nginx 仅提供 80 端口。证书、自动续期和 HTTPS 跳转仍待配置。
+2026-12-04，公网发布使用当前主工作区构建，基于 `b671a6e9`，含已验证的工作区增量与 Core 0.49.2。正式入口为 `https://pinax.cc`，普通 HTTP 访问和 `www.pinax.cc` 跳转到正式入口。证书覆盖两个域名，由 Certbot 定时续期。续期完成后检查并重载 aa_nginx。
 
-HTTP 与 HTTPS 的 localStorage/IndexedDB 隔离。启用强制跳转前应提供旧地址导出备份的窗口和新地址恢复说明，保留回退入口；不要因新地址书库为空就初始化覆盖或清理旧数据。迁移后再核对 `PINAX_PUBLIC_ORIGINS`、证书链和混合内容请求。
+浏览器会按协议分别保存书库。如果旧稿保存在 HTTP 页面，用原域名打开 `/http-backup`，从「备份与恢复」导出，再到 HTTPS 站点导入。该入口在当前浏览器临时开启旧静态页面，供读取原浏览器中的作品，30 分钟后恢复正常跳转。
+
+线上核验覆盖主页、静态资源、证书链、跳转、助手机制和本机接口的公网限制。隔离 Chromium 中旧入口和 HTTPS 均可打开备份窗口。原 StoryAgent 任务目录继续使用。
 
 
 ## 持续执行与源码依据（2026-10-22）

@@ -1,12 +1,6 @@
 import { createWritingDocument, getChapterMarkdown, getNodePlainText, getWritingDocumentMarkdown, getWritingDocumentNodes, mergeWritingDocumentFromMarkdown } from './writingDocumentSchema.js'
 
-export function desktopManuscript(input) {
-  const bridge = globalThis.pinaxDesktop?.project
-  if (!bridge?.manuscript) return null
-  const result = bridge.manuscript(input)
-  if (!result?.ok) throw Object.assign(new Error(result?.error?.message || '无法访问本地章节文件'), { code: result?.error?.code })
-  return result.value
-}
+export { desktopManuscript } from './desktopProjectBridge.js'
 
 export function manuscriptText(chapter) {
   const headingLine = chapter?.desktopSourceLayout?.headingLine || ''
@@ -16,7 +10,7 @@ export function manuscriptText(chapter) {
 // Original TXT files may carry a chapter heading on the first line. Only
 // recognize an explicit numbered heading and leave ordinary prose untouched.
 export function originalManuscriptHeading(file) {
-  if (!file || !/^[^/]+\.txt$/iu.test(file.relativePath)) return ''
+  if (!file || !(file.originalNewline ? /\.txt$/iu : /^[^/]+\.txt$/iu).test(file.relativePath)) return ''
   const line = file.text.split('\n', 1)[0].replace(/^\uFEFF/u, '').trim()
   const heading = line.replace(/^#{1,3}\s+/u, '')
   return /^(?:第[零〇一二三四五六七八九十百千万两0-9０-９]+[章回节卷](?:[\s:：·、-]+\S.*)?|Chapter\s+(?:[0-9]+|[IVXLCDM]+)(?:[\s:：·、-]+\S.*)?)$/iu.test(heading) && heading.length <= 120 ? heading : ''
@@ -45,18 +39,23 @@ function projectIndentedBody(body, knownLayout, previousDocument) {
   let indented = 0
   let previousIndented = false
   let adjacentIndented = false
+  let singleBreakToIndented = false
+  let previousHadContent = false
   for (const raw of body.match(/[^\n]*\n|[^\n]+$/gu) || []) {
     if (!raw.trim()) {
       leading += raw
       previousIndented = false
+      previousHadContent = false
       continue
     }
     const indent = raw.match(/^\u3000+/u)?.[0] || ''
     if (indent) {
       indented += 1
       adjacentIndented ||= previousIndented
+      singleBreakToIndented ||= previousHadContent
     }
     previousIndented = Boolean(indent)
+    previousHadContent = true
     paragraphs.push({
       text: raw.slice(indent.length).replace(/\n$/u, ''),
       raw: raw.slice(indent.length),
@@ -65,8 +64,7 @@ function projectIndentedBody(body, knownLayout, previousDocument) {
     leading = ''
   }
   if (!knownLayout &&
-      (paragraphs.length < 2 || (indented / paragraphs.length < 0.9 &&
-        (!adjacentIndented || indented * 2 < paragraphs.length)))) return null
+      (paragraphs.length < 2 || (!adjacentIndented && !singleBreakToIndented && indented / paragraphs.length < 0.9))) return null
   const projection = paragraphs.map(paragraph => paragraph.text).join('\n\n')
   // Reconcile the visible paragraphs, then restore the exact TXT separators.
   const previous = previousDocument && {
@@ -90,13 +88,12 @@ function projectIndentedBody(body, knownLayout, previousDocument) {
     const unitByNode = new Map(nodes.map(({ node, unit }) => [node, unit.attrs.unitId]))
     keepUniqueLayoutIds(nodes.map(({ node }) => node), 'nodeId', (node, id) => Number(oldNodes.get(id) === unitByNode.get(node)))
   }
-  if (nodes.length !== paragraphs.length || nodes.some(({ node }, index) =>
-    node.type !== 'paragraph' || getNodePlainText(node) !== paragraphs[index].text
-  )) return null
+  if (nodes.length !== paragraphs.length) return null
   nodes.forEach(({ node }, index) => {
     const paragraph = paragraphs[index]
     node.attrs.leadingMarkdown = paragraph.leading
     node.attrs.rawMarkdown = paragraph.raw
+    node.attrs.originalText = getNodePlainText(node)
   })
   document.meta.trailingMarkdown = leading
   document.meta.indentedTxt = true
@@ -104,10 +101,12 @@ function projectIndentedBody(body, knownLayout, previousDocument) {
 }
 
 export function originalManuscriptLayout(file, heading, previousLayout, previousDocument) {
-  const headingEnd = file.text.indexOf('\n') + 1
-  if (!heading || !headingEnd) return null
-  const document = projectIndentedBody(file.text.slice(headingEnd), previousLayout?.projectId === file.projectId, previousDocument)
-  return document ? { document, source: { projectId: file.projectId, headingLine: file.text.slice(0, headingEnd), version: ORIGINAL_MANUSCRIPT_LAYOUT_VERSION } } : null
+  if (!file || typeof file.text !== 'string') return null
+  const headingEnd = heading ? file.text.indexOf('\n') + 1 : 0
+  if (heading && !headingEnd) return null
+  const body = headingEnd ? file.text.slice(headingEnd) : file.text
+  const document = projectIndentedBody(body, previousLayout?.projectId === file.projectId, previousDocument)
+  return document ? { document, source: { projectId: file.projectId, headingLine: headingEnd ? file.text.slice(0, headingEnd) : '', version: ORIGINAL_MANUSCRIPT_LAYOUT_VERSION } } : null
 }
 
 export function mergeEditedManuscript(markdown, previousDocument) {

@@ -80,51 +80,6 @@ try {
   })
   assert.deepEqual(history, { before: 2200, after: 31, secondReads: 31, projectRows: 200, page: 30, identical: true, hasMore: true, absent: true })
 
-  const counts = await page.evaluate(async () => {
-    const { buildBookMirrorPayload } = await import('/src/services/localMirrorService.js')
-    const A = await import('/src/services/worldbook/worldbookSourceArchive.js')
-    const { STORAGE_KEYS } = await import('/src/composables/useStorage.js')
-    const artifacts = Array.from({ length: 500 }, (_, i) => ({ id: 'src-' + i, chunkIds: ['ck-' + i] }))
-    artifacts[1].chunkIds.push('ck-2')
-    const chunks = artifacts.map((_, i) => ({ id: 'ck-' + i, text: '段落 ' + i }))
-    await A.replaceAllSourceArchiveRecords({ artifacts, chunks })
-    const chapters = Array.from({ length: 600 }, (_, i) => ({ id: 'chapter-' + i, title: '章' + i }))
-    const book = { id: 'mirror-book', worldbookId: 'wb-scope', chapters }
-    localStorage.setItem('worldbook_wb-scope', JSON.stringify({
-      id: book.worldbookId, name: '测试', sourceDocuments: [1, 2].map(i => ({ id: 'src-' + i, title: '资料' + i, content: '预览' + i, archiveRef: 'src-' + i }))
-    }))
-
-    const originals = []
-    function observe(proto, key, record) {
-      const original = proto[key]
-      originals.push(() => { proto[key] = original })
-      proto[key] = function (...args) {
-        record(this, args)
-        return original.apply(this, args)
-      }
-    }
-    const stats = { archiveFullReads: 0, artifactReads: 0, chunkReads: 0, historyReads: 0 }
-    observe(IDBObjectStore.prototype, 'getAll', store => {
-      if (Object.values(A.SOURCE_ARCHIVE_STORES).includes(store.name)) stats.archiveFullReads++
-    })
-    observe(IDBObjectStore.prototype, 'get', store => {
-      if (store.name === 'artifacts') stats.artifactReads++
-      if (store.name === 'chunks') stats.chunkReads++
-    })
-    observe(Storage.prototype, 'getItem', (_, [key]) => {
-      if ([STORAGE_KEYS.WRITING_BLOCK_HISTORY, STORAGE_KEYS.WRITING_SNAPSHOTS].includes(key)) stats.historyReads++
-    })
-    try {
-      const payload = await buildBookMirrorPayload(book)
-      const observed = { ...stats, refs: Object.keys(payload.sourceArchive), chunks: payload.sourceArchive['src-1'].chunks.map(chunk => chunk.id), previews: payload.materials.artifacts.map(row => row.content) }
-      const world = JSON.parse(localStorage.getItem('worldbook_wb-scope'))
-      world.sourceDocuments[0].archiveRef = 'missing-source'
-      localStorage.setItem('worldbook_wb-scope', JSON.stringify(world))
-      try { await buildBookMirrorPayload(book) } catch (err) { if (err.message.includes('归档缺失')) return observed; throw err }
-      throw new Error('An explicit missing source reference must block synchronization')
-    } finally { originals.forEach(reset => reset()) }
-  })
-  assert.deepEqual(counts, { archiveFullReads: 0, artifactReads: 2, chunkReads: 2, historyReads: 2, refs: ['src-1', 'src-2'], chunks: ['ck-1', 'ck-2'], previews: ['预览1', '预览2'] })
   const peer = await page.context().newPage()
   await peer.route('**/__storage_fixture__', route => route.fulfill({ contentType: 'text/html', body: '' }))
   await peer.goto(base + '/__storage_fixture__')
@@ -163,7 +118,7 @@ try {
   assert.deepEqual(assistant, { applied: true, undone: true, outline: '新大纲', reverted: '旧大纲', texts: Array(3).fill('另一页刚保存的稿件'), appended: true })
   await checkLedgerWorkspace(browser, base)
   await checkWorldModelWorkspace(browser, base)
-  process.stdout.write(JSON.stringify({ history, mirror: counts, assistant }) + '\n')
+  process.stdout.write(JSON.stringify({ history, assistant }) + '\n')
 } finally {
   await browser?.close()
   await server?.close()

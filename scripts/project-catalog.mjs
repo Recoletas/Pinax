@@ -1,20 +1,15 @@
 #!/usr/bin/env node
-// Explicit offline utility; never discovers or synchronizes registered projects.
-import { openProjectCatalog } from '../server/services/projectCatalogDb.js'
+import { projectCatalog } from '../server/mcp/tools/catalogTools.js'
 
-const [action, root, ...args] = process.argv.slice(2)
-if (!['status', 'sync', 'search'].includes(action) || !root || action === 'search' && !args[0]) {
-  console.error('Usage: node scripts/project-catalog.mjs status|sync|search /absolute/project/path [query|--verify-content]')
+const [action, projectPath, query] = process.argv.slice(2)
+if (!['status', 'sync', 'search'].includes(action) || !projectPath || (action === 'search' && !query)) {
+  process.stderr.write('Usage: node scripts/project-catalog.mjs status|sync|search /absolute/project/path [query]\n')
   process.exitCode = 2
 } else {
-  let catalog
   try {
-    catalog = openProjectCatalog(root, { readOnly: action !== 'sync' })
-    const result = action === 'sync' ? catalog.sync({ verifyContent: args.includes('--verify-content') })
-      : action === 'search' ? catalog.search(args[0]) : catalog.status()
-    console.log(JSON.stringify(result, null, 2))
-  } catch (error) {
-    console.error(JSON.stringify({ ok: false, code: error.code || 'CATALOG_ERROR', message: error.message, details: error.details }))
+    process.stdout.write(JSON.stringify(projectCatalog({ action, projectPath, query }), null, 2) + '\n')
+  } catch ({ code, message, details }) {
+    process.stderr.write(JSON.stringify({ ok: false, code, message, details }) + '\n')
     process.exitCode = 1
-  } finally { catalog?.close() }
+  }
 }

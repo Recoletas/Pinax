@@ -30,7 +30,6 @@
   "选择图片模型": "Choose an image model",
   "还没有图片模型配置。": "No image models configured yet.",
   "图片模型配置": "Image model settings",
-  "配置会供插画与漫画共用": "Shared by illustration and comic tools",
   "模型 ID": "Model ID",
   "例如：本地 SDXL": "For example: Local SDXL",
   "可选": "Optional",

@@ -1,9 +1,10 @@
 <script setup>
 import { entryDetailsText } from '../../../shared/assistantEntryDetails.js'
 import './AuthoringCatalogWorkbench.css'
-import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { readEntryPanelDraft, saveEntryPanelDraft, clearEntryPanelDraft } from '../../services/worldbook/entryPanelDraft.js'
 import { tr, formatUiNumber, uiLocale } from '../../i18n/index.js'
+import { KERNEL_SETTING_TYPES } from '../../services/worldbook/settingWorkspaceModel.js'
 import WorkbenchIcon from '../workbench/WorkbenchIcon.vue'
 import AuthoringInlineEdit from './AuthoringInlineEdit.vue'
 import { useAssistantObjectEdits } from '../../composables/useAssistantObjectEdits.js'
@@ -21,7 +22,7 @@ const props = defineProps({
   annotations: { type: Array, default: () => [] }, document: { type: Object, default: null },
   caretContext: { type: Object, default: null }, focusEntryId: { type: String, default: '' }
 })
-const emit = defineEmits(['bind', 'create', 'update', 'remove', 'open-full', 'close', 'assistant-edit-action'])
+const emit = defineEmits(['bind', 'create', 'created', 'update', 'remove', 'open-full', 'close', 'assistant-edit-action'])
 const router = useRouter()
 const workspace = useComposableWorkspace()
 // N-A：本书资料概况与入口（NA04 右栏片）。资料数量来自绑定世界书的 sourceDocuments。
@@ -35,6 +36,8 @@ function openAddSources() {
   if (!props.bookId) return
   router.push({ name: 'settings-worldbook-create', query: { bookId: props.bookId, mode: 'sources' } })
 }
+const CreateDialog = defineAsyncComponent(() => import('../workbench/DirectoryCreateDialog.vue'))
+const createRequest = ref(null)
 const ENTRY_TYPES = [
   ['general', '通用'], ['character', '人物'], ['lore', '背景'], ['location', '地点'], ['organization', '组织'],
   ['event', '事件'], ['item', '物品'], ['quest', '任务'], ['rule', '规则'], ['style', '文风'], ['forbidden', '禁则'],
@@ -56,7 +59,7 @@ let draftDirty = false
 let draftBaseline = ''
 let draftOwnerWorldbookId = ''
 const externalConflict = ref(false)
-const fingerprint = entry => JSON.stringify(entry || null)
+const fingerprint = entry => entry?.kernelSourceHash ?? JSON.stringify(entry || null)
 function preserveExternalDraft() {
   if (draftDirty && selectedId.value && !selectedEntry.value?.__assistantPendingCreate) saveEntryPanelDraft(draftOwnerWorldbookId, selectedId.value, 'setting', { baseline: draftBaseline, draft: { ...draft } })
 }
@@ -71,6 +74,7 @@ function overwriteExternalDraft() {
 const { catalog: entryCatalog, relatedIds: assistantEntryIds, state: assistantEdits, field: assistantField, act: assistantAct } = useAssistantObjectEdits({ review: () => props.assistantReview, items: () => props.worldbook?.entries || [], selectedId: () => selectedId.value, worldbook: () => props.worldbook, emit: action => emit('assistant-edit-action', action) })
 const sceneHint = computed(() => props.sceneClues?.location || null)
 const filterTypes = computed(() => {
+  if (props.worldbook?.storage === 'data-kernel') return KERNEL_SETTING_TYPES.map(({ value, label }) => [value, label])
   const known = new Set(ENTRY_TYPES.map(([type]) => type))
   const additional = [...new Set(entryCatalog.value.map(entry => entry.type).filter(type => type && !known.has(type)))]
   return [...ENTRY_TYPES, ...additional.map(type => [type, type])]
@@ -129,7 +133,7 @@ function loadDraft(entry) {
     name: entry?.name || '', type: entry?.type || 'general', content: entry?.content || '',
     keysText: (entry?.keys || []).join('、'), group: entry?.injection?.group || '', mode: entry?.injection?.mode || 'selective'
   })
-  const saved = readEntryPanelDraft(props.worldbook?.id, entry?.id, 'setting')
+  const saved = entry && readEntryPanelDraft(props.worldbook?.id, entry?.id, 'setting')
   if (saved?.draft && typeof saved.baseline === 'string') {
     for (const key of Object.keys(draft)) if (typeof saved.draft[key] === 'string') draft[key] = saved.draft[key]
     draftBaseline = saved.baseline; draftDirty = true; externalConflict.value = true
@@ -185,10 +189,23 @@ function flushSave() {
   saveTimer = null
   if (!draftDirty || selectedEntry.value?.__assistantPendingCreate) return
   if (draftOwnerWorldbookId !== String(props.worldbook?.id || '')) { preserveExternalDraft(); return }
-  if (fingerprint(selectedEntry.value) !== draftBaseline) { externalConflict.value = true; preserveExternalDraft(); return }
-  draftDirty = false
+  if (externalConflict.value || fingerprint(selectedEntry.value) !== draftBaseline) { externalConflict.value = true; preserveExternalDraft(); return }
   const payload = entryPayload()
-  if (payload) emit('update', selectedEntry.value.id, payload, { silent: true })
+  if (!payload) { preserveExternalDraft(); return }
+  const owner = draftOwnerWorldbookId
+  const entryId = selectedEntry.value.id
+  const submitted = { baseline: draftBaseline, draft: { ...draft } }
+  draftDirty = false
+  emit('update', entryId, payload, {
+    silent: true,
+    onFailure(result) {
+      if (selectedId.value === String(entryId) && draftOwnerWorldbookId === owner) {
+        draftDirty = true
+        externalConflict.value = result.reason === 'CONFLICT'
+        preserveExternalDraft()
+      } else saveEntryPanelDraft(owner, entryId, 'setting', submitted)
+    }
+  })
 }
 function scheduleSave() {
   if (hydrating || !selectedEntry.value || selectedEntry.value.type === 'character' || selectedEntry.value.__assistantPendingCreate) return
@@ -200,10 +217,18 @@ function scheduleSave() {
 function startCreate() {
   flushSave()
   const seed = props.selectedText.trim().slice(0, 28)
+  if (props.worldbook?.storage === 'data-kernel') {
+    createRequest.value = { type: 'entry', initialName: seed, bookId: props.bookId, worldbookId: props.worldbook.id }
+    return
+  }
   emit('create', {
     name: seed || tr('新设定'), type: 'general', keys: seed ? [seed] : [], content: '',
     injection: { mode: 'selective', probability: 100, cooldown: 0, depth: 1, excludeRecursion: false, group: '设定' }
   })
+}
+function created(resources) {
+  createRequest.value = null
+  emit('created', resources[0].id)
 }
 function toggleFolder(name) {
   const next = new Set(collapsedFolders.value)
@@ -265,6 +290,7 @@ onBeforeUnmount(() => { contentResizeObserver?.disconnect(); flushSave(); preser
 </script>
 
 <template>
+  <CreateDialog v-if="createRequest" :request="createRequest" @close="createRequest = null" @created="created" />
   <section class="authoring-setting-workbench catalog-workbench" data-catalog="settings">
     <main class="setting-sheet catalog-sheet">
       <div v-if="externalConflict" class="catalog-external-conflict" role="alert"><p>{{ tr('条目已更新，当前输入尚未保存。') }}</p><button type="button" @click="reloadExternalDraft">{{ tr('载入最新') }}</button><button type="button" @click="overwriteExternalDraft">{{ tr('保存当前输入') }}</button></div>

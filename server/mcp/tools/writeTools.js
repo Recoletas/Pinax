@@ -1,28 +1,19 @@
 import { writeChapterProposal } from '../chapterProposals.js'
+import { projectRef } from '../localProjects.js'
 import { getExpert } from '../experts/registry.js'
 
 export const writeTools = [
   {
     name: 'pinax_chapter_write',
     title: '提交章节修改提案（审阅档）',
-    description: [
-      '把改写结果写成审阅提案，存到项目 .pinax/proposals/ 下的 JSON 文件，绝不修改 正文/ 原稿、大纲或项目清单。',
-      '提案含目标章节、原文修订标记、新正文、备注与来源，作者看过再自行决定是否落稿。',
-      '内容与原文相同时拒绝写入（ERR_PROPOSAL_UNCHANGED）；同章节同内容已存在提案时直接复用。',
-      '仅本地项目文件夹可用；公网环境整组禁用。'
-    ].join('\n'),
+    description: '将待审阅的改写稿保存到作品运行库。提案绑定原文哈希，可用 pinax_chapter_read 查看。相同版本的同一提案会复用。',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
       properties: {
-        projectPath: {
-          type: 'string',
-          description: '本地项目文件夹的绝对路径（目录内须有 .pinax/project.json）。'
-        },
-        projectId: {
-          type: 'string',
-          description: '注册表中的 projectId，或已绑定到本地文件夹的 bookId。'
-        },
+        ...projectRef,
+        chapterId: { type: 'string', description: '稳定章节 ID。' },
+        contentHash: { type: 'string', description: '提交改稿依据的原文版本，来自 pinax_chapter_read。' },
         chapterIndex: {
           type: 'integer',
           minimum: 0,
@@ -55,22 +46,16 @@ export const writeTools = [
       },
       allOf: [
         { anyOf: [{ required: ['projectPath'] }, { required: ['projectId'] }] },
-        { anyOf: [{ required: ['chapterIndex'] }, { required: ['chapterTitle'] }] }
+        { anyOf: [{ required: ['chapterId'] }, { required: ['chapterIndex'] }, { required: ['chapterTitle'] }] }
       ],
-      required: ['content']
+      required: ['content', 'contentHash']
     },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     run: async (args) => {
       const known = args.expertId ? getExpert(args.expertId).expert : null
       return writeChapterProposal({
-        projectPath: args.projectPath,
-        projectId: args.projectId,
-        chapterIndex: args.chapterIndex,
-        chapterTitle: args.chapterTitle,
-        content: args.content,
-        note: args.note,
-        expert: args.expertId ? { id: args.expertId, name: known?.name || '' } : null,
-        requestId: args.requestId
+        ...args,
+        expert: args.expertId ? { id: args.expertId, name: known?.name || '' } : null
       })
     }
   }

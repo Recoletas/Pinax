@@ -11,9 +11,13 @@ import {
   loadGeneratedImageLibrary,
   removeGeneratedImageFromLibrary
 } from '../../services/media/mediaAssetStore'
-import { COMIC_IMAGE_NEGATIVE_PROMPT } from '../../services/media/comicImagePrompt'
 import { draftImageDescription } from '../../services/media/imageDescriptionService.js'
 import { loadImageGenerationRun, removeImageGenerationRun, saveImageGenerationRun, updateImageGenerationRunItem } from '../../services/media/imageGenerationRunStore.js'
+
+const COMIC_IMAGE_NEGATIVE_PROMPT = [
+  '拼贴', '分屏', '多联画', '边框', '气泡', '字幕', '文字', '水印',
+  'collage', 'split screen', 'speech bubble', 'text', 'watermark'
+].join('，')
 
 const props = defineProps({
   storageKey: {
@@ -238,8 +242,8 @@ watch(referenceSelectionLimit, (limit) => {
   selectedReferenceIds.value = selectedReferenceIds.value.slice(-limit)
 })
 watch(() => [imageSelectedModel.value, selectedReferenceIds.value.join('|')], () => { allowTextOnlyReference.value = false })
-watch(imageSelectedModel, (id) => {
-  if (!id) return
+watch(imageSelectedModel, (id, previous) => {
+  if (!id || !previous) return
   try { saveSelectedImageProviderConfigId(id) } catch { /* 本次选择仍生效，写盘失败不阻塞生成 */ }
 })
 const effectiveLibrarySourceRefs = computed(() => (

@@ -11,14 +11,25 @@ let checks = 0
 const req = policy => ({ bookId: 'book', assistantPolicy: policy, taskKind: 'assistant', intent: '试试第一个方向', kernel: { blocks: [] } })
 const make = (policy = permission, pending = []) => createAssistantTask(req(policy), snapshot, () => {}, pending)
 const tool = (task, name) => task.tools.find(item => item.name === name)
-const payloadOf = result => JSON.parse(result.content[0].text)
+const payloadOf = result => result.details?.proposalPayload ?? JSON.parse(result.content[0].text)
 const textTurn = text => ({ message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text }] } })
 const toolTurn = name => ({ message: { role: 'assistant', stopReason: 'toolUse', content: [{ type: 'toolCall', id: 'call', name, arguments: {} }] } })
 const change = { kind: 'chapter', targetId: 'chapter', operation: 'replace', field: 'content', before: '甲推开门。', after: '甲先敲门。', reason: '谨慎' }
+{
+  const sample = make()
+  const edit = { ...change, after: '雨落在石阶上。'.repeat(400) }
+  const result = await tool(sample, 'submit_edit_proposals').execute('', { changes: [edit] })
+  const receipt = JSON.parse(result.content[0].text)
+  assert.equal(receipt.status, 'pending')
+  assert.equal(result.details.proposalPayload.changes[0].after, edit.after)
+  const fullLength = JSON.stringify(result.details.proposalPayload).length
+  assert.ok(result.content[0].text.length < fullLength / 10)
+  process.stdout.write('edit receipt chars: ' + result.content[0].text.length + ' / ' + fullLength + '\n')
+}
 const task = make()
 
-// A denied edit is a recoverable tool result. It does not terminate the native loop.
-assert.equal((await tool(task, 'submit_edit_proposals').execute('', { changes: [{ ...change, targetId: 'other', before: '另一章' }] })).isError, true); checks++
+// Cross-chapter candidates survive until the author decides their scope.
+assert.equal(payloadOf(await tool(make(), 'submit_edit_proposals').execute('', { changes: [{ ...change, targetId: 'other', before: '另一章' }] })).ok, true); checks++
 assert.equal(task.state.delivery, null); checks++
 assert.equal(assistantToolGuard(task, 'manuscript'), undefined); checks++
 assert.equal(payloadOf(await tool(task, 'submit_edit_proposals').execute('', { final: true, changes: [change] })).ok, true); checks++
@@ -368,7 +379,7 @@ assert.equal(acceptedAppend.normalizations.length, 1); checks++
 assert.equal(payloadOf(await tool(make(), 'submit_edit_proposals').execute('', { changes: [{ ...anchoredAppend, before: '甲推' }] })).ok, false); checks++
 const truncated = createAssistantTask(req(permission), { domains: { manuscript: [{ id: 'chapter', text: '甲推开门。', sourceLength: 20000 }] } })
 assert.equal(payloadOf(await tool(truncated, 'submit_edit_proposals').execute('', { changes: [anchoredAppend] })).ok, false); checks++
-assert.equal(payloadOf(await tool(make(), 'submit_edit_proposals').execute('', { changes: [{ ...anchoredAppend, targetId: 'other', before: '另一章' }] })).ok, false); checks++
+assert.equal(payloadOf(await tool(make(), 'submit_edit_proposals').execute('', { changes: [{ ...anchoredAppend, targetId: 'other', before: '另一章' }] })).ok, true); checks++
 const failedEdit = make()
 await tool(failedEdit, 'submit_edit_proposals').execute('', { changes: [{ ...anchoredAppend, before: '不在末尾的原文' }] })
 assert.equal(failedEdit.state.delivery, null); checks++

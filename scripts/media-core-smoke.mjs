@@ -7,7 +7,6 @@ try {
   const page = await browser.newPage()
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
-  await page.route('**/api/localmirror/capabilities', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'ISOLATED_OFFLINE_FIXTURE' }) }))
   await page.goto(process.env.PINAX_MEDIA_SMOKE_URL || 'http://127.0.0.1:5307')
   // Warm lazy dependencies before creating fixtures: Vite may reload once while optimizing them.
   await page.evaluate(() => import('/src/services/media/mediaAssetStore.js'))
@@ -20,11 +19,11 @@ try {
     check(image.width === 1 && image.height === 1, 'real image decode dimensions')
     check((await media.getMediaAssetDataUrl(image.id)).startsWith('data:image/png;base64,'), 'real IndexedDB/FileReader roundtrip')
     const child = await media.saveMediaAsset({ id: 'browser-child', parentAssetId: image.id, projectId: 'isolated-project' }, { binary: png })
-    localStorage.setItem(STORAGE_KEYS.COMIC_PAGES, JSON.stringify([{ imageTakeIds: [child.id] }]))
+    localStorage.setItem(STORAGE_KEYS.STORYBOARD_DOCUMENTS, JSON.stringify([{ referenceImageIds: [child.id] }]))
     let blocked = false
     try { await media.deleteMediaAsset(child.id) } catch { blocked = true }
     check(blocked, 'referenced image must survive deletion')
-    localStorage.removeItem(STORAGE_KEYS.COMIC_PAGES)
+    localStorage.removeItem(STORAGE_KEYS.STORYBOARD_DOCUMENTS)
     const ids = await media.listMediaBinaryIds()
     check(ids.includes(image.id) && ids.includes(child.id), 'backup binary enumeration')
     const bytes = await media.getMediaBinaryById(child.id)

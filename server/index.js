@@ -19,7 +19,7 @@ import createMediaRouter from './routes/media.js'
 import createImageRouter from './routes/image.js'
 import researchRouter from './routes/research.js'
 import { createKnowledgeRouter } from './routes/knowledge.js'
-import { createLocalMirrorRouter } from './routes/localMirror.js'
+import { createKernelRouter } from './routes/kernel.js'
 import { startStoryAgentRuntime } from './services/storyAgentRuntime.js'
 import { createStoryAgentRouter } from './routes/storyagent.js'
 import { createCollaborationRouter } from './routes/collaboration.js'
@@ -82,7 +82,12 @@ app.use('/api/generate', generateRouter)
 app.use('/api/preferences', preferencesRouter)
 app.use('/api/advisor', advisorRouter)
 app.use('/api/research', researchRouter)
-app.use('/api/localmirror', createLocalMirrorRouter())
+const kernelApi = createKernelRouter({
+  root: process.env.PINAX_KERNEL_PROJECT_ROOT,
+  trustedOrigin: process.env.PINAX_KERNEL_LOCAL_ORIGIN,
+  publicDeployment: Boolean(publicOrigins.length || process.env.PINAX_PROXY_SECRET)
+})
+app.use('/api/kernel', kernelApi.router)
 app.use('/api/knowledge', createKnowledgeRouter())
 app.use('/api/storyagent', createStoryAgentRouter())
 app.use(mediaRouter)
@@ -181,6 +186,7 @@ export async function stopServer() {
     server.close(() => resolveClose())
   })
   collaborationRepository?.close()
+  kernelApi.close()
 }
 
 const isDirectRun = process.argv[1] && resolve(process.argv[1]) === resolve(__filename)

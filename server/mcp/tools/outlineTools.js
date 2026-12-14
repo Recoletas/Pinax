@@ -1,21 +1,11 @@
-import { readOutline, resolveProject } from '../localProjects.js'
-
-const projectRef = {
-  projectPath: {
-    type: 'string',
-    description: '本地项目文件夹的绝对路径（目录内须有 .pinax/project.json）。'
-  },
-  projectId: {
-    type: 'string',
-    description: '注册表中的 projectId，或已绑定到本地文件夹的 bookId。'
-  }
-}
+import { projectRef, resolveProject, outlineSummary } from '../localProjects.js'
+import { withKernelProject } from '../../services/dataKernel/projectAccess.mjs'
 
 export const outlineTools = [
   {
     name: 'pinax_outline_read',
     title: '读取大纲',
-    description: '读取「大纲/outline.json」的节点与连线（结构化）。只有 大纲.md 时返回 warning，不编造节点。',
+    description: '读取作品大纲的节点和连线，可用 maxNodes 限制返回的节点数。',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -28,7 +18,7 @@ export const outlineTools = [
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     run: async (args) => {
       const resolved = resolveProject(args)
-      return readOutline(resolved.root, args)
+      return withKernelProject(resolved, query => outlineSummary(query('narrative.read', { kind: 'outline' }).data, args))
     }
   }
 ]

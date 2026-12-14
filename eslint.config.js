@@ -5,8 +5,7 @@ import globals from 'globals'
 // 环境 no-undef 修复依据：
 // - vitest.config.js `test.globals: true` → 测试文件可直接用 describe/it/expect/vi；
 //   vitest SSR transform 还向测试源码注入 __dirname。
-// - server/scripts 与根配置文件运行在 Node。
-// 三个 files 组合互不重叠；base（无 files）只承担规则与浏览器全局。
+// - server、Electron 主进程、脚本与根配置文件运行在 Node。
 const testFiles = [
   'src/__tests__/**/*.js',
   'src/**/*.{test,spec}.{js,mjs}',
@@ -15,11 +14,11 @@ const testFiles = [
   'packages/**/*.{test,spec}.{js,mjs}'
 ]
 const nodeFiles = [
-  'server/**/*.js',
+  'server/**/*.{js,mjs}',
   'scripts/**/*.{js,mjs,cjs}',
   // 仓库内置 skill 自带的可执行脚本（如 project-bootstrap 的只读盘点）同样跑在 Node。
   'agent-skills/**/scripts/*.{js,mjs,cjs}',
-  'electron/**/*.js',
+  'electron/**/*.{js,mjs}',
   '*.config.{js,mjs,cjs}',
   'vitest.setup.js'
 ]
@@ -75,6 +74,13 @@ export default [
     files: nodeFiles,
     languageOptions: {
       globals: { ...globals.node }
+    }
+  },
+  {
+    // Electron Forge 的 Vite 插件为主进程注入窗口入口。
+    files: ['electron/main.mjs'],
+    languageOptions: {
+      globals: { MAIN_WINDOW_VITE_DEV_SERVER_URL: 'readonly', MAIN_WINDOW_VITE_NAME: 'readonly' }
     }
   }
 ]

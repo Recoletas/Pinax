@@ -176,6 +176,11 @@ function createDatabaseOwner(raw, reader) {
       synchronous: raw.pragma('synchronous', { simple: true }),
       busyTimeout: raw.pragma('busy_timeout', { simple: true })
     }),
+    removeNativeItem(id) {
+      if (statements.pendingItem.get(id)) throw desktopError(DESKTOP_ERROR_CODES.STALE_REVISION, '章节仍在写入')
+      raw.prepare("DELETE FROM legacy_records WHERE id = ? AND record_type = 'native-chapter-binding'").run('binding-' + id)
+      raw.prepare('DELETE FROM project_items WHERE id = ?').run(id)
+    },
     insertItem: (item) => statements.insertItem.run(item),
     updateItemRevision(input) {
       const result = statements.updateItem.run(input)

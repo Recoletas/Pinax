@@ -1,3 +1,6 @@
+import { getWritingDocumentMarkdown, getWritingMarkdownPosition } from '../../writing/writingDocumentSchema.js'
+import { verifyReviewFinding } from '../../../../shared/reviewEvidenceValidator.mjs'
+import { fatigueVocabulary, scanFatigue } from '../../../../shared/fatigueReview.js'
 import { inferWritingLanguage } from '../../../../shared/writingLanguage.js'
 import {
   normalizeAuthoringReviewFindings,
@@ -405,8 +408,19 @@ export function createAuthoringReviewSession(input = {}) {
   const styleDirectives = resolveAuthoringReviewStyleDirectives(input.styleInputs || {})
   const coverage = buildAuthoringReviewCoveragePlan(positionIndex, windows, source, scopeNodeIds)
 
+  const vocabulary = fatigueVocabulary(input.source?.previousChapterTexts, input.source?.forbiddenWords)
+  const reviewBlocks = [...new Map(windows.flatMap(window => window.blocks.map(block => [block.nodeId, block]))).values()]
+  const fatigue = scanFatigue(reviewBlocks, vocabulary, AUTHORING_LOCAL_REVIEW_FINDING_LIMIT)
+  const markdown = fatigue.length ? getWritingDocumentMarkdown(source.document) : ''
+  const fatigueFindings = fatigue.flatMap(({ block, offset, quote, reason }) => {
+    const finding = localFinding('repetition', reason, block, offset, offset + quote.length)
+    const absolute = getWritingMarkdownPosition(source.document, block.nodeId, finding.target.startOffset)
+    const verified = verifyReviewFinding(markdown, { category: '重复', judgement: 'issue', message: reason, sourceRefs: [{ quote, offset: absolute }] })
+    return verified ? [{ ...finding, sourceRefs: verified.sourceRefs }] : []
+  })
   return deepFreeze({
     schemaVersion: AUTHORING_REVIEW_SESSION_SCHEMA_VERSION,
+    fatigueFindings,
     sessionId: text(input.sessionId).trim() || fingerprint,
     fingerprint,
     status: 'ready',
@@ -755,6 +769,8 @@ export function collectLocalAuthoringProofingFindings(session, {
     if (rawFindings.length >= findingLimit) break
     rawFindings.push(...collectRepeatedWordFindings(block, findingLimit - rawFindings.length))
   }
+  const fatigue = session.fatigueFindings || []
+  rawFindings.push(...fatigue.slice(0, findingLimit - rawFindings.length))
   return normalizeAuthoringReviewFindings(rawFindings, {
     blocks: blocks.map((block) => ({ ...block, text: block.fullText || block.text })),
     maxFindings: findingLimit,
@@ -765,6 +781,9 @@ export function collectLocalAuthoringProofingFindings(session, {
     documentRevision: session.target.documentRevision,
     allowedEvidenceRefs: session.allowedEvidenceRefs,
     source: 'local'
+  }).map(finding => {
+    const hit = fatigue.find(raw => raw.target.nodeId === finding.target.nodeId && raw.target.startOffset === finding.target.startOffset && raw.reason === finding.reason)
+    return hit ? { ...finding, checker: 'local.fatigue', sourceRefs: hit.sourceRefs } : finding
   })
 }
 
@@ -777,19 +796,21 @@ export function mergeAuthoringReviewFindings(session, batches = [], { maxFinding
   sourceBatches.forEach((batch, index) => {
     const window = batchWindow(session, batch, index)
     if (!window) return
+    const blockOffsets = new Map(window.blocks.map(block => [block.nodeId, block.reviewStartOffset]))
     const rawFindings = (Array.isArray(batch) ? batch : batch?.findings)?.map((finding) => {
       const target = finding?.target || {}
       const nodeId = text(finding?.start?.nodeId || target.nodeId || finding?.nodeId).trim()
-      const block = window.blocks.find((item) => item.nodeId === nodeId)
-      const base = Math.max(0, Number(block?.reviewStartOffset) || 0)
-      if (!base) return finding
-      const add = (value) => Number.isFinite(Number(value)) ? Number(value) + base : value
+      const endId = text(finding?.end?.nodeId || target.endNodeId || finding?.endNodeId || nodeId).trim()
+      const base = blockOffsets.get(nodeId) ?? 0
+      const endBase = blockOffsets.get(endId) ?? 0
+      if (!base && !endBase) return finding
+      const add = (value, offset) => Number.isFinite(Number(value)) ? Number(value) + offset : value
       return {
         ...finding,
-        ...(finding.start ? { start: { ...finding.start, offset: add(finding.start.offset) } } : {}),
-        ...(finding.end ? { end: { ...finding.end, offset: add(finding.end.offset) } } : {}),
-        target: { ...target, startOffset: add(target.startOffset ?? finding.startOffset), endOffset: add(target.endOffset ?? finding.endOffset) },
-        startOffset: add(finding.startOffset), endOffset: add(finding.endOffset)
+        ...(finding.start ? { start: { ...finding.start, offset: add(finding.start.offset, base) } } : {}),
+        ...(finding.end ? { end: { ...finding.end, offset: add(finding.end.offset, endBase) } } : {}),
+        target: { ...target, startOffset: add(target.startOffset ?? finding.startOffset, base), endOffset: add(target.endOffset ?? finding.endOffset, endBase) },
+        startOffset: add(finding.startOffset, base), endOffset: add(finding.endOffset, endBase)
       }
     })
     const findings = normalizeAuthoringReviewFindings(rawFindings, {

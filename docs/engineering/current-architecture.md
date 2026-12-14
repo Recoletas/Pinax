@@ -2,6 +2,21 @@
 
 [pinax0.0.2 软件规格与设计说明书](<../releases/pinax0.0.2/pinax0.0.2 软件规格与设计说明书.pdf>)
 
+## 本机作品数据层（2026-12-14）
+
+主工作区固定 `@pinax/core` 0.51.1。Core 提供世界对象契约和编辑动作，`server/services/dataKernel/` 持有文件事务和两座 SQLite 库。桌面 IPC、Express、MCP 及知识检索共用 `projectHost.mjs`。各入口只负责选择作品、参数校验和结果传递。
+
+| 用途 | 实现与数据归属 |
+|---|---|
+| 书架 | `projectRegistry.mjs` 在用户目录的 `.pinax/projects.json` 登记路径和项目身份。`useDesktopBookshelf.js` 将其他项目作为打开入口，仅当前目录参与编辑。 |
+| 原稿 | `kernelManuscript.mjs` 按 `manuscript/order.json` 绑定原件。正文按原有换行写回。批注、章内大纲和场景锚点单独保存在 `narrative/chapters/`。 |
+| 设定与检索 | `objects/` 保存三种本体及四个正文分区。`.pinax/index.db` 派生中文全文、关系和反向引用索引。正式审稿只取正式条目的客观事实与公开且已确立的关系。 |
+| 助手 | `electron/harness/kernelTools.mjs` 将本轮查询交给项目宿主。`editBatch.mjs` 核对各目标版本，并将改稿回执、快照和会话保存在 `.pinax/runtime.db`。 |
+
+桌面打开目录时区分内核作品、已有 SQLite 工作区和绑定的原稿。内核宿主拒绝混合布局。书架切换不会转换文件。详细约定见[目录布局](./pinax-project-spec.md)、[读写接口](./project-file-stores.md)和[检索](./project-catalog.md)。
+
+## 早期集成记录
+
 2026-11-06 集中交付补充：此前11-05的“未验证”说明为当轮证据。最新代码已通过完整门禁（30文件/290用例）及书稿导入、章节导入、选区引用、备份恢复4条隔离浏览器旅程；真实模型恢复质量仍未验收。提交与细项见 docs/LOG.md。
 
 2026-11-24 主 Pinax 固定 `@pinax/core` 0.45.0（`6d19e18`）。作品级命题、正式事实、人物知情、读者揭示与用稿由同库事务维护，地图按地点条目消费已确认的事件。Web 管理 IndexedDB 第十二版升级、稿面定位和交互。SQLite 继续负责文件目录投影，完整 ZIP 的账本域为第二十四版。[小说世界模型](./novel-world-model.md)
@@ -9,7 +24,6 @@
 2026-11-06 跨端接线记录：主Pinax和Pinix消费独立`@pinax/core`0.16.0（`e56a0bc`），固定tarball/provenance在各自`vendor/core/`。不依赖兄弟仓库；Next本轮不改。媒体、资料归档/解析及体验/跑团批次均已实际接线；SQLite的本地Worker/HTTP/MCP读与显式同步已接，正式文件写入适配和设备验收仍另列。
 
 核对日期：2026-10-16。实现基线为 main 的 `cb6ee525`，发布记录见 [2026-10-15 回执](../agent-runs/release-20261015.md)。本文描述代码职责；运行检查和模型质量证据见[验证状态](../src/test-status.md)。
-
 
 2026-11-06 数据层接线：[本地项目 SQLite 派生目录](./project-catalog.md)已接Worker、本地HTTP和MCP，显式sync后可跨正文/设定/构思/资料字面检索。项目上下文附目录就绪状态，不暗中同步。文件仍是事实源，浏览器正式保存和RAG链路不变。
 
@@ -29,17 +43,18 @@ Web、Pinix、Next锁定独立`@pinax/core`0.12.0；来源commit及完整性见v
 
 ## 1. 运行结构
 
-Pinax 是 Vue 3 工作区、浏览器本地数据和 Express 服务的组合。文本模型由独立 Storyflow / pi-agent 运行器提供，图片和视频使用各自的渠道适配器。
+Pinax 由 Vue 3 工作区、Electron 桌面宿主和 Express 服务组成。文本模型可通过本机助手或 Storyflow 运行器接入。图片与视频使用各自的渠道适配器。
 
 ```text
-浏览器 Vue 工作区
-  ├─ 书稿 / 设定 / 素材 owner → localStorage、IndexedDB
+Vue 工作区
+  ├─ 桌面内核作品 → Electron IPC → Data Kernel → 项目文件、索引库、运行库
+  ├─ 浏览器作品 → 书架与设定仓储 → localStorage、IndexedDB
   ├─ 普通文本、推演 → Express → kitModelGateway → Storyflow 任务面
   ├─ 助手多轮工具 → /api/storyagent → Storyflow 任务面（loopback 8451）
   │                                       ↓ 提议 / planned 生成请求
   │                    浏览器复核授权、原文修订 → 正式写入 / 撤销
   ├─ 图片 / 视频 → Express 或已配置媒体适配器
-  └─ 本机项目 → /api/localmirror、/api/knowledge（公网禁用）
+  └─ 本机 HTTP → /api/kernel、/api/knowledge → 项目宿主
 ```
 
 普通文本调用和助手工具循环共享运行器与当前文本模型，但保留各自的任务协议和 UI。不是把所有功能都变成同一个聊天 Agent。运行器缺失时返回不可用，不回退成浏览器直连文本模型。
@@ -47,8 +62,6 @@ Pinax 是 Vue 3 工作区、浏览器本地数据和 Express 服务的组合。�
 服务器部署需要前端 `dist`、后端生产依赖和编译后的运行包；只更新前端无法更新正在运行的工具。构建、启动和回滚见[运行包发布](./agent-runtime-deployment.md)。
 
 模型配置统一在 SettingsPopup 的 models 分区。`useSettingsPopup.open('ai'/'media')` 保留旧调用别名并定位文本/图片；工作区快速选择通过 `ModelPickerMenu` 复用对应 store，`modelConfigEvents` 在同页同步增删改与默认选择。重新生成不重置当前权限。助手发送前复制模型和权限，`prepared.modelConfig/modelSettings` 只在内存及请求链中使用，不进入消息或任务日志；正文委托将模型快照传入原推演 executor。Express 的 AsyncLocalStorage 将本次配置传给 complete/stream/capability，运行器 `requestScopedRuntimeConfig` 复制 cfg 后运行，不调用全局 applyModelPatch、不持久化密钥。公网拒绝请求自定义文本配置；旧运行器缺少 requestModels 能力时，自定义模型请求明确拒绝，避免静默用错模型。
-
-0.14媒体接线：23个漫画/分镜/生成/导出/配置模块进入Core，旧服务路径转发纯函数或实例化仓储/服务。漫画页schema5、素材媒体ID及分镜文档schema1不变，不迁作者数据。Core负责草稿字段合并、防旧稿覆盖、阶段/候选来源、生成结果归属和保存重试；Host提供字符串存储、IDB/Blob、页面变更事件、书籍/地点查询和模型/供应商请求。视频HTTP/下载与原生地址解析留Host。Pinix复用主项目规则并补显示/保存入口，stage图保持原身份和谱系，不伪造普通take；备份保留图片模型选择键。Node/npm消费与真实浏览器均验证了版本/恢复、失败保留、迟到结果和导出；没有以脚本供应商冒充真实模型质量。
 
 0.15资料接线：`sourceArchiveRepository`管理来源/分块/创建工作区、共享引用、并发去重、清理、容量与备份规则；章节、编码、报告、选段、EPUB阅读顺序独立共享。Host浏览器store保留原DB名/v1/schema，读取以单快照、跨表写入以单事务确认，结束后关闭连接；内存fallback只在没有IDB能力时使用，真实数据库失败会拒绝。Core单owner写队列不是跨标签页锁，也不是所有数据库已迁SQLite的声明。分块FNV哈希只作桶，比较原文后复用；不重写旧ID/哈希，不自动修复历史丢失的原文。SDK/worker在Host，DOCX按浏览器/Node的参数差异适配；资料解析不会自动成为正式设定或世界事实，归档仍是提取原文与定位，非新增原文件二进制保存。
 
@@ -80,11 +93,11 @@ Pinax 是 Vue 3 工作区、浏览器本地数据和 Express 服务的组合。�
 
 ### 项目目录
 
-`ProjectDirectory` 从既有 owner 读取章节、构思、绑定世界书、来源、素材和漫画页。默认文件夹为正文、构思、设定、资料、素材、漫画；世界书下的人物等分类是派生视图。
+`ProjectDirectory` 汇集章节、构思、设定、资料和素材。章节与世界书条目的内容由各自仓储提供，目录只组织资源位置。
 
 `src/services/workspace/projectDirectory.js` 只保存文件夹、归档位置、排序和同书资源关联。持久键 `pinax-project-directory:v1:<bookId>` 及显示偏好已纳入备份。资源 ID 不由名称或路径生成；移动目录不改变章节叙事/导出顺序，也不改变资源类型和作品归属。移除文件夹把内容移到上一级，不删除原件。
 
-项目文档仍是只读集合入口，并未把所有磁盘文件逐个注册成可写资源。漫画页用稳定 pageId 进入现有漫画编辑 owner；格、阶段、候选仍由漫画存储维护。跨作品移动和共享世界容器不能按普通目录节点处理。
+项目文档由 `DocumentReader.vue` 经 `kernelDocuments.js` 按需读取，显式刷新会重新检查目录。作品规则和词汇表使用相同的文档入口。
 
 ### 内置扩展
 
@@ -96,15 +109,15 @@ Pinax 是 Vue 3 工作区、浏览器本地数据和 Express 服务的组合。�
 
 | 数据 | 唯一写入边界 | 保存与限制 |
 | --- | --- | --- |
-| 书稿、章节、writing units | `writingBooksRepository`，由编辑事务调用 | `writing_books`；页面不能维护平行书稿 store |
-| 世界书与条目 | `worldStore` durable mutation owner | 浏览器缓存与绑定文件接缝并存；不能描述为全量磁盘唯一真源 |
-| 世界书文件 | `worldbookFileRepository`、服务端 local mirror | 从 bookId 解析项目绑定；文件身份/解析错误阻断，合法空文件不回填 |
+| 书稿和章节 | `writingBooksRepository`、`kernelWritingBook` | 桌面内核按章序操作原稿，浏览器工作区使用本地书架 |
+| 世界书与条目 | `worldStore` 在创建时注入条目写入接口 | 内核作品按对象哈希提交，浏览器作品使用本地仓储 |
+| 作品资料 | `ProjectInfoPanel`、`kernelBookMetadata` | 仅提交修改过的清单和创作方向字段，分别核对读取版本 |
 | 当前场、推演和干预 | `services/agents/authoring/` 会话与事务 | 正式场景有限持久化，草稿/运行状态不等于正式事实 |
-| 助手对话 | 每书助手会话与 `authoring_assistant_conversation:` 存储 | 宿主持有运行会话，页面提供可释放编辑绑定 |
+| 助手对话 | 作品会话仓储 | 内核作品写入运行库，浏览器按作品保存会话，页面管理编辑绑定 |
 | 来源归档 | `worldbookSourceArchive` | IndexedDB 中解析内容和出处，不保证保存输入文件原始二进制 |
 | 素材与媒体 | `narrativeAssets`、`mediaAssetStore` | 素材元数据与媒体 Blob 分域保存 |
 | 记忆与事实 | 浏览器 memory/ledger owner | Dexie/IndexedDB 的事实、证据、决定、修订；不连接外部 Utopia 服务 |
-| 画布 | `proseCanvasRepository` | 按作品保存；旧全局数据只做保守迁移 |
+
 | 跑团 | `gameStore` 与 experience coordinator | 保留原存档和剧情 owner，不成为书稿真源 |
 | 地图 | `geographyStore` 与 world-map 服务 | 地图几何、世界书地点与历史投影有各自边界 |
 | 模型配置 | 原文本/图片/视频 store，共用设置分区与快速选择器 | 选择只更新偏好；发送时冻结快照，Express 请求上下文及运行器按任务隔离，公网不开放自定义文本配置 |
@@ -114,13 +127,11 @@ Web 工作台按持久修订保存章节。在支持 Web Locks 的浏览器中�
 
 读取大型书架时，工作台标签、最近记录和参考面板共享同一已提交版本的只读快照。按章书架发生变化时，下次读取返回新快照，已打开的旧快照保留原内容。需要编辑的调用方通过 `loadWritingBooks()` 取得独立副本。
 
-自动保存、助手采用与撤销、书架恢复和已核实的本地化清理共用浏览器书架写锁。助手在等待授权后重新读取目标作品。JSON、ZIP 和桌面迁移按合并后的逻辑书架读写，备份中包含所有章节。两个标签在恢复预览和确认之间改稿时，设置页要求重新核对当前预览。
+浏览器自动保存、助手采用与撤销、书架恢复共用书架写锁。助手在等待授权后重新读取目标作品。JSON、ZIP 和桌面迁移按合并后的逻辑书架读取。
 
-文件镜像以作品绑定的项目身份、修订和指纹核对来源，只安装受管的变更文件。构建载荷时一次归集章节历史，在一次 IndexedDB 只读事务中按世界书的引用取归档和分块。缺少已声明的归档或分块会中止同步。导入旧稿后，绑定盘须重新核对文件版本。本地化中心仅清理已复核可恢复的作品数据，保留混合书架、共享资料库与预览后发生变化的数据。
+桌面内核作品绑定由 `workspaceBinding.js` 持有。关闭作品使旧绑定失效，未绑定时禁止写入。修改条目、章节或资料分别校验各自的版本，切书时不能将编辑写入另一目录或浏览器书架。
 
 完整工作区 ZIP 在每次预览或恢复中只打开一次，每个清单文件都校验 SHA-256。恢复前按清单中的主键比对本地归档和媒体，同一批媒体共用只读事务。归档记录全部相同时可以直接跳过写入。新增或覆盖归档时仍会核对整个资料库的容量。
-
-Electron 的文件项目使用 SQLite 元数据和独立文本。摘要列表返回文件标识、相对路径、修订和上次登记的字节数，完整列表仍可读取正文。读写会话可升级库，只读会话读取受支持的旧库并跳过迁移。应用内文件保存、备份和项目切换串行执行。托管备份在复制过程中计算源文件摘要，发布前验证暂存副本和 SQLite 快照。打开桌面项目与工作台的作品文件夹绑定是两个入口。
 
 助手运行会话由实装 `@earendil-works/pi-agent-core@0.87.1` 的 `AgentHarness` 和 `JsonlSessionRepo` 管理，原生日志保存在运行器任务目录的 `pi-sessions`。普通追问本就沿原任务 resume；本轮补齐持久会话和原生压缩，删除首次启动/重答历史的6条、2400字截断及浏览器60条消息上限。原生自动压缩按模型上下文容量触发；“压缩上下文”调用同一会话的 compact，成功后保留 taskId 和可见消息，不另开任务。正在运行或等待作者回答时不手动压缩；失败保留原会话。旧非 agent 路径仍使用摘要兼容逻辑。
 
@@ -154,9 +165,7 @@ Electron 的文件项目使用 SQLite 元数据和独立文本。摘要列表返
 
 1. **浏览器来源归档**：导入浮窗解析文件，确认后保存来源与片段；提取出的设定仍需审阅。旧 sourceDocuments 迁移保留 archiveRef、sourceRefs、chunkIds 和 contentHash。
 2. **助手快照检索**：当前章保留完整编辑稿，其他章节及整体资源仍按已声明的快照范围读取。人物原文与属性可经 get 分段读取，搜索摘要不代替原文。
-3. **本机知识检索**：`/api/knowledge` 调用 `knowledgeRuntime`，在工作线程执行固定版本 Storyflow 知识内核；按注册项目生成派生索引并检查来源修订。需要独立知识运行包，公网关闭。
-
-本机知识内核已接通，旧文档“完全未接 RAG”不再成立；它也不等于接了公网外部向量数据库。索引有摘要而缺原文时须报明确状态，不能补造原文。`assistantKnowledge: true` 只表示工具已装入，不证明运行包、项目绑定和查询依赖全部就绪。
+3. **本机知识检索**。设定检索经 `object.search` 返回直接命中和一跳公开关系。资料索引经 `knowledgeProjectIndex.js` 从正式设定及允许的项目文档生成，按内容版本复用 Storyflow 知识运行器的编译结果。
 
 助手资源读取：当前章使用发送时的完整编辑稿，空正文不回落旧持久化文本；设定快照包含正文及属性。`manuscript_get` 与助手的 `world_lookup.get` 支持字符范围读取，返回来源、修订、`nextOffset` 和快照缺失标记。搜索仍返回摘要；读全文不再经过摘要截断。其他章节节选和整体请求容量继续声明覆盖范围，不承诺未装入快照的原文可读。
 
@@ -167,7 +176,6 @@ Electron 的文件项目使用 SQLite 元数据和独立文本。摘要列表返
 助手发送时附带轻量 project-state 和协作建议指导。资料库未读到时计数为未知，不宣称为空；来源计数仅覆盖导入资料。模型在正常回复中结合当前任务提出必要的设定整理、保存讨论或参考资料建议，作者同意后沿原工具与权限继续，不通过输入入口代替对话主动性。空输入框的灰字候选由本书状态与最近完成的回复生成，不调用后台模型；Tab（不含修饰键）或显式采纳按钮仅填入草稿，不发送、切权限或写入。Esc略过当前候选，Shift+Tab、已有文字、@引用及输入法组合输入保持原行为；运行中、待回答、待采用及资料未读到时不提供候选。
 
 人物、设定和大纲的助手修改由 `useAssistantObjectEdits` 在原编辑组件内生成只读增删标记；原目录、字段和位置不被独立审阅层替代。待新建对象仅加入视图目录，不走普通自动保存。预览复用纯 `applyAssistantProposal` 计算小范围投影，实际采用仍调用既有授权／修订／durable 事务；投影不是正式数据。采用后“完成”将对象的确认状态写入同一修改回执，切换工具重挂或重新载入会话不再重复确认；同一对象又有新修改时重新展示。本轮设定条目在采用后仍保留在相关目录，不因待采用占位消失而被筛掉。“撤销本轮修改”沿用整轮回执撤销，不声称单对象撤销。作品／世界书绑定不符或已撤销时不投影；后续手工改动不应标为助手新增。
-
 
 当前章节的续写/替换/插入通过 `generate_narrative_draft` 调用浏览器持有的 `AuthoringRunSession → narrativeKernelExecutor → runNarrativeAgentGeneration`。运行器发出 `narrative.request`，浏览器按冻结目标生成并通过作用域内的 `narrative-result` 返回实际草稿；运行器的原生工具调用等待结果，助手随后可继续处理任务。nonce、callId、bookId 和客户端 capability 共同关联请求，取消沿原 signal 传播，不设新的工具次数或任务总时限。页面关闭不承诺恢复仍在执行的生成。旧运行器缺少 `assistantNarrativeExchange` 时前端明确提示更新，避免执行半套协议。
 
@@ -213,20 +221,13 @@ Electron 的文件项目使用 SQLite 元数据和独立文本。摘要列表返
 
 `reserveAssistantCreateIds` 对新建建议与当前资源、同批其他目标的 ID 去重；已有条目的修改仍使用原 ID。运行器先按读取快照分配冲突的新 ID，前端准备建议时再按完整资料复核。ID 重分配只针对 create，不把新建改成对原条目的更新，原文匹配、权限、采用事务与撤销仍生效；分配后的建议再次检查权限，不能通过更换 ID 扩大章节授权。
 
-
 批量修改可分批提交，不设每批8处、整轮32处或96k字符硬上限。`submit_edit_proposals.final` 仅兼容旧请求，不提前结束任务。同一目标/字段/原文的候选可修订，后续工具仍可执行；成功批次随 tool.result 保留，正式采用仍走原事务。候选与问题可共存，等待作者时不自动采用。回答问题后恢复尚未处理的候选，核对当前权限与目标；已采用、放弃或撤销的回执会传回模型，避免再当成未处理。续接失败不删除原候选；流中断保留可复制文字，不自动采用。运行中补充接原生 steering，即使已经生成候选也可在后续边界消费，不通过修改偏好中止旧任务。
 
 运行器对 Anthropic 协议的 MiniMax-M3 系列按请求注入 adaptive thinking，链式保留原 onPayload；其他模型不变。续跑丢弃 error/aborted 的助手消息和未配对的工具调用/结果，避免把截断参数当成下一轮有效历史。
 
 ## 6. 媒体、跑团与任务生命周期
 
-漫画、编导及跑团通过既有工作台组件接入资源宿主，数据继续归原 Repository。移动视图不复制项目数据或重跑生成；没有后台能力的操作仍会阻止关闭，不应先删除 busy guard。
-
-旧素材页面通过兼容壳转到正文画师或原素材阅读；正文选区收集后留在收件箱，编导工作台直接选素材。素材本身未迁移或删除。
-
-漫画单张显示活动进度和计时，批量显示处理数；内置 MiniMax 批量最多两格并行，其余保留上一格参考依赖。请求结果核查只能用同一请求和目标的已归档图片解除占用。
-
-漫画生图先分配当前画面、摄影设计和画幅的提示词预算，再加入背景，避免长资料截断本格要求。上一格只提供显式剧情节拍，不复写其完整画面。空镜与局部特写只继承结构化线条、色板和渲染规则，避免全页人物名单污染取景；旧全页自由说明保留存储，不在这些局部镜头中注入。分镜脚本／分页方案到正式页保留规范化 direction。普通生图和分阶段制作共用显式图片绑定与已确认人物引用的解析、模型能力／数量、本书与绑定设定库归属及图片可读性检查；局部镜头不继承人物图片。
+`WorkspaceMediaView` 提供媒体入口。选区收集的内容由 `useAuthoringAssetInbox` 管理，素材元数据与媒体原件独立保存。
 
 视频任务区分提交、轮询、保存链接和保存原件。浏览器标签页记录可以续查已有任务，服务器内存任务不能保证跨重启恢复；只有已保存的原件能脱离临时链接播放和进入 ZIP。
 
@@ -236,9 +237,9 @@ Electron 的文件项目使用 SQLite 元数据和独立文本。摘要列表返
 
 公网浏览器只经 Express 访问运行器；8451 绑定 loopback。`PINAX_PUBLIC_ORIGINS` 配合来源校验、能力令牌、并发和预算限制；这些措施降低滥用，不等同于免登录环境无法被模拟请求。
 
-公网禁用 `/api/localmirror`、本机知识能力和模型写接口。本机启用文件能力后仍须绑定项目；世界书提交校验修订和文件指纹，保留未托管文件，省略其他域不等于删除它们。
+公网关闭内核项目、知识读写与模型编辑接口。本机通过 `PINAX_KERNEL_PROJECT_ROOT` 指定 HTTP 访问的作品。MCP 还可按本机书架登记的 ID 或明确的目录选择作品。
 
-2026-10-15 公网已更新前后端与运行器，但 HTTPS 尚未配置完成。切换 HTTPS 需要同时处理用户原 HTTP 来源下的备份和恢复，不能直接跳转后误导用户以为稿件丢失。
+已有 HTTP 书库可从 `/http-backup` 导出，再在 HTTPS 站点恢复。
 
 ## 8. 开发落点与验证
 
@@ -270,10 +271,13 @@ Electron 的文件项目使用 SQLite 元数据和独立文本。摘要列表返
 
 主Pinax保留原模型/Pi可选通道、提示快照与请求记录；Pinix保留自身叙事通道，不为共享运行时新增Web专用Pi依赖。Pinix移除继承旧版的硬编码输出长度，并使用共享跑团场景上下文。未改提示词文风、作者正文或现有UI。运行验证与证据边界见STATUS/LOG，SQLite正式文件写入适配与设备验收另列。
 
-## 2026-11-06 Node 正式文件 Host
+## 写作页和编辑器的状态归属（2026-12-14）
 
-[文件 Store 与操作接口](./project-file-stores.md)提供六类Core Store和大纲边的Node文件参考实现。项目正文/设定/大纲复用localMirror事务；全局笔记/素材使用显式指定的集合文件和Core日志协调器，不映射项目构思或来源归档。BookStore只在Host已创建绑定的目录操作，移除仅取消登记。
-
-镜像meta.json保留文档ID/修订/侧车及未知字段，正文仍来自Markdown。MCP章节标题/顺序和SQLite稳定ID投影复用该绑定；元数据变化也会触发派生目录过期。正式文件操作入口是local-only的POST /api/localmirror/core-operation，携带文件快照和稳定operationId，不改MCP提案权限。
-
-现有浏览器保存模式未自动切换，Pinix/Next与Core包本轮未改。Windows/移动、真实模型及独立进程并发写入仍未验收；默认存储切换、原生适配和性能优化由平台/界面分工继续。
+| 模块 | 负责内容 |
+| --- | --- |
+| `useAuthoringExplorationDocs` | 构思稿、速记、标题与切换前保存 |
+| `useAuthoringDualPane` | 主副栏目标、资源跳转、章节排序和目录菜单 |
+| `useAuthoringInterventionAndGhost` | 介入草稿、候选采用、撤销与重做 |
+| `useAuthoringObserverAndScene` | 当前场、涌现候选、场景详情和观察队列 |
+| `useWorldbookEntryEditor`、`useWorldbookAiAssist`、`useWorldbookSettlement` | 条目表单和导入导出、AI 候选、章回结算 |
+| `useWritingEditorSelection`、`useWritingEditorClipboard`、`useWritingEditorUnits` | 选区与坐标、复制粘贴、段落和写作块操作 |

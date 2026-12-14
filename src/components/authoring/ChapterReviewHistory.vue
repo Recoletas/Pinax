@@ -2,6 +2,7 @@
 import { ref, watch } from 'vue'
 import { tr } from '../../i18n/index.js'
 const props = defineProps({ bookId: String, chapterId: String })
+const emit = defineEmits(['spot-fix'])
 const reports = ref([])
 const error = ref('')
 watch(() => [props.bookId, props.chapterId], async ([bookId, chapterId], _, onCleanup) => {
@@ -32,6 +33,7 @@ watch(() => [props.bookId, props.chapterId], async ([bookId, chapterId], _, onCl
             <blockquote v-for="(source, sourceIndex) in finding.sourceRefs" :key="sourceIndex">
               <small>{{ tr('第 {line} 行', { line: source.line }) }}</small>
               <p>{{ source.quote }}</p>
+              <button v-if="!report.stale" type="button" @click="emit('spot-fix', { chapterId, fileHash: report.contentHash, offset: source.offset, quote: source.quote, reason: finding.message })">{{ tr('定点修复') }}</button>
             </blockquote>
           </li>
         </ol>

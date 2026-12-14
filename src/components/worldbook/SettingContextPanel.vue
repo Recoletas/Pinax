@@ -36,7 +36,8 @@ const relevantHere = computed(() => props.entry?.type === 'character'
       <p v-else class="setting-context__empty">{{ context.chapter ? tr('本章尚无有效场景记录，可在正文的推演中设置。') : tr('先打开一章正文，即可对照本章场景。') }}</p>
     </section>
     <SettingEntityLedger v-if="boundBook && worldbook?.entries?.some(item => item.id === entry?.id)"
-      :key="JSON.stringify([bookId, worldbook.id, entry.id])"  :book="boundBook" :worldbook="worldbook" :entry="entry" :scene="context.chapterScene" :busy="busy" @entry="target => emit('entry', target)" @locate="target => emit('locate', target)" />
+      :key="JSON.stringify([bookId, worldbook.id, entry.id])" :book="boundBook" :worldbook="worldbook" :entry="entry"
+      :chapter-id="context.chapter?.id" :scene="context.chapterScene" :busy="busy" @entry="target => emit('entry', target)" @locate="target => emit('locate', target)" />
     <section v-if="context.location" class="setting-context__section">
       <header><WorkbenchIcon name="map" :size="16" /><h3>{{ tr('地图') }}</h3><span>{{ tr(context.location.mapStatusLabel) }}</span></header>
       <p v-if="context.location.mapName || context.location.region" class="setting-context__caption">{{ [context.location.mapName, context.location.region].filter(Boolean).join(' · ') }}</p>

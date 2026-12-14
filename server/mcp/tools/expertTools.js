@@ -1,22 +1,11 @@
 import { askAdvisor } from '../agentAsk.js'
-import { assertLocalRoute } from '../localProjects.js'
+import { assertLocalRoute, projectRef } from '../localProjects.js'
 import {
   composeExpertQuestion,
   expertAskOptions,
   getExpert,
   loadExperts
 } from '../experts/registry.js'
-
-const projectRef = {
-  projectPath: {
-    type: 'string',
-    description: '本地项目文件夹的绝对路径（目录内须有 .pinax/project.json）。'
-  },
-  projectId: {
-    type: 'string',
-    description: '注册表中的 projectId，或已绑定到本地文件夹的 bookId。'
-  }
-}
 
 function failure(code, message) {
   return Object.assign(new Error(message), { code })

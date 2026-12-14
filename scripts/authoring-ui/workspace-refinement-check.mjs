@@ -223,20 +223,7 @@ try {
       assert.equal(await page.locator('.docs-page__sidebar.open').count(), 0)
     }
     if (width >= 1181) assert.equal(new Set(navigationStyles).size, 1, `sidebar surfaces: ${navigationStyles.join(', ')}`)
-    for (const [route, ready] of [['materials', '.material-drawer'], ['comics', '.comic-studio__catalog']]) {
-      await page.goto(`${BASE}/${route}?bookId=${fixture.bookId}`)
-      await page.locator(ready).waitFor({ state: 'attached' })
-      if (route === 'comics') {
-        await page.locator('[data-test="comic-empty-create"]').click()
-        await page.locator('.comic-studio__catalog-item').first().waitFor({ state: 'attached' })
-      }
-      await checkNavigation(ready, route === 'materials' ? '.index-card__title' : '.workspace-nav-label')
-      await shot(route)
-    }
-    await page.emulateMedia({ reducedMotion: 'reduce' })
-    assert.equal(await page.locator('.comic-studio__catalog-item').first().evaluate(el => getComputedStyle(el).transitionDuration), '0s')
-    if (width >= 1181) assert.equal(new Set(navigationStyles).size, 1, 'all seven sidebar surfaces')
-    console.log(`PASS ${width}/${theme}: navigation geometry/states, menu keyboard, disabled primary, map keyboard, composer continuity, scene, rules, docs, materials, comics`)
+    console.log(`PASS ${width}/${theme}: navigation geometry/states, menu keyboard, disabled primary, map keyboard, composer continuity, scene, rules, docs`)
     await context.close()
   }
   assert.deepEqual(failures, [], 'Browser runtime errors')

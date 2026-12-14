@@ -14,11 +14,12 @@ export function useDesktopProject(scope = globalThis) {
   const migrationProjectName = ref('迁移项目')
   const migrationImporting = ref(false)
 
-  async function initialize() {
+  async function initialize(startup) {
     if (!isDesktop) return
     initializing.value = true
     try {
-      activeProject.value = await invoke(bridge.project.getActive)
+      if (startup?.error) throw startup.error
+      activeProject.value = startup ? startup.active : await invoke(bridge.project.getActive)
     } catch (caught) {
       error.value = caught
     } finally {

@@ -1,11 +1,3 @@
-// outline.json 结构视图模型（W1-B 文档阅读器 v1，只读）：
-// 数据形状对齐写侧（src/services/localMirrorService.js buildBookMirrorPayload 的
-// outline:{nodes,edges} 与 src/services/writing/projectOutlineRepository.js 的
-// 节点/边规范）：节点 {id,title,intent,status,chapterRefs,explorationRefs,...}，
-// 边 {id,kind,fromNodeId,toNodeId}。读侧容错：缺失/非法字段逐项回落，
-// 绝不因约定外内容抛错（对齐 localMirrorService.js 读回「只有 md 时警告无结构化节点」语义）。
-// 纯函数、零依赖、不发任何请求（node 冒烟可直接 import）。
-
 export const OUTLINE_STATUS_KEYS = Object.freeze([
   'exploring', 'planned', 'drafted', 'fulfilled', 'parked'
 ])
@@ -92,10 +84,6 @@ export function buildOutlineView(nodesRaw, edgesRaw) {
   }
 }
 
-/**
- * 从 outline.json 文本解析结构视图（容错：损坏 JSON / 缺数组 → 空视图 + warning，
- * 对齐服务端 readBookFromFolder「outline.json 缺失/损坏返回空节点」的读侧行为）。
- */
 export function parseOutlineJsonText(input) {
   const empty = buildOutlineView([], [])
   if (typeof input !== 'string' || !input.trim()) {
@@ -107,8 +95,8 @@ export function parseOutlineJsonText(input) {
   } catch {
     return { ok: false, view: empty, warning: 'outline.json 解析失败——JSON 格式损坏，已回退文档视图。' }
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return { ok: false, view: empty, warning: 'outline.json 结构不符合预期（缺 nodes/edges）。' }
+  if (!Array.isArray(parsed?.nodes) || !Array.isArray(parsed?.edges)) {
+    return { ok: false, view: empty, warning: '' }
   }
   return {
     ok: true,

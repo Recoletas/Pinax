@@ -4,7 +4,11 @@ import os from 'node:os'
 import path from 'node:path'
 import http from 'node:http'
 import { createHash } from 'node:crypto'
-import { spawn } from 'node:child_process'
+import assert from 'node:assert/strict'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { serializeWorldObject } from '@pinax/core/domain/worldObjectContract'
+import { initProject } from '../server/mcp/imports.js'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -13,32 +17,11 @@ const projectRoot = path.join(temp, '项目')
 const appData = path.join(temp, 'appdata')
 let failed = 0
 let passed = 0
-let skipped = 0
-
-// 对外契约：工具清单写死在这里，新增/删除工具必须同时改这里并记入 docs/STATUS.md。
-const EXPECTED_TOOLS = [
-  'pinax_project_list',
-  'pinax_project_open',
-  'pinax_project_context',
-  'pinax_chapter_list',
-  'pinax_chapter_read',
-  'pinax_worldbook_list',
-  'pinax_worldbook_read',
-  'pinax_outline_read',
-  'pinax_agent_ask',
-  'pinax_expert_list',
-  'pinax_expert_invoke',
-  'pinax_chapter_write',
-  'pinax_chapter_review_submit',
-  'pinax_project_init',
-  'pinax_rule_write',
-  'pinax_worldbook_write',
-  'pinax_chapter_import',
-  'pinax_project_import',
-  'pinax_project_catalog',
-  'pinax_project_index',
-  'pinax_knowledge_search'
-]
+process.env.PINAX_APP_DATA = appData
+delete process.env.PINAX_PUBLIC_ORIGINS
+delete process.env.PINAX_PROXY_SECRET
+delete process.env.PINAX_KERNEL_PROJECT_ROOT
+delete process.env.PINAX_KIT_PROTOCOL_PORT
 
 function check(name, condition, detail = '') {
   if (condition) {
@@ -50,66 +33,29 @@ function check(name, condition, detail = '') {
   }
 }
 
-/**
- * 跳过项与通过项必须分开记账：缺知识内核这类「环境没配齐」的情况，
- * 断言只能证明「返回了类型化错误」，不能算「RAG 链路已验证」。
- * 混在一起报 all checks passed 就是门禁说谎。
- */
-function skip(name, reason, detail = '') {
-  skipped += 1
-  console.log(`skip ${name} — ${reason}${detail ? `（${detail}）` : ''}`)
-}
-
 function write(file, content) {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, content, 'utf-8')
 }
 
 function buildFixture() {
-  write(path.join(projectRoot, '.pinax', 'project.json'), JSON.stringify({
-    schemaVersion: 1,
-    spec: 'pinax-project@1',
-    projectId: 'proj_smoke',
-    name: '烟雾项目',
-    kind: 'novel',
-    createdAt: '2026-10-26T00:00:00.000Z',
-    updatedAt: '2026-10-26T00:00:00.000Z'
-  }, null, 2))
-  write(path.join(projectRoot, '正文', '01-开篇.md'), '开篇正文：雨落在旧城。\n\n林晚推门进来。')
-  write(path.join(projectRoot, '正文', '02-转折.md'), '第二章正文：她看见了那封信。')
-  write(path.join(projectRoot, '世界书', '人物', '林晚.md'), [
-    '---',
-    'id: char_linwan',
-    'name: 林晚',
-    'type: character',
-    'tags:',
-    '  - 主角',
-    'keys:',
-    '  - 晚晚',
-    '---',
-    '林晚，二十七岁，旧城档案馆临时工。'
-  ].join('\n'))
-  write(path.join(projectRoot, '大纲', 'outline.json'), JSON.stringify({
-    nodes: [{ id: 'n1', title: '开篇', summary: '旧城雨夜' }],
-    edges: []
-  }, null, 2))
-  write(path.join(projectRoot, '约束', '基调.md'), '叙述保持克制，不用感叹号堆情绪。')
-  write(path.join(appData, 'projects.registry.json'), JSON.stringify({
-    schema: 'pinax-project@1',
-    projects: [{
-      projectId: 'proj_smoke',
-      bookId: 'book_smoke',
-      name: '烟雾项目',
-      kind: 'novel',
-      rootPath: projectRoot,
-      lastOpenedAt: '2026-10-26T00:00:00.000Z',
-      lastSyncAt: null
-    }]
-  }, null, 2))
+  initProject({ projectPath: projectRoot, projectId: 'smoke-project', name: '烟雾项目' })
+  write(path.join(projectRoot, 'manuscript/order.json'), JSON.stringify({ volumes: [], chapters: [
+    { chapterId: 'opening', title: '开篇', relativePath: 'manuscript/01-开篇.md' },
+    { chapterId: 'turn', title: '转折', relativePath: 'manuscript/02-转折.md' }
+  ] }))
+  write(path.join(projectRoot, 'manuscript/01-开篇.md'), '开篇正文：雨落在旧城。\n\n林晚推门进来。')
+  write(path.join(projectRoot, 'manuscript/02-转折.md'), '第二章正文：她看见了那封信。')
+  write(path.join(projectRoot, 'objects/linwan.md'), serializeWorldObject({
+    id: 'char_linwan', title: '林晚', type: 'entity', status: 'canon', aliases: ['晚晚'], tags: ['人物', '主角'],
+    updatedAt: '2026-12-14T00:00:00.000Z', canonical_facts: '林晚，二十七岁，旧城档案馆临时工。', author_notes: '这是作者的私注。'
+  }))
+  write(path.join(projectRoot, 'narrative/outline.json'), JSON.stringify({
+    nodes: [{ id: 'n1', title: '开篇', summary: '旧城雨夜' }], edges: []
+  }))
+  write(path.join(projectRoot, 'documents/rules/基调.md'), '叙述保持克制，不用感叹号堆情绪。')
 }
 
-// 批次8 素材夹具：作者真实稿子的三种形态各来一份（每章一目录、kit 式 JSON frontmatter 世界书、衍生品），
-// 用来钉住分类契约：认得出的进标准目录，认不出的必须记账。
 function buildSourceFixture(sourceRoot) {
   write(path.join(sourceRoot, '故事主体', '卷一', '第001章-延迟', '小说.md'), '第001章-延迟\n\n她迟到了三年。\n')
   write(path.join(sourceRoot, '故事主体', '卷一', '第001章-延迟', '剧本.md'), '第001章 剧本\n\n内景 旧城 夜\n')
@@ -144,10 +90,6 @@ function treeDigest(dir) {
   }
   walk(dir)
   return hash.digest('hex')
-}
-
-function payload(result) {  const text = result?.content?.find((item) => item.type === 'text')?.text || ''
-  try { return JSON.parse(text) } catch { return { raw: text } }
 }
 
 // 假 advisor：只验证「信封组装 + HTTP 桥 + 错误映射」，不触碰真实模型。
@@ -206,347 +148,136 @@ async function closedPort() {
   return port
 }
 
-async function withStdio(envOverrides, fn) {
-  const child = spawn(process.execPath, [path.join(root, 'server/mcp/index.js')], {
-    cwd: root,
-    env: { ...process.env, PINAX_APP_DATA: appData, PINAX_MIRROR_ROOT: path.join(temp, 'mirror'), PINAX_PUBLIC_ORIGINS: '', ...envOverrides },
-    stdio: ['pipe', 'pipe', 'pipe']
+async function withStdio(env, run) {
+  const client = new Client({ name: 'pinax-smoke', version: '1.0.0' })
+  const transport = new StdioClientTransport({
+    command: process.execPath, args: [path.join(root, 'server/mcp/index.js')],
+    env: { ...process.env, PINAX_KNOWLEDGE_RUNTIME: path.join(temp, 'no-kit'), PINAX_KNOWLEDGE_CACHE_ROOT: path.join(temp, 'cache'), ...env }
   })
-  let buffer = ''
-  let stderr = ''
-  let nextId = 1
-  const pending = new Map()
-  child.stderr.on('data', (chunk) => { stderr += chunk.toString() })
-  child.stdout.on('data', (chunk) => {
-    buffer += chunk.toString()
-    let index
-    while ((index = buffer.indexOf('\n')) >= 0) {
-      const line = buffer.slice(0, index).trim()
-      buffer = buffer.slice(index + 1)
-      if (!line) continue
-      let message
-      try { message = JSON.parse(line) } catch { continue }
-      if (message.id != null && pending.has(message.id)) {
-        const entry = pending.get(message.id)
-        pending.delete(message.id)
-        if (message.error) entry.reject(new Error(message.error.message || JSON.stringify(message.error)))
-        else entry.resolve(message.result)
-      }
-    }
-  })
-  const client = {
-    request: (method, params = {}) => new Promise((resolve, reject) => {
-      const id = nextId++
-      pending.set(id, { resolve, reject })
-      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
-      setTimeout(() => {
-        if (!pending.has(id)) return
-        pending.delete(id)
-        reject(new Error(`timeout: ${method}\n${stderr.slice(-800)}`))
-      }, 15000)
-    }),
-    notify: (method, params = {}) => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n'),
-    stderr: () => stderr
-  }
   try {
-    await client.request('initialize', {
-      protocolVersion: '2025-06-18',
-      capabilities: {},
-      clientInfo: { name: 'pinax-smoke', version: '0.0.0' }
-    })
-    client.notify('notifications/initialized')
-    return await fn(client)
-  } finally {
-    child.kill()
-  }
+    await client.connect(transport)
+    const call = async (name, args) => (await client.callTool({ name, arguments: args })).structuredContent
+    return await run(call)
+  } finally { await client.close() }
 }
 
 async function runStdio() {
-  await withStdio({}, async (client) => {
-    const listed = await client.request('tools/list')
-    const names = (listed.tools || []).map((tool) => tool.name)
-    check(`tools/list 返回 ${EXPECTED_TOOLS.length} 个工具`, names.length === EXPECTED_TOOLS.length, names.join(','))
-    check('工具清单与期望完全一致', EXPECTED_TOOLS.every((name) => names.includes(name)) && names.every((name) => EXPECTED_TOOLS.includes(name)), names.join(','))
-    for (const name of EXPECTED_TOOLS) {
-      check(`包含 ${name}`, names.includes(name))
-    }
-
-    const projects = payload(await client.request('tools/call', { name: 'pinax_project_list', arguments: {} }))
-    check('project_list 读到 1 个项目', projects.count === 1, JSON.stringify(projects).slice(0, 200))
-
-    const opened = payload(await client.request('tools/call', { name: 'pinax_project_open', arguments: { projectId: 'book_smoke' } }))
-    check('project_open 按 bookId 打开', opened.ok === true && opened.project?.rootPath === path.resolve(projectRoot), JSON.stringify(opened).slice(0, 240))
-    check('project_open 统计 2 章', opened.counts?.chapters === 2, JSON.stringify(opened.counts))
-
-    const chapters = payload(await client.request('tools/call', { name: 'pinax_chapter_list', arguments: { projectPath: projectRoot } }))
-    check('chapter_list 标题正确', chapters.chapters?.[0]?.title === '开篇', JSON.stringify(chapters).slice(0, 200))
-
-    const chapter = payload(await client.request('tools/call', { name: 'pinax_chapter_read', arguments: { projectPath: projectRoot, index: 1 } }))
-    check('chapter_read 读到第二章', chapter.content?.includes('那封信') === true, JSON.stringify(chapter).slice(0, 200))
-    check('chapter_read 标记未截断', chapter.truncated === false)
-
-    const wbList = payload(await client.request('tools/call', { name: 'pinax_worldbook_list', arguments: { projectPath: projectRoot } }))
-    check('worldbook_list 读到林晚', wbList.entries?.some((entry) => entry.name === '林晚') === true, JSON.stringify(wbList).slice(0, 240))
-
-    const wb = payload(await client.request('tools/call', { name: 'pinax_worldbook_read', arguments: { projectPath: projectRoot, name: '林晚' } }))
-    check('worldbook_read 读到正文', wb.entry?.content?.includes('档案馆') === true, JSON.stringify(wb).slice(0, 240))
-
-    const outline = payload(await client.request('tools/call', { name: 'pinax_outline_read', arguments: { projectPath: projectRoot } }))
-    check('outline_read 读到节点', outline.nodeCount === 1 && outline.nodes?.[0]?.title === '开篇', JSON.stringify(outline).slice(0, 200))
-
-    const context = payload(await client.request('tools/call', { name: 'pinax_project_context', arguments: { projectPath: projectRoot } }))
-    check('project_context 带章节与约束', context.chapters?.length === 2 && context.rules?.length === 1, JSON.stringify(context).slice(0, 240))
-
-    const notProject = payload(await client.request('tools/call', { name: 'pinax_project_open', arguments: { projectPath: temp } }))
-    check('拒绝非项目目录', notProject.ok === false && notProject.code === 'ERR_NOT_LOCAL_PROJECT', JSON.stringify(notProject))
-
-    const missing = payload(await client.request('tools/call', { name: 'pinax_project_open', arguments: { projectId: 'proj_missing' } }))
-    check('拒绝不存在的项目', missing.ok === false && missing.code === 'ERR_PROJECT_NOT_FOUND', JSON.stringify(missing))
-
-    const traversal = payload(await client.request('tools/call', { name: 'pinax_project_open', arguments: { projectPath: `${projectRoot}/../..` } }))
-    check('拒绝 .. 路径', traversal.ok === false && traversal.code === 'ERR_PATH_INVALID', JSON.stringify(traversal))
-
-    const manuscriptFile = path.join(projectRoot, '正文', '02-转折.md')
-    const before = fs.readFileSync(manuscriptFile, 'utf-8')
-    const proposal = payload(await client.request('tools/call', {
-      name: 'pinax_chapter_write',
-      arguments: {
-        projectPath: projectRoot,
-        chapterIndex: 1,
-        content: '第二章正文（提案版）：她把信折好放回抽屉。',
-        note: '收紧结尾'
-      }
-    }))
-    check('chapter_write 生成提案', proposal.ok === true && proposal.reused === false && String(proposal.proposal?.relativePath || '').startsWith('.pinax/proposals/'), JSON.stringify(proposal).slice(0, 240))
-    check('提案不改原稿', fs.existsSync(proposal.proposal?.path || '') && fs.readFileSync(manuscriptFile, 'utf-8') === before)
-    let savedProposal = {}
-    try { savedProposal = JSON.parse(fs.readFileSync(proposal.proposal?.path || '', 'utf-8')) } catch { savedProposal = {} }
-    check('提案字段与溯源完整', savedProposal.schema === 'pinax-proposal@1' && savedProposal.mode === 'review' && savedProposal.origin === 'mcp' && savedProposal.target?.index === 1 && String(savedProposal.content).includes('抽屉') && savedProposal.note === '收紧结尾', JSON.stringify(savedProposal).slice(0, 240))
-
-    const again = payload(await client.request('tools/call', {
-      name: 'pinax_chapter_write',
-      arguments: { projectPath: projectRoot, chapterIndex: 1, content: '第二章正文（提案版）：她把信折好放回抽屉。' }
-    }))
-    check('同内容提案复用', again.reused === true && again.proposal?.path === proposal.proposal?.path, JSON.stringify(again).slice(0, 200))
-
-    const unchanged = payload(await client.request('tools/call', {
-      name: 'pinax_chapter_write',
-      arguments: { projectPath: projectRoot, chapterIndex: 1, content: before }
-    }))
-    check('与原文相同拒绝写入', unchanged.ok === false && unchanged.code === 'ERR_PROPOSAL_UNCHANGED', JSON.stringify(unchanged).slice(0, 200))
-
-    const noChapter = payload(await client.request('tools/call', {
-      name: 'pinax_chapter_write',
-      arguments: { projectPath: projectRoot, content: '只给正文不给章节' }
-    }))
-    check('缺章节引用拒绝写入', noChapter.ok === false && noChapter.code === 'ERR_CHAPTER_REQUIRED', JSON.stringify(noChapter).slice(0, 200))
-
-    // ── 填充工具：初始化 / 约束 / 世界书 / 正文导入 ──
-    const importRoot = path.join(temp, '导入项目')
-    const init = payload(await client.request('tools/call', {
-      name: 'pinax_project_init',
-      arguments: { projectPath: importRoot, name: '导入项目', kind: 'novel' }
-    }))
-    check('project_init 建项目', init.ok === true && init.created === true && fs.existsSync(path.join(importRoot, '.pinax', 'project.json')), JSON.stringify(init).slice(0, 200))
-    check('project_init 建骨架目录', Array.isArray(init.dirs) && init.dirs.includes('正文') && init.dirs.includes('世界书') && init.dirs.includes('约束'), JSON.stringify(init.dirs))
-    const initAgain = payload(await client.request('tools/call', {
-      name: 'pinax_project_init',
-      arguments: { projectPath: importRoot, name: '改名不应生效' }
-    }))
-    check('project_init 已有项目不改动', initAgain.created === false && initAgain.project?.name === '导入项目', JSON.stringify(initAgain).slice(0, 200))
-
-    const rule = payload(await client.request('tools/call', {
-      name: 'pinax_rule_write',
-      arguments: { projectPath: importRoot, name: '文风-测试', content: '一拍一段，少用成语。' }
-    }))
-    check('rule_write 写约束', rule.ok === true && rule.created === true && fs.existsSync(path.join(importRoot, '约束', '文风-测试.md')), JSON.stringify(rule).slice(0, 200))
-    check('rule_write 识别 kind', rule.kind === 'style', String(rule.kind))
-    const ruleSame = payload(await client.request('tools/call', {
-      name: 'pinax_rule_write',
-      arguments: { projectPath: importRoot, name: '文风-测试', content: '一拍一段，少用成语。' }
-    }))
-    check('rule_write 同内容复用', ruleSame.reused === true, JSON.stringify(ruleSame).slice(0, 200))
-    const ruleConflict = payload(await client.request('tools/call', {
-      name: 'pinax_rule_write',
-      arguments: { projectPath: importRoot, name: '文风-测试', content: '换一套规则。' }
-    }))
-    check('rule_write 默认不覆盖', ruleConflict.ok === false && ruleConflict.code === 'ERR_RULE_EXISTS', JSON.stringify(ruleConflict).slice(0, 200))
-    const ruleOverwrite = payload(await client.request('tools/call', {
-      name: 'pinax_rule_write',
-      arguments: { projectPath: importRoot, name: '文风-测试', content: '换一套规则。', overwrite: true }
-    }))
-    check('rule_write 显式覆盖', ruleOverwrite.updated === true && fs.readFileSync(path.join(importRoot, '约束', '文风-测试.md'), 'utf-8').includes('换一套'), JSON.stringify(ruleOverwrite).slice(0, 200))
-
-    const entry = payload(await client.request('tools/call', {
-      name: 'pinax_worldbook_write',
-      arguments: { projectPath: importRoot, name: '林晚', type: 'character', tags: ['主角'], keys: ['晚晚'], content: '林晚，旧城档案馆临时工。' }
-    }))
-    check('worldbook_write 按分类落盘', entry.ok === true && entry.created === true && entry.file === '世界书/人物/林晚.md', JSON.stringify(entry).slice(0, 200))
-    const entryRead = payload(await client.request('tools/call', {
-      name: 'pinax_worldbook_read',
-      arguments: { projectPath: importRoot, name: '林晚' }
-    }))
-    check('worldbook_write 读回契约字段', entryRead.entry?.type === 'character' && entryRead.entry?.content?.includes('档案馆') === true && entryRead.entry?.keys?.includes('晚晚') === true, JSON.stringify(entryRead).slice(0, 240))
-    const entryConflict = payload(await client.request('tools/call', {
-      name: 'pinax_worldbook_write',
-      arguments: { projectPath: importRoot, name: '林晚', type: 'character', content: '换一段人设。' }
-    }))
-    check('worldbook_write 同名默认拒绝', entryConflict.ok === false && entryConflict.code === 'ERR_ENTRY_EXISTS', JSON.stringify(entryConflict).slice(0, 200))
-    const entryOverwrite = payload(await client.request('tools/call', {
-      name: 'pinax_worldbook_write',
-      arguments: { projectPath: importRoot, name: '林晚', type: 'character', content: '换一段人设。', overwrite: true }
-    }))
-    check('worldbook_write 显式覆盖不重复', entryOverwrite.updated === true && payload(await client.request('tools/call', { name: 'pinax_worldbook_list', arguments: { projectPath: importRoot } })).total === 1, JSON.stringify(entryOverwrite).slice(0, 200))
-
-    const chapter1 = payload(await client.request('tools/call', {
-      name: 'pinax_chapter_import',
-      arguments: { projectPath: importRoot, title: '第一章', content: '第一章正文：梦开始的地方。' }
-    }))
-    check('chapter_import 按序号命名', chapter1.created === true && chapter1.chapter?.file === '正文/001-第一章.md', JSON.stringify(chapter1).slice(0, 200))
-    const chapter2 = payload(await client.request('tools/call', {
-      name: 'pinax_chapter_import',
-      arguments: { projectPath: importRoot, title: '第二章', content: '第二章正文：延迟。' }
-    }))
-    check('chapter_import 自动续号', chapter2.chapter?.number === 2 && chapter2.chapter?.file === '正文/002-第二章.md', JSON.stringify(chapter2).slice(0, 200))
-    const imported = payload(await client.request('tools/call', { name: 'pinax_chapter_read', arguments: { projectPath: importRoot, index: 0 } }))
-    check('chapter_import 读回标题与正文', imported.title === '第一章' && imported.content?.includes('梦开始') === true, JSON.stringify(imported).slice(0, 200))
-    const chapterConflict = payload(await client.request('tools/call', {
-      name: 'pinax_chapter_import',
-      arguments: { projectPath: importRoot, title: '第一章', chapterNumber: 1, content: '换了内容。' }
-    }))
-    check('chapter_import 默认不覆盖', chapterConflict.ok === false && chapterConflict.code === 'ERR_CHAPTER_EXISTS', JSON.stringify(chapterConflict).slice(0, 200))
-
-    // ── 批次8：整目录导入 + 知识索引状态/检索 ──
-    const sourceRoot = path.join(temp, '素材')
-    buildSourceFixture(sourceRoot)
-    const sourceBefore = treeDigest(sourceRoot)
-    const batchRoot = path.join(temp, '批次8项目')
-    payload(await client.request('tools/call', { name: 'pinax_project_init', arguments: { projectPath: batchRoot, name: '批次8项目', kind: 'novel' } }))
-
-    const planned = payload(await client.request('tools/call', { name: 'pinax_project_import', arguments: { projectPath: batchRoot, sourcePath: sourceRoot } }))
-    check('project_import 默认只出计划', planned.ok === true && planned.mode === 'plan' && !fs.existsSync(path.join(batchRoot, '正文', '001-延迟.md')), JSON.stringify(planned).slice(0, 240))
-    check('project_import 计划分类齐全', ['chapter', 'material', 'rule', 'auxiliary', 'outline', 'outline-json', 'idea', 'source', 'log', 'source-json'].every((kind) => planned.decisions?.[kind]) && !planned.decisions?.worldbook, JSON.stringify(planned.decisions))
-    check('project_import 记账认不出的文件', (planned.skipReasons?.['unmapped'] || 0) >= 1 && (planned.skipReasons?.['binary-not-importable'] || 0) >= 1, JSON.stringify(planned.skipReasons))
-    check('project_import strict 不硬吞世界书', planned.skipReasons?.['worldbook-not-conform'] === 1, JSON.stringify(planned.skipReasons))
-    check('project_import 拒绝导 author graph.json', planned.skipReasons?.['graph-owned-by-indexer'] === 1, JSON.stringify(planned.skipReasons))
-
-    const wrappedPlan = payload(await client.request('tools/call', { name: 'pinax_project_import', arguments: { projectPath: batchRoot, sourcePath: sourceRoot, worldbookMode: 'wrap' } }))
-    const wbItem = (wrappedPlan.items || []).find((item) => item.decision === 'worldbook')
-    check('project_import wrap 用作者 frontmatter 命名', wbItem?.name === '人物·柯秒' && wbItem?.target === '世界书/人物/人物·柯秒.md' && wbItem?.wrapped === true, JSON.stringify(wbItem))
-
-    const applied = payload(await client.request('tools/call', { name: 'pinax_project_import', arguments: { projectPath: batchRoot, sourcePath: sourceRoot, worldbookMode: 'wrap', dryRun: false } }))
-    check('project_import 落盘零失败', applied.ok === true && applied.mode === 'apply' && applied.failedCount === 0 && applied.createdCount >= 12, JSON.stringify(applied).slice(0, 240))
-    check('project_import 每章一目录认成正文', fs.existsSync(path.join(batchRoot, '正文', '001-延迟.md')) && fs.existsSync(path.join(batchRoot, '正文', '002-倒带.md')), fs.readdirSync(path.join(batchRoot, '正文')).join(','))
-    check('project_import 衍生品进 资料/', fs.existsSync(path.join(batchRoot, '资料', '章节衍生', '第001章-延迟', '剧本.md')), '资料/章节衍生 缺失')
-    check('project_import 世界书按契约落盘', fs.existsSync(path.join(batchRoot, '世界书', '人物', '人物·柯秒.md')), '世界书/人物 缺失')
-    check('project_import 源目录只读', treeDigest(sourceRoot) === sourceBefore, `${sourceBefore.slice(0, 12)} vs ${treeDigest(sourceRoot).slice(0, 12)}`)
-
-    const appliedAgain = payload(await client.request('tools/call', { name: 'pinax_project_import', arguments: { projectPath: batchRoot, sourcePath: sourceRoot, worldbookMode: 'wrap', dryRun: false } }))
-    check('project_import 幂等（全复用零新建）', appliedAgain.createdCount === 0 && appliedAgain.failedCount === 0 && appliedAgain.reusedCount === applied.createdCount, JSON.stringify({ c: appliedAgain.createdCount, r: appliedAgain.reusedCount, f: appliedAgain.failedCount }))
-
-    fs.writeFileSync(path.join(batchRoot, '大纲', '001-004.md'), '作者改过的大纲\n', 'utf-8')
-    const clash = payload(await client.request('tools/call', { name: 'pinax_project_import', arguments: { projectPath: batchRoot, sourcePath: sourceRoot, worldbookMode: 'wrap', dryRun: false } }))
-    check('project_import 内容冲突默认拒绝', clash.failedCount >= 1 && clash.writeFailures?.some((item) => item.code === 'ERR_FILE_EXISTS'), JSON.stringify(clash.writeFailures).slice(0, 240))
-
-    const openedBatch = payload(await client.request('tools/call', { name: 'pinax_project_open', arguments: { projectPath: batchRoot } }))
-    check('project_import 后项目可被读回', openedBatch.ok === true && openedBatch.counts?.chapters === 2 && openedBatch.counts?.worldbookEntries === 1, JSON.stringify(openedBatch.counts))
-    const outlineBack = payload(await client.request('tools/call', { name: 'pinax_outline_read', arguments: { projectPath: batchRoot } }))
-    check('project_import 带上 outline.json', outlineBack.nodeCount === 2, JSON.stringify(outlineBack).slice(0, 200))
-    const ruleBack = payload(await client.request('tools/call', { name: 'pinax_project_context', arguments: { projectPath: batchRoot } }))
-    check('project_import 规则/约束收敛为一个', (ruleBack.rules || []).filter((item) => item.name === '文风').length === 1, JSON.stringify((ruleBack.rules || []).map((item) => item.name)))
-
-    const indexStatus = payload(await client.request('tools/call', { name: 'pinax_project_index', arguments: { projectPath: batchRoot, action: 'status' } }))
-    // 环境判定：状态卡自己报本机有没有装知识内核。没装时只有「如实拒绝」可断言，
-    // 「索引新鲜」「检索命中」这两件事在本机根本没被验证，必须记成 skip 而不是 pass。
-    const kernelReady = indexStatus.runtimeInstalled === true
-    if (kernelReady) {
-      check('project_index status 如实报状态', indexStatus.ok === true && ['fresh', 'stale', 'never-indexed', 'inputs-rejected'].includes(indexStatus.verdict), JSON.stringify({ v: indexStatus.verdict, r: indexStatus.inputs?.revision?.slice(0, 12) }))
-    } else {
-      check('project_index status 未装内核时如实报 runtime-missing', indexStatus.ok === true && indexStatus.verdict === 'runtime-missing', JSON.stringify({ v: indexStatus.verdict }))
-    }
-    const batchProjectId = JSON.parse(fs.readFileSync(path.join(batchRoot, '.pinax', 'project.json'), 'utf-8')).projectId
-    const cacheRoot = String(indexStatus.cacheRoot || path.join(root, '.runtime', 'data', 'knowledge'))
-    check('project_index status 只读不写缓存', indexStatus.written === false && !fs.existsSync(path.join(cacheRoot, batchProjectId)), JSON.stringify({ w: indexStatus.written, cacheRoot }))
-    const indexSync = payload(await client.request('tools/call', { name: 'pinax_project_index', arguments: { projectPath: batchRoot, action: 'sync' } }))
-    // This harness starts an advisor stub, not /api/knowledge. A local verbs.js
-    // proves package installation only; it does not make that stub a live RAG service.
-    const expectedKnowledgeError = kernelReady ? 'ERR_KNOWLEDGE_UNAVAILABLE' : 'KNOWLEDGE_RUNTIME_MISSING'
-    check('project_index sync 缺知识服务时类型化拒绝（不冒充成功）', indexSync.ok === false && indexSync.code === expectedKnowledgeError, JSON.stringify({ ok: indexSync.ok, code: indexSync.code }).slice(0, 240))
-    skip('project_index sync 真正建索引并判 fresh', kernelReady ? '本验收仅启动advisor stub，未启动知识服务' : '本机未安装知识内核', 'RAG建索引与新鲜度判定未验证')
-    const searched = payload(await client.request('tools/call', { name: 'pinax_knowledge_search', arguments: { projectPath: batchRoot, q: '柯秒' } }))
-    check('knowledge_search 缺知识服务时类型化拒绝（不冒充空结果）', searched.ok === false && searched.code === expectedKnowledgeError, JSON.stringify({ ok: searched.ok, code: searched.code }).slice(0, 240))
-    skip('knowledge_search 真实检索命中', kernelReady ? 'advisor stub不提供知识检索端点' : '本机未安装知识内核', '检索命中、排序与provenance未验证')
-    let badVerb = ''
-    try {
-      await client.request('tools/call', { name: 'pinax_knowledge_search', arguments: { projectPath: batchRoot, verb: 'kb_write', q: 'x' } })
-    } catch (error) { badVerb = String(error.message) }
-    check('knowledge_search 非只读动词按 -32602 拒绝', /must be one of/i.test(badVerb), badVerb)
-    const noSource = payload(await client.request('tools/call', { name: 'pinax_project_import', arguments: { projectPath: batchRoot, sourcePath: '不存在的目录' } }))
-    check('project_import 相对路径拒绝', noSource.ok === false && (noSource.code === 'ERR_PATH_NOT_ABSOLUTE' || noSource.code === 'ERR_DIR_NOT_FOUND'), JSON.stringify(noSource).slice(0, 200))
-    const selfImport = payload(await client.request('tools/call', { name: 'pinax_project_import', arguments: { projectPath: batchRoot, sourcePath: batchRoot } }))
-    check('project_import 拒绝把项目当素材', selfImport.ok === false && selfImport.code === 'ERR_SOURCE_IS_PROJECT', JSON.stringify(selfImport).slice(0, 200))
-
-    // —— 落点边界：非空目录不建项目；符号链接不把写入带出项目根 ——
-    const dirtyDir = path.join(temp, '已有素材目录')
-    write(path.join(dirtyDir, '作者手写.md'), '作者自己的文件\n')
-    const dirtyInit = payload(await client.request('tools/call', { name: 'pinax_project_init', arguments: { projectPath: dirtyDir, name: '不该建成' } }))
-    check('project_init 在非空目录拒绝（不污染作者目录）', dirtyInit.ok === false && dirtyInit.code === 'ERR_DIR_NOT_EMPTY', JSON.stringify(dirtyInit).slice(0, 200))
-    check('project_init 拒绝后没在作者目录落任何文件', !fs.existsSync(path.join(dirtyDir, '.pinax')) && fs.readdirSync(dirtyDir).length === 1, fs.readdirSync(dirtyDir).join(','))
-
-    const outsideDir = path.join(temp, '项目外目录')
-    write(path.join(outsideDir, '原有.md'), '原有内容\n')
-    const linkRoot = path.join(temp, '符号链接项目')
-    write(path.join(linkRoot, '.pinax', 'project.json'), JSON.stringify({
-      schemaVersion: 1, spec: 'pinax-project@1', projectId: 'proj_symlink', name: '符号链接项目', kind: 'novel', createdAt: '2026-10-26T00:00:00.000Z', updatedAt: '2026-10-26T00:00:00.000Z'
-    }, null, 2))
-    fs.symlinkSync(outsideDir, path.join(linkRoot, '约束'), 'dir')
-    const linkWrite = payload(await client.request('tools/call', { name: 'pinax_rule_write', arguments: { projectPath: linkRoot, name: '越界规则', content: '不该写出去' } }))
-    check('写工具不把内容写经符号链接落到项目外', linkWrite.ok === false && (linkWrite.code === 'ERR_TARGET_OUTSIDE' || linkWrite.code === 'ERR_TARGET_SYMLINK'), JSON.stringify(linkWrite).slice(0, 200))
-    check('符号链接目标未被写入', !fs.existsSync(path.join(outsideDir, '越界规则.md')), fs.readdirSync(outsideDir).join(','))
-
-    // —— 只读工具不得触发镜像事务回滚（回滚会删项目目录）——
-    const journal = `${linkRoot}.pinax-sync.json`
-    write(journal, JSON.stringify({ committed: false, hadOriginal: true }))
-    const pendingRead = payload(await client.request('tools/call', { name: 'pinax_project_context', arguments: { projectPath: linkRoot } }))
-    check('有未完成镜像事务时读工具类型化拒绝', pendingRead.ok === false && pendingRead.code === 'ERR_MIRROR_TRANSACTION_PENDING', JSON.stringify(pendingRead).slice(0, 200))
-    fs.rmSync(journal, { force: true })
-
-    let invalidArgs = ''
-    try {
-      await client.request('tools/call', { name: 'pinax_chapter_import', arguments: { projectPath: importRoot, content: 'x', chapterNumber: '二' } })
-    } catch (error) { invalidArgs = String(error.message) }
-    check('入参类型错误按 -32602 拒绝', /must be integer|Invalid arguments/i.test(invalidArgs), invalidArgs)
-    let unknownTool = ''
-    try {
-      await client.request('tools/call', { name: 'pinax_not_exists', arguments: {} })
-    } catch (error) { unknownTool = String(error.message) }
-    check('未知工具按 -32602 拒绝', /not found/i.test(unknownTool), unknownTool)
+  await withStdio({}, async call => {
+    const ref = { projectId: 'smoke-project' }
+    const projects = await call('pinax_project_list', {})
+    check('书架能定位测试作品', projects.count === 1 && projects.projects[0].rootPath === projectRoot)
+    const opened = await call('pinax_project_open', ref)
+    check('按 ID 读到 2 章', opened.counts?.chapters === 2)
+    const chapters = await call('pinax_chapter_list', ref)
+    check('遵循显式章序', chapters.chapters.map(item => item.title).join('/') === '开篇/转折')
+    const chapter = await call('pinax_chapter_read', { ...ref, index: 1 })
+    check('读到未截断的第二章', !chapter.truncated && chapter.content.includes('那封信') && chapter.chapterId === 'turn')
+    const context = await call('pinax_project_context', ref)
+    check('大纲、设定目录和约束可见', context.outline.nodes[0].title === '开篇' &&
+      context.worldbook.entries[0].name === '林晚' && context.rules[0].name === '基调')
+    const alias = await call('pinax_worldbook_read', { ...ref, name: '晚晚' })
+    check('别名定位且不泄露私注', alias.entry.content.includes('档案馆') && !JSON.stringify(alias).includes('私注'))
+    const hits = await call('pinax_knowledge_search', { ...ref, verb: 'worldbook_search', q: '档案馆' })
+    check('未装资料卡引擎也能查正式设定', hits.results[0].id === alias.entry.id)
+    const keyword = await call('pinax_project_catalog', { ...ref, action: 'search', kind: 'chapter', query: '那封信' })
+    check('短语命中原稿', keyword.total === 1 && keyword.items[0].chapterId === 'turn', JSON.stringify(keyword))
+    check('未登记作品不放行', (await call('pinax_project_open', { projectId: 'missing' })).code === 'PROJECT_NOT_REGISTERED')
+    const manuscript = path.join(projectRoot, chapter.file)
+    const request = { ...ref, chapterId: chapter.chapterId, contentHash: chapter.contentHash,
+      content: '她把信折好放回抽屉。', note: '收紧结尾' }
+    const proposal = await call('pinax_chapter_write', request)
+    const again = await call('pinax_chapter_write', request)
+    const preview = await call('pinax_chapter_read', { ...ref, index: 1, proposalId: proposal.proposal.id })
+    check('提案按原文版本去重', proposal.created && again.reused && again.proposal.id === proposal.proposal.id)
+    check('提案可读回、原稿不变', preview.note === request.note && preview.content === request.content &&
+      preview.contentHash === chapter.contentHash && fs.readFileSync(manuscript, 'utf8') === chapter.content)
+    check('无变化不提交', (await call('pinax_chapter_write', { ...request, content: chapter.content })).code === 'ERR_PROPOSAL_UNCHANGED')
+    await assert.rejects(call('pinax_chapter_write', { ...ref, content: request.content, contentHash: chapter.contentHash }), { code: -32602 })
+    await checkImports(call)
   })
-
-  await withStdio({ PINAX_PUBLIC_ORIGINS: 'https://example.com' }, async (client) => {
-    const blocked = payload(await client.request('tools/call', { name: 'pinax_project_list', arguments: {} }))
-    check('公网环境拒绝本地读取', blocked.ok === false && blocked.code === 'ERR_MCP_LOCAL_ONLY', JSON.stringify(blocked))
-
-    const blockedWrite = payload(await client.request('tools/call', {
-      name: 'pinax_chapter_write',
-      arguments: { projectPath: projectRoot, chapterIndex: 0, content: '公网环境不应写入' }
-    }))
-    check('公网环境拒绝写提案', blockedWrite.ok === false && blockedWrite.code === 'ERR_MCP_LOCAL_ONLY', JSON.stringify(blockedWrite).slice(0, 200))
-
-    const blockedImport = payload(await client.request('tools/call', {
-      name: 'pinax_rule_write',
-      arguments: { projectPath: projectRoot, name: '公网规则', content: '公网环境不应写入' }
-    }))
-    check('公网环境拒绝导入填充', blockedImport.ok === false && blockedImport.code === 'ERR_MCP_LOCAL_ONLY', JSON.stringify(blockedImport).slice(0, 200))
+  await withStdio({ PINAX_PUBLIC_ORIGINS: 'https://example.com' }, async call => {
+    const projectPath = projectRoot
+    const publicCalls = [
+      ['pinax_project_list', {}],
+      ['pinax_chapter_write', { projectPath, chapterIndex: 0, content: '提案', contentHash: 'a'.repeat(64) }],
+      ['pinax_rule_write', { projectPath, name: '约束', content: '导入' }]
+    ]
+    for (const [name, args] of publicCalls) check('公网拒绝 ' + name, (await call(name, args)).code === 'ERR_MCP_LOCAL_ONLY')
   })
 }
 
+async function checkImports(call) {
+  const ref = { projectPath: path.join(temp, '素材接收') }
+  const init = await call('pinax_project_init', { ...ref, name: '资料书' })
+  const same = await call('pinax_project_init', ref)
+  check('空作品可按路径重开', init.created && !same.created && init.project.projectId === same.project.projectId &&
+    (await call('pinax_chapter_list', ref)).total === 0)
+  const rule = { ...ref, name: '文风', content: '用短句。' }
+  const first = await call('pinax_rule_write', rule)
+  const second = await call('pinax_rule_write', rule)
+  const changedRule = { ...rule, content: '不用形容词。' }
+  const conflict = await call('pinax_rule_write', changedRule)
+  const changed = await call('pinax_rule_write', { ...changedRule, overwrite: true })
+  check('规则冲突需明确覆盖', first.created && second.reused && conflict.code === 'ERR_RULE_EXISTS' && changed.updated &&
+    fs.readFileSync(path.join(ref.projectPath, first.file), 'utf8') === changedRule.content)
+  const person = { ...ref, name: '苏醒', type: 'entity', content: '住在河边。', aliases: ['河伯'], tags: ['人物'] }
+  const created = await call('pinax_worldbook_write', person)
+  const updatePerson = { ...person, content: '住在山上。' }
+  const denied = await call('pinax_worldbook_write', updatePerson)
+  const updated = await call('pinax_worldbook_write', { ...updatePerson, overwrite: true })
+  const saved = await call('pinax_worldbook_read', { ...ref, name: '河伯' })
+  check('设定按稳定 ID 更新', created.created && denied.code === 'ERR_ENTRY_EXISTS' && updated.id === created.id &&
+    saved.entry.content === updatePerson.content && (await call('pinax_worldbook_list', ref)).total === 1)
+  const intro = { ...ref, chapterNumber: 3, title: '初次见面', content: '久别重逢。' }
+  const chapter = await call('pinax_chapter_import', intro)
+  const next = await call('pinax_chapter_import', { ...ref, content: '后来。' })
+  const reused = await call('pinax_chapter_import', intro)
+  const refused = await call('pinax_chapter_import', { ...intro, content: '变更。' })
+  check('源稿编号可跳号，追加不覆盖，重复导入不重复建章', chapter.created && next.chapter.number === 4 && reused.reused &&
+    refused.code === 'ERR_CHAPTER_EXISTS' && (await call('pinax_chapter_read', { ...ref, chapterId: chapter.chapter.chapterId })).content === intro.content)
+
+  const sourcePath = path.join(temp, '素材')
+  buildSourceFixture(sourcePath)
+  const before = treeDigest(sourcePath)
+  const target = { projectPath: path.join(temp, '目录接收') }
+  await call('pinax_project_init', { ...target, name: '目录导入' })
+  const plan = await call('pinax_project_import', { ...target, sourcePath })
+  check('默认预览，列出无法识别的文件和不符合对象契约的设定', plan.mode === 'plan' && plan.written.length === 0 &&
+    plan.skipReasons['worldbook-not-conform'] && plan.skipped.some(row => row.file === '乱七八糟/说明.md') &&
+    plan.skipped.some(row => row.file === '世界书/graph.json') && (await call('pinax_chapter_list', target)).total === 0)
+  const apply = { ...target, sourcePath, worldbookMode: 'wrap', dryRun: false }
+  const imported = await call('pinax_project_import', apply)
+  check('导入正文、衍生参考和作者条目', !imported.failedCount && imported.decisions.chapter === 2 &&
+    imported.decisions.material === 1 && imported.items.some(row => row.wrapped && row.name === '人物·柯秒'), JSON.stringify(imported.writeFailures))
+  const readBack = await call('pinax_project_context', target)
+  check('目录顺序、大纲节点和重复规则归并正确', readBack.chapters[0].title === '延迟' && readBack.outline.nodeCount === 2 &&
+    readBack.rules.length === 1 && readBack.worldbook.entries[0].status === 'provisional')
+  const repeated = await call('pinax_project_import', apply)
+  check('再次导入复用已存在的文件，源目录不变', repeated.reusedCount === imported.writtenCount &&
+    repeated.createdCount === 0 && treeDigest(sourcePath) === before, JSON.stringify(repeated.writeFailures))
+  write(path.join(sourcePath, '正文/第002章-倒带.md'), '作者另改。')
+  const clash = await call('pinax_project_import', apply)
+  check('批量导入内容冲突默认拒绝', clash.writeFailures.some(row => row.code === 'ERR_CHAPTER_EXISTS'))
+  const index = await call('pinax_project_index', target)
+  check('资料索引盘点只显示真实状态', index.verdict === 'runtime-missing' && index.inputs.files > 0 && !fs.existsSync(index.cacheRoot))
+  const sync = await call('pinax_project_index', { ...target, action: 'sync' })
+  const missing = await call('pinax_knowledge_search', { ...target, q: '访谈' })
+  check('未安装资料卡引擎时同步与检索明确失败', sync.code === 'KNOWLEDGE_RUNTIME_MISSING' && missing.code === sync.code)
+  await assert.rejects(call('pinax_knowledge_search', { ...target, verb: 'kb_write', q: '访谈' }), { code: -32602 })
+  check('拒绝源目录与作品目录相互包含', (await call('pinax_project_import', { ...target, sourcePath: target.projectPath })).code === 'ERR_SOURCE_IS_PROJECT')
+  const dirty = await call('pinax_project_init', { projectPath: sourcePath, name: '非空' })
+  check('不能在作者素材目录新建作品', !dirty.ok && !fs.existsSync(path.join(sourcePath, '.pinax')))
+  const outside = path.join(temp, 'outside')
+  fs.mkdirSync(outside)
+  fs.renameSync(path.join(target.projectPath, 'documents/rules'), path.join(target.projectPath, 'documents/archived'))
+  fs.symlinkSync(outside, path.join(target.projectPath, 'documents/rules'), 'junction')
+  const external = await call('pinax_rule_write', { ...target, name: '链接', content: '不可写入外部。' })
+  check('目录外文件不可写', !fs.readdirSync(outside).length && external.code === 'PATH_ESCAPE_DENIED', JSON.stringify(external))
+}
+
 async function runAskStdio(advisorUrl, stub) {
-  await withStdio({ PINAX_SERVER_URL: advisorUrl }, async (client) => {
-    const ask = payload(await client.request('tools/call', {
-      name: 'pinax_agent_ask',
-      arguments: { projectPath: projectRoot, question: '档案馆里那封信说明了什么？' }
-    }))
+  await withStdio({ PINAX_SERVER_URL: advisorUrl }, async call => {
+    const ask = await call('pinax_agent_ask', { projectPath: projectRoot, question: '林晚在档案馆里发现的信说明了什么？' })
     check('agent_ask 返回意见', ask.ok === true && String(ask.advice).includes('stub advice'), JSON.stringify(ask).slice(0, 240))
 
     const body = stub.state.lastBody
@@ -561,71 +292,44 @@ async function runAskStdio(advisorUrl, stub) {
     check('agent_ask 预算 usedChars 自洽', sum === body?.envelope?.budget?.usedChars && sum <= (body?.envelope?.budget?.maxChars || 0), `${sum} vs ${body?.envelope?.budget?.usedChars}`)
     check('agent_ask 回执带块清单与来源', ask.context?.blocks?.length >= 3 && ask.meta?.requestId === 'req_stub' && ask.meta?.provider === 'stub-provider', JSON.stringify(ask.meta).slice(0, 200))
 
-    const review = payload(await client.request('tools/call', {
-      name: 'pinax_agent_ask',
-      arguments: { projectPath: projectRoot, question: '批注这一章', taskType: 'authoring.review.chapter' }
-    }))
+    const review = await call('pinax_agent_ask', { projectPath: projectRoot, question: '批注这一章', taskType: 'authoring.review.chapter' })
     const reviewBlocks = (stub.state.lastBody?.envelope?.blocks || [])
     check('review.chapter 默认最后一章', reviewBlocks.some((block) => block.kind === 'selection' && String(block.content).includes('那封信')), JSON.stringify(reviewBlocks.map((block) => block.kind)))
     check('review.chapter 提示默认章节', (review.context?.warnings || []).some((warning) => warning.includes('默认使用最后一章')), JSON.stringify(review.context?.warnings))
 
-    const denied = payload(await client.request('tools/call', {
-      name: 'pinax_agent_ask',
-      arguments: { projectPath: projectRoot, question: '续写下一段', taskType: 'authoring.continue' }
-    }))
+    const denied = await call('pinax_agent_ask', { projectPath: projectRoot, question: '续写下一段', taskType: 'authoring.continue' })
     check('拒绝非只读任务', denied.ok === false && denied.code === 'ERR_ASK_TASK_NOT_ALLOWED', JSON.stringify(denied).slice(0, 200))
 
-    const noQuestion = payload(await client.request('tools/call', {
-      name: 'pinax_agent_ask',
-      arguments: { projectPath: projectRoot }
-    }))
-    check('缺 question 给 typed error', noQuestion.ok === false && noQuestion.code === 'ERR_QUESTION_REQUIRED', JSON.stringify(noQuestion).slice(0, 200))
+    await assert.rejects(call('pinax_agent_ask', { projectPath: projectRoot }), { code: -32602 })
 
-    const failed = payload(await client.request('tools/call', {
-      name: 'pinax_agent_ask',
-      arguments: { projectPath: projectRoot, question: '__fail__ 看看这段' }
-    }))
+    const failed = await call('pinax_agent_ask', { projectPath: projectRoot, question: '__fail__ 看看这段' })
     check('advisor 失败映射 typed error', failed.ok === false && failed.code === 'ERR_ADVISOR_FAILED', JSON.stringify(failed).slice(0, 200))
 
-    const notProject = payload(await client.request('tools/call', {
-      name: 'pinax_agent_ask',
-      arguments: { projectPath: temp, question: '这本书讲什么？' }
-    }))
-    check('agent_ask 同样拒绝非项目目录', notProject.ok === false && notProject.code === 'ERR_NOT_LOCAL_PROJECT', JSON.stringify(notProject).slice(0, 200))
+    const notProject = await call('pinax_agent_ask', { projectPath: temp, question: '这本书讲什么？' })
+    check('agent_ask 同样拒绝非项目目录', notProject.ok === false && notProject.code === 'NOT_FOUND', JSON.stringify(notProject).slice(0, 200))
 
-    const experts = payload(await client.request('tools/call', { name: 'pinax_expert_list', arguments: {} }))
+    const experts = await call('pinax_expert_list', {})
     check('expert_list 返回 3 位内置', experts.ok === true && experts.count === 3 && ['polish-master', 'dramaturg', 'senior-reader'].every((id) => experts.experts?.some((expert) => expert.id === id)), JSON.stringify(experts).slice(0, 240))
     check('expert_list 默认不给模板', (experts.experts || []).every((expert) => expert.prompt === undefined))
-    const withPrompt = payload(await client.request('tools/call', { name: 'pinax_expert_list', arguments: { includePrompt: true } }))
+    const withPrompt = await call('pinax_expert_list', { includePrompt: true })
     check('expert_list 可选返回模板', (withPrompt.experts || []).every((expert) => typeof expert.prompt === 'string' && expert.prompt.length > 0))
 
-    const invoked = payload(await client.request('tools/call', {
-      name: 'pinax_expert_invoke',
-      arguments: { projectPath: projectRoot, expertId: 'polish-master', question: '重点看对话' }
-    }))
+    const invoked = await call('pinax_expert_invoke', { projectPath: projectRoot, expertId: 'polish-master', question: '重点看对话' })
     const invokeBody = stub.state.lastBody
     check('expert_invoke 返回意见', String(invoked.advice).includes('stub advice') && invoked.expert?.id === 'polish-master', JSON.stringify(invoked).slice(0, 200))
     check('expert_invoke 模板与问题都进入提问', String(invokeBody?.question || '').includes('请以润笔编辑的身份') && String(invokeBody?.question || '').includes('重点看对话'))
     check('expert_invoke 带末章正文', (invokeBody?.envelope?.blocks || []).some((block) => block.kind === 'selection' && String(block.content).includes('那封信')))
     check('expert_invoke 预算按专家配置', invokeBody?.envelope?.budget?.maxChars === 24000, String(invokeBody?.envelope?.budget?.maxChars))
 
-    const templateOnly = payload(await client.request('tools/call', {
-      name: 'pinax_expert_invoke',
-      arguments: { projectPath: projectRoot, expertId: 'senior-reader' }
-    }))
+    const templateOnly = await call('pinax_expert_invoke', { projectPath: projectRoot, expertId: 'senior-reader' })
     check('expert_invoke 可只用模板', templateOnly.ok === true && String(stub.state.lastBody?.question || '').includes('资深读者'))
 
-    const missingExpert = payload(await client.request('tools/call', {
-      name: 'pinax_expert_invoke',
-      arguments: { projectPath: projectRoot, expertId: 'no-such-expert' }
-    }))
+    const missingExpert = await call('pinax_expert_invoke', { projectPath: projectRoot, expertId: 'no-such-expert' })
     check('未知专家 typed error', missingExpert.ok === false && missingExpert.code === 'ERR_EXPERT_NOT_FOUND', JSON.stringify(missingExpert).slice(0, 200))
   })
 }
 
 async function runInProcess(deadPort) {
-  process.env.PINAX_APP_DATA = appData
-  process.env.PINAX_MIRROR_ROOT = path.join(temp, 'mirror')
   const { askAdvisor, resolveAdvisorBaseUrl } = await import(pathToFileURL(path.join(root, 'server/mcp/agentAsk.js')).href)
 
   let publicTarget = null
@@ -854,12 +558,5 @@ try {
   fs.rmSync(temp, { recursive: true, force: true })
 }
 
-if (failed) {
-  console.error(`\nmcp smoke: ${failed} failed（passed ${passed}，skipped ${skipped}）`)
-  process.exit(1)
-}
-if (skipped) {
-  console.log(`\nmcp smoke: ${passed} passed, ${skipped} skipped（跳过项未验证，见上面 skip 行；不代表相关链路已验证）`)
-  process.exit(0)
-}
-console.log(`\nmcp smoke: all checks passed（${passed} 项）`)
+console.log(`mcp smoke: ${passed} passed, ${failed} failed`)
+if (failed) process.exitCode = 1

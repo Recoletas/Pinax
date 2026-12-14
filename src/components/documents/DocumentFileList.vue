@@ -1,6 +1,5 @@
 <script setup>
 // 文档阅读器左栏：项目文件分组列表（只读）。
-// 条目由 DocumentReader 组装：本地轨=目录分组；服务器轨=大纲结构/正文/构思/约束分区。
 import WorkbenchIcon from '../workbench/WorkbenchIcon.vue'
 import { tr } from '../../i18n/index.js'
 
@@ -21,20 +20,18 @@ defineEmits(['select'])
         <h3 class="doc-file-list__group-title">
           <WorkbenchIcon name="folder" :size="14" />
           <span>{{ group.label }}</span>
-          <small v-if="group.note">{{ group.note }}</small>
         </h3>
         <ul class="doc-file-list__items">
           <li v-for="entry in group.entries" :key="entry.key">
             <button
               type="button"
               class="doc-file-list__item"
-              :class="{ 'is-active': entry.key === activeKey, 'is-disabled': entry.disabled }"
-              :disabled="entry.disabled"
+              :class="{ 'is-active': entry.key === activeKey }"
               :data-test="`doc-file-${entry.key}`"
               :title="entry.sub || entry.label"
-              @click="!entry.disabled && $emit('select', entry)"
+              @click="$emit('select', entry)"
             >
-              <WorkbenchIcon :name="entry.icon || (entry.kind === 'json' ? 'markdown' : 'document')" :size="15" />
+              <WorkbenchIcon :name="entry.kind === 'json' ? 'markdown' : 'document'" :size="15" />
               <span class="doc-file-list__item-label">{{ entry.label }}</span>
               <small v-if="entry.sub" class="doc-file-list__item-sub">{{ entry.sub }}</small>
             </button>
@@ -72,14 +69,6 @@ defineEmits(['select'])
   font-weight: 600;
   letter-spacing: 0.05em;
 }
-.doc-file-list__group-title small {
-  margin-left: auto;
-  overflow: hidden;
-  max-width: 55%;
-  font-weight: 400;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .doc-file-list__items {
   list-style: none;
   margin: 0;
@@ -104,7 +93,7 @@ defineEmits(['select'])
   font-size: 12.5px;
   transition: background 140ms ease, color 140ms ease;
 }
-.doc-file-list__item:hover:not(:disabled),
+.doc-file-list__item:hover,
 .doc-file-list__item:focus-visible {
   background: var(--bg-hover);
   color: var(--text-primary);
@@ -113,10 +102,6 @@ defineEmits(['select'])
 .doc-file-list__item.is-active {
   background: var(--accent-light);
   color: var(--text-primary);
-}
-.doc-file-list__item.is-disabled {
-  opacity: 0.55;
-  cursor: default;
 }
 .doc-file-list__item svg {
   flex: none;

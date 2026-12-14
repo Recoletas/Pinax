@@ -1,5 +1,4 @@
 import { isPackedWritingText, readRestoreComparison, readStoredText, writeStoredText } from '../services/storage/writingStorageCodec.js'
-import { isMirrorDeviceKey, mirrorEpochKey, mirrorRestoreBookIds } from '../services/storage/mirrorReceiptEpoch.js'
 import { captureStorageValue, isWritingChangesKey, reinstateStorageValue, releaseStorageValue, storageValueMatches } from '../services/storage/writingChapterStorage.js'
 import { STORAGE_KEYS } from '../composables/useStorage'
 import { buildLegacyMigrationBundle } from '../services/migration/legacyMigrationBundle'
@@ -9,7 +8,6 @@ import { downloadJsonFile, timestampForFilename } from './download'
 
 /**
  * localStorage key list belonging to Pinax that should be backed up.
- * Machine-local mirror acknowledgements belong only to their current replica.
  */
 export const PINAX_BACKUP_KEYS = [
   STORAGE_KEYS.QUICK_NOTE_DRAFT,
@@ -37,7 +35,6 @@ export const PINAX_BACKUP_KEYS = [
   STORAGE_KEYS.WRITING_INLINE_SUGGESTIONS,
   STORAGE_KEYS.WRITING_DOCK_PREFERENCES,
   STORAGE_KEYS.WORKSPACE_EXTENSION_PREFERENCES,
-  STORAGE_KEYS.LOCAL_MIRROR_SETTINGS,
   STORAGE_KEYS.AUTHORING_REVIEW_RUNS,
   STORAGE_KEYS.NARRATIVE_ASSETS,
   STORAGE_KEYS.MEMORY_CANDIDATES,
@@ -287,9 +284,7 @@ export function createRestorePlan(input, storage = localStorage, { review = fals
   const reviewed = []
 
   for (const key of Object.keys(backup.keys)) {
-    // A revision acknowledgement from another replica must never authorize
-    // the restored manuscript to overwrite this device's project files.
-    if (isMirrorDeviceKey(key) || isWritingChangesKey(key)) { skip.push(key); continue }
+    if (isWritingChangesKey(key)) { skip.push(key); continue }
     const raw = backup.keys[key]
     if (typeof raw !== 'string') {
       incompatible.push(`键 ${key} 的值不是字符串`)
@@ -414,58 +409,22 @@ export function restoreBackup(input, {
   ]
   const previous = new Map(keysToWrite.map((key) => [key, captureStorageValue(storage, key)]))
   const written = new Map()
-  const epochs = new Map()
-  const shelf = STORAGE_KEYS.WRITING_BOOKS
-  const restoreId = globalThis.crypto?.randomUUID?.() || `${Date.now()}_${Math.random().toString(36).slice(2)}`
-  const pendingEpoch = 'pending:' + restoreId
 
   function checkUnchanged(key, expected) {
     if (!storageValueMatches(storage, key, expected)) throw new Error(`恢复期间存储键已变化：${key}`)
   }
-  function restorePrevious(key, value) {
-    reinstateStorageValue(storage, key, value)
-  }
 
   try {
-    if (previous.has(shelf) || plan.skip.includes(shelf)) {
-      const current = readRestoreComparison(storage, shelf)
-      if (!previous.has(shelf) && current !== backup.keys[shelf]) throw new Error('恢复期间书架已变化')
-      const affected = mirrorRestoreBookIds(storage, current, backup.keys[shelf])
-      for (const id of affected) {
-        const key = mirrorEpochKey(id)
-        const prior = storage.getItem(key)
-        storage.setItem(key, pendingEpoch)
-        epochs.set(key, { prior, ours: pendingEpoch })
-      }
-    }
     for (const key of keysToWrite) {
       checkUnchanged(key, previous.get(key))
       written.set(key, writeStoredText(storage, key, backup.keys[key], { retainChapterChanges: true }))
     }
-    // A request started during the replacement must not acknowledge either
-    // side of the bookshelf write. Publish its permanent epoch only on commit.
-    for (const [key, entry] of epochs) {
-      checkUnchanged(key, entry.ours)
-      storage.setItem(key, restoreId)
-      entry.ours = restoreId
-    }
   } catch (error) {
     let rollbackFailed = false
-    let shelfRestored = true
     for (const [key, physical] of [...written].reverse()) {
       try {
         checkUnchanged(key, physical)
-        restorePrevious(key, previous.get(key))
-      } catch {
-        rollbackFailed = true
-        if (key === shelf) shelfRestored = false
-      }
-    }
-    for (const [key, entry] of epochs) {
-      try {
-        checkUnchanged(key, entry.ours)
-        if (shelfRestored) restorePrevious(key, entry.prior)
-        else storage.setItem(key, restoreId)
+        reinstateStorageValue(storage, key, previous.get(key))
       } catch {
         rollbackFailed = true
       }

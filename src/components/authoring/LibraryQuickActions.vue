@@ -1,7 +1,18 @@
 <script setup>
 import { tr } from '../../i18n/index.js'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import WorkbenchIcon from '../workbench/WorkbenchIcon.vue'
+import { useDesktopProject } from '../../composables/useDesktopProject.js'
+import { enterDesktopWorkspace, leaveDesktopWorkspace, supportsDesktopProjects } from '../../services/writing/desktopWorkspace.js'
+const router = useRouter()
+const desktop = supportsDesktopProjects()
+const project = useDesktopProject()
+async function chooseProject(create) {
+  if (project.busy.value || !await leaveDesktopWorkspace(router)) return
+  const active = await (create ? project.chooseAndCreate() : project.chooseAndOpen())
+  if (active) enterDesktopWorkspace(active)
+}
 defineEmits(['backup'])
 defineProps({ empty: Boolean })
 const menu = ref(null)
@@ -19,11 +30,21 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onOutsidePoint
 
 <template>
   <div class="library-quick-actions">
-    <div class="library-quick-actions__new"><router-link data-test="welcome-start-authoring" to="/authoring?start=new&guide=first-run"><WorkbenchIcon name="new-manuscript" :size="18" /><span><strong>{{ tr(empty ? '开始写作' : '新建作品') }}</strong></span></router-link><details v-if="!empty" ref="menu" @keydown.esc.stop.prevent="closeMenu" @focusout="closeMenu"><summary :aria-label="tr(&quot;新建作品选项&quot;)"><WorkbenchIcon name="chevron-down" :size="17" /></summary><div class="library-quick-actions__menu"><router-link to="/authoring?start=new&view=assistant">{{ tr('和助手构思') }}</router-link><router-link to="/authoring?start=new&guide=first-run">{{ tr('直接写作') }}</router-link><router-link to="/authoring?start=import&guide=first-run">{{ tr('从已有书稿创建') }}</router-link></div></details></div>
-    <router-link v-if="empty" data-test="welcome-start-assistant" to="/authoring?start=new&view=assistant"><WorkbenchIcon name="assistant" :size="18" /><span><strong>{{ tr('和助手构思') }}</strong></span></router-link>
+    <template v-if="desktop">
+      <button class="library-quick-actions__create" data-test="library-create-project" type="button" :disabled="project.busy.value"
+        :title="tr('选择空文件夹创建作品')" @click="chooseProject(true)">
+        <WorkbenchIcon name="new-manuscript" :size="18" />{{ tr('新建作品') }}
+      </button>
+      <button data-test="library-open-project" type="button" :disabled="project.busy.value" @click="chooseProject(false)">
+        <WorkbenchIcon name="folder-open" :size="18" />{{ tr('打开项目') }}
+      </button>
+    </template>
+    <div v-else class="library-quick-actions__new"><router-link data-test="welcome-start-authoring" to="/authoring?start=new&guide=first-run"><WorkbenchIcon name="new-manuscript" :size="18" /><span><strong>{{ tr(empty ? '开始写作' : '新建作品') }}</strong></span></router-link><details v-if="!empty" ref="menu" @keydown.esc.stop.prevent="closeMenu" @focusout="closeMenu"><summary :aria-label="tr(&quot;新建作品选项&quot;)"><WorkbenchIcon name="chevron-down" :size="17" /></summary><div class="library-quick-actions__menu"><router-link to="/authoring?start=new&view=assistant">{{ tr('和助手构思') }}</router-link><router-link to="/authoring?start=new&guide=first-run">{{ tr('直接写作') }}</router-link><router-link to="/authoring?start=import&guide=first-run">{{ tr('从已有书稿创建') }}</router-link></div></details></div>
+    <router-link v-if="empty && !desktop" data-test="welcome-start-assistant" to="/authoring?start=new&view=assistant"><WorkbenchIcon name="assistant" :size="18" /><span><strong>{{ tr('和助手构思') }}</strong></span></router-link>
     <router-link data-test="welcome-import-manuscript" to="/authoring?start=import&guide=first-run"><WorkbenchIcon name="import-manuscript" :size="18" /><span><strong>{{ tr('导入书稿') }}</strong></span></router-link>
     <button type="button" @click="$emit('backup')"><WorkbenchIcon name="backup" :size="18" /><span><strong>{{ tr('备份与恢复') }}</strong></span></button>
     <router-link to="/docs/01-quickstart"><WorkbenchIcon name="guide" :size="18" /><span><strong>{{ tr('创作指南') }}</strong></span></router-link>
+    <p v-if="desktop && project.error.value" class="library-quick-actions__error" role="alert">{{ project.error.value.message }}</p>
   </div>
 </template>
 
@@ -35,6 +56,9 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onOutsidePoint
 .library-quick-actions__new > a:only-child { border-radius: inherit; }
 .library-quick-actions :is(a, button) > span { min-width: 0; }
 .library-quick-actions > button, .library-quick-actions > a:last-child { border-color: transparent; color: var(--text-secondary); }
+.library-quick-actions > button.library-quick-actions__create { color: var(--accent-text); background: var(--accent); }
+.library-quick-actions > button.library-quick-actions__create:hover { filter: brightness(.94); background: var(--accent); }
+.library-quick-actions__error { flex-basis: 100%; margin: 0; font-size: 13px; text-align: right; color: var(--text-secondary); }
 .library-quick-actions svg { flex-shrink: 0; }
 .library-quick-actions strong { font-size: 14px; font-weight: 400; white-space: nowrap; }
 .library-quick-actions__new strong { font-weight: 500; }

@@ -253,8 +253,10 @@ function buildAdvisorResult(taskType, advice, options = {}) {
       chapterId: options.chapterId || reviewTarget.chapterId,
       documentRevision: options.documentRevision || reviewTarget.documentRevision,
       allowedEvidenceRefs: options.allowedEvidenceRefs,
-      source: 'model'
+      source: 'model',
+      requireEvidence: true
     })
+    result.discardedFindings = Array.isArray(base.findings) ? base.findings.length - result.findings.length : 0
     result.issues = result.findings.map((finding) => ({
       type: 'review-finding',
       severity: finding.severity,

@@ -6,6 +6,7 @@ import {
   validateProjectManifest
 } from '../../shared/desktopProjectContract.js'
 import { syncDirectory } from './fsDurability.mjs'
+import { hasKernelProjectLayout } from '../../server/services/dataKernel/files.mjs'
 
 const PROJECT_DIRECTORIES = [
   'manuscript',
@@ -67,6 +68,9 @@ export async function createProject(root, input, deps = {}) {
 }
 
 export async function readProjectManifest(root) {
+  if (hasKernelProjectLayout(root)) {
+    throw desktopError(DESKTOP_ERROR_CODES.INTEGRITY_FAILED, '请通过 Data Kernel 打开该项目。')
+  }
   const path = join(root, '.pinax/project.json')
   try {
     const parsed = JSON.parse(await readFile(path, 'utf8'))

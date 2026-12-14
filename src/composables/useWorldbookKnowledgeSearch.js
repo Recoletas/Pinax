@@ -40,7 +40,7 @@ export function useWorldbookKnowledgeSearch({ bookId, worldbook, query, category
     const scope = {
       bookId: String(toValue(bookId) || ''),
       worldbookId: String(toValue(worldbook)?.id || ''),
-      worldbookRevision: String(toValue(worldbook)?.updatedAt ?? ''),
+      worldbookRevision: toValue(worldbook)?.kernelRevision || '',
       q,
       cat: String(toValue(category) || ''),
       k: 20

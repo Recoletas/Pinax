@@ -57,6 +57,7 @@ temp/
 Thumbs.db
 
 # Agent runtime/config (local state, not tracked)
+/server/storyagent.config.json
 .codex/
 .agents/*
 .claude/*

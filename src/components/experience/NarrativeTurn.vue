@@ -8,6 +8,7 @@ import WorkbenchIcon from '../workbench/WorkbenchIcon.vue'
 import { speakerToneOf, speakerGroupMarkers } from '../../services/experience/experienceSpeakerTone'
 
 const props = defineProps({
+  canRenarrate: Boolean,
   message: { type: Object, required: true },
   index: { type: Number, required: true },
   blocks: { type: Array, default: () => [] },
@@ -25,7 +26,7 @@ const props = defineProps({
   canUndoExtension: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['body-click', 'editor-keydown', 'save-edit', 'cancel-edit', 'edit', 'delete', 'regenerate', 'switch-candidate', 'undo-extension', 'collect-writing'])
+const emit = defineEmits(['body-click', 'editor-keydown', 'save-edit', 'replay-edit', 'cancel-edit', 'edit', 'delete', 'regenerate', 'renarrate', 'switch-candidate', 'undo-extension', 'collect-writing'])
 
 // U4：按 block 顺序预计算 tone 与连续 speaker 组（组首显示姓名/组尾节奏）
 const blockMeta = computed(() => {
@@ -71,6 +72,7 @@ function shouldShowBlockSpeaker(block, index) {
       />
     </div>
     <span v-if="editing" class="prose__edit-actions">
+      <button v-if="canRenarrate" type="button" class="tavern-btn" :disabled="branchBusy" @click="$emit('replay-edit')">换输入重跑</button>
       <button type="button" class="tavern-btn primary" @click="$emit('save-edit')">保存修改</button>
       <button type="button" class="tavern-btn" @click="$emit('cancel-edit')">取消</button>
     </span>
@@ -84,6 +86,7 @@ function shouldShowBlockSpeaker(block, index) {
         <button v-if="message.role === 'assistant' && message.promptSnapshotKey" type="button" class="prose__action" :title="tr('查看本轮提示词')" :aria-label="tr('查看本轮提示词')" @click="openPromptPreview(message.promptSnapshotKey)"><WorkbenchIcon name="search" :size="13" /></button>
         <button v-if="canUndoExtension" type="button" class="prose__action prose__action--undo" title="撤销本次续接" aria-label="撤销本次续接" @click="$emit('undo-extension')"><WorkbenchIcon name="undo-extension" :size="13" /></button>
         <button type="button" class="prose__action prose__action--delete" title="删除" aria-label="删除消息" @click="$emit('delete')"><WorkbenchIcon name="trash" :size="13" /></button>
+        <button v-if="canRenarrate" type="button" class="prose__action" :title="tr('只重写叙述')" :aria-label="tr('只重写叙述')" :disabled="branchBusy" @click="$emit('renarrate')"><WorkbenchIcon name="edit" :size="13" /></button>
         <button v-if="message.role === 'user'" type="button" class="prose__action prose__action--regen" :title="tr('另开分支重跑')" :aria-label="tr('另开分支重跑')" :disabled="branchBusy" @click="$emit('regenerate')"><WorkbenchIcon name="refresh" :size="13" /></button>
       </span>
     </details>

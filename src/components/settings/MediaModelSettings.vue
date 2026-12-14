@@ -2,7 +2,7 @@
   <div class="media-settings">
     <div class="media-settings__head">
       <strong>{{ tr('媒体模型') }}</strong>
-      <p>{{ tr('图片与视频各自选择模型配置，选择即对插画、漫画与分镜视频生效。') }}</p>
+      <p>{{ tr('分别为插画和分镜视频选择模型。') }}</p>
     </div>
 
     <div class="media-settings__group">

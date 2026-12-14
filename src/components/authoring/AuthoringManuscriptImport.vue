@@ -107,7 +107,7 @@
         <div>
           <button v-if="parsed" type="button" class="manuscript-import__secondary" @click="reset">{{ tr('重新选择') }}</button>
           <button type="button" class="manuscript-import__secondary" @click="emit('close')">{{ tr('取消') }}</button>
-          <button v-if="parsed" type="button" class="manuscript-import__primary" data-test="manuscript-import-confirm" :disabled="!canConfirm || confirming" @click="confirmImport">{{ confirming ? (intoChapters ? tr('正在导入…') : tr('正在创建…')) : (intoChapters ? tr('导入章节') : tr('创建书稿')) }}</button>
+          <button v-if="parsed" type="button" class="manuscript-import__primary" data-test="manuscript-import-confirm" :disabled="!canConfirm || confirming" @click="confirmImport">{{ confirming ? (intoChapters ? tr('正在导入…') : tr('正在创建…')) : (intoChapters ? tr('导入章节') : desktopProject ? tr('选择空文件夹创建作品') : tr('创建书稿')) }}</button>
         </div>
       </footer>
     </section>
@@ -117,6 +117,7 @@
 <script setup>
 import { tr } from '../../i18n/index.js'
 import { uiLocale } from '../../i18n/index.js'
+import { supportsDesktopProjects } from '../../services/writing/desktopWorkspace.js'
 import { countWritingText } from '../../../shared/writingTextMetrics.js'
 const manuscriptLanguage = ref(uiLocale.value)
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -166,6 +167,7 @@ const readingName = ref('')
 const authorTitleEdited = ref(false)
 const chapterTitleEdits = ref(new Map())
 const confirming = ref(false)
+const desktopProject = supportsDesktopProjects()
 const rebuildNotice = ref('')
 const previewSnapshot = ref(null)
 const folderMaterials = ref(null)
@@ -465,8 +467,16 @@ function confirmImport() {
     return
   }
   confirming.value = true
-  // 文件夹模式：资料归档在书创建后异步进行，不阻塞保存链；本地项目绑定由导入确认后的项目资料面板负责
   const materials = folderMaterials.value
+  if (desktopProject) {
+    emit('import', result.book, (ok, message) => {
+      if (ok) return
+      confirming.value = false
+      error.value = message || ''
+      if (message) nextTick(() => errorLine.value?.focus())
+    }, materials)
+    return
+  }
   if (materials?.length) void archiveMaterialEntries(materials).catch(() => {})
   let responded = false
   emit('import', result.book, (ok) => {

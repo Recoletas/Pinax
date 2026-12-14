@@ -1,0 +1,699 @@
+.writing-notebook-editor {
+  --notebook-paper: var(--surface-workbench-raised, var(--archive-paper-soft, #fbfdfe));
+  --notebook-ink: var(--archive-ink, var(--text-primary, #1a1a1a));
+  --notebook-muted: var(--archive-ink-soft, var(--text-secondary, #4a637d));
+  --notebook-rule: var(--hairline-soft, rgba(74, 99, 125, 0.18));
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  background: var(--notebook-paper);
+  color: var(--notebook-ink);
+  position: relative;
+}
+
+.writing-notebook-editor__surface {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 44px clamp(24px, 7vw, 108px) 160px;
+}
+
+.writing-notebook-editor__surface .ProseMirror {
+  width: min(100%, var(--notebook-measure, 40em));
+  min-height: 100%;
+  margin: 0 auto;
+  outline: none;
+  font-family: var(--notebook-font-family, var(--font-writing));
+  font-size: var(--notebook-font-size, 17.5px);
+  font-weight: var(--notebook-font-weight, 400);
+  font-style: var(--notebook-font-style, normal);
+  line-height: var(--notebook-line-height, 1.92);
+  text-decoration: var(--notebook-text-decoration, none);
+  /* 中文正文：略加字距、正文色比纯黑浅一档，长时间阅读更松弛。 */
+  letter-spacing: 0.03em;
+  /* Keep full-width punctuation stable as IME text enters or leaves a pair. */
+  text-spacing-trim: space-all;
+  text-autospace: no-autospace;
+  color: color-mix(in srgb, var(--text-primary) 86%, var(--notebook-paper, transparent));
+  white-space: pre-wrap;
+  line-break: strict;
+  word-break: normal;
+  overflow-wrap: break-word;
+  font-kerning: normal;
+}
+
+.writing-notebook-editor__surface .ProseMirror::selection,
+.writing-notebook-editor__surface .ProseMirror *::selection {
+  background: color-mix(in srgb, var(--archive-olive, #426f9c) 26%, var(--archive-paper-soft, #f4f8fc));
+  color: var(--archive-ink, #17283a);
+}
+
+.writing-notebook-editor__surface .ProseMirror > section[data-writing-unit] {
+  position: relative;
+  margin: 0;
+  padding: 0;
+}
+.writing-unit-menu { position: absolute; inset-inline-start: -42px; top: 0; width: 24px; height: 28px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text-secondary); font: 20px/1 var(--font-sans); cursor: pointer; opacity: 0; }
+.is-current-writing-unit:hover > .writing-unit-menu, .writing-unit-menu:focus-visible { opacity: 1; }
+.writing-unit-menu:hover { background: var(--surface-secondary); }
+.writing-unit-menu:focus-visible { outline: 2px solid var(--accent-primary); }
+.writing-notebook-editor:not([data-block-boundaries="hidden"]) .ProseMirror > section.is-task-writing-unit::before { opacity: .4; border-inline-start-style: dashed; }
+@media (pointer: coarse) { .writing-unit-menu { width: 44px; height: 44px; inset-inline-start: -30px; opacity: .6; } }
+
+.writing-notebook-editor__surface .ProseMirror > section[data-writing-unit]:not(:first-child) {
+  margin-top: 0.62em;
+}
+
+.writing-notebook-editor__surface .ProseMirror > section[data-writing-unit]:not(:first-child)::after {
+  position: absolute;
+  inset-inline-start: -14px;
+  top: -0.36em;
+  width: 8px;
+  content: '';
+  border-top: 1px solid color-mix(in srgb, var(--archive-olive, #1f4d7a) 24%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.writing-notebook-editor__surface .ProseMirror > section[data-writing-unit]:not(:first-child):hover::after,
+.writing-notebook-editor__surface .ProseMirror > section[data-writing-unit].is-current-writing-unit:not(:first-child)::after {
+  opacity: 0.7;
+}
+
+.writing-unit-gap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 0;
+  margin: 0;
+  z-index: 4;
+}
+
+.writing-unit-gap::before,
+.writing-unit-gap::after {
+  display: none;
+}
+
+/* Empty gap space must pass clicks through to prose; mounted controls must
+   not inherit that rule or the editor underneath steals every click. */
+.writing-unit-gap > *,
+.writing-unit-gap__action {
+  pointer-events: auto;
+}
+
+.writing-unit-gap__actions {
+  position: absolute;
+  top: 0;
+  right: -27px;
+  transform: translateY(-100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+
+.writing-unit-gap__action {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 4px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: color-mix(in srgb, var(--notebook-muted) 80%, transparent);
+  cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease, background 120ms ease;
+}
+
+.writing-unit-gap__action.is-secondary {
+  color: color-mix(in srgb, var(--notebook-muted) 68%, transparent);
+}
+.writing-unit-gap__action.is-primary {
+  color: color-mix(in srgb, var(--accent-primary) 72%, var(--notebook-muted));
+}
+.writing-unit-gap__action svg { display: block; width: 18px; height: 18px; }
+.writing-unit-gap__action::after {
+  position: absolute;
+  right: calc(100% + 8px);
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 5px 8px;
+  border-radius: 4px;
+  background: var(--notebook-ink);
+  color: var(--surface-workbench-raised, var(--archive-paper-soft, #fff));
+  content: attr(data-tooltip);
+  font: 500 12px/1.4 var(--font-sans, sans-serif);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+.writing-unit-gap__action:hover::after,
+.writing-unit-gap__action:focus-visible::after { opacity: 1; }
+
+.writing-unit-gap.has-preview {
+  height: auto;
+  margin: 10px 0 18px;
+}
+
+.writing-unit-gap.has-composer,
+.writing-unit-gap:has(.authoring-block-composer) {
+  justify-content: stretch;
+  height: auto;
+  margin: 10px 0 18px;
+}
+
+.writing-unit-gap.has-composer:empty {
+  height: 0;
+  margin: 0;
+}
+
+.writing-unit-gap__action:hover,
+.writing-unit-gap__action:focus-visible {
+  background: color-mix(in srgb, var(--notebook-paper) 86%, var(--accent-primary));
+  color: var(--accent-primary);
+}
+
+.writing-unit-gap__action:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  .writing-unit-gap__action {
+    width: 26px;
+    height: 26px;
+  }
+}
+
+.writing-notebook-editor__surface section[data-writing-unit] > :not(.writing-unit-menu) {
+  position: relative;
+  margin: 0 0 var(--notebook-paragraph-gap, 1.05em);
+  padding-inline-start: 12px;
+}
+
+/* The ProseMirror widget is a direct child of the writing unit, so the prose
+   paragraph rule above must not give its idle controls a paragraph margin. */
+.writing-notebook-editor__surface section[data-writing-unit] > .writing-unit-gap {
+  margin: 0;
+  padding: 0;
+}
+.writing-notebook-editor__surface section[data-writing-unit] > .writing-unit-gap:is(.has-preview, .has-composer) {
+  margin: 10px 0 18px;
+}
+.writing-notebook-editor__surface section[data-writing-unit] > .writing-unit-gap.has-composer:empty {
+  margin: 0;
+}
+
+.writing-notebook-editor__surface .ProseMirror-focused .is-current-writing-line {
+  background: transparent;
+}
+
+.writing-current-line {
+  position: absolute;
+  z-index: 3;
+  border-top: 1px solid color-mix(in srgb, var(--archive-olive, #1f4d7a) 16%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--archive-olive, #1f4d7a) 12%, transparent);
+  background: color-mix(in srgb, var(--archive-olive, #1f4d7a) 8%, transparent);
+  pointer-events: none;
+}
+
+/* 段落聚焦（P0c）：块级淡化——光标所在段落保持全亮，其余段落 35%。
+   单元内 Enter 不拆分写作单元，因此按段落块而非单元维度标记；
+   仅在编辑器持焦时生效，失焦恢复全亮避免干扰批注/预览。 */
+.writing-notebook-editor.is-focus-paragraph section[data-writing-unit] > * {
+  transition: opacity 0.18s ease;
+}
+
+.writing-notebook-editor.is-focus-paragraph .ProseMirror-focused section[data-writing-unit] > *:not(.is-focus-current-block, .writing-unit-gap) {
+  opacity: 0.35;
+}
+
+.writing-notebook-editor__surface .ProseMirror-focused .is-empty-command-line::after {
+  content: attr(data-empty-hint);
+  position: absolute;
+  inset-inline-start: 12px;
+  top: 0;
+  color: color-mix(in srgb, var(--notebook-muted) 62%, transparent);
+  font-family: var(--font-sans, sans-serif);
+  font-size: 0.76em;
+  font-style: normal;
+  font-weight: 400;
+  pointer-events: none;
+}
+
+.writing-notebook-editor__surface .ProseMirror > section[data-writing-unit]::before {
+  position: absolute;
+  inset-inline-start: -14px;
+  top: 0;
+  bottom: 0;
+  width: 5px;
+  content: '';
+  border-inline-start: 1px solid var(--text-secondary);
+  border-block: 1px solid var(--text-secondary);
+  opacity: 0;
+  pointer-events: none;
+}
+.writing-notebook-editor[data-block-boundaries="all"] .ProseMirror > section[data-writing-unit]::before {
+  opacity: .18;
+}
+.writing-notebook-editor:not([data-block-boundaries="hidden"]) .ProseMirror > section[data-writing-unit]:hover::before {
+  opacity: .28;
+}
+.writing-notebook-editor:not([data-block-boundaries="hidden"]) .ProseMirror > section[data-writing-unit].is-current-writing-unit::before {
+  opacity: .55;
+  border-color: var(--accent-primary);
+}
+.writing-notebook-editor[data-block-boundaries="current"] .ProseMirror > section[data-writing-unit]::before {
+  top: .45em;
+  bottom: auto;
+  height: 1.2em;
+  width: 2px;
+  border: 0;
+  border-radius: 1px;
+  background: var(--notebook-muted);
+  opacity: 0;
+  transition: opacity .16s ease;
+}
+.writing-notebook-editor[data-block-boundaries] .ProseMirror > section[data-writing-unit]::after {
+  display: none;
+}
+
+.writing-notebook-editor__surface .ProseMirror-focused .is-live-markdown-active::before {
+  left: -2.35em;
+  top: 0;
+  width: 2em;
+  height: auto;
+  content: attr(data-markdown-prefix);
+  background: transparent;
+  color: color-mix(in srgb, var(--archive-olive, #1f4d7a) 74%, var(--notebook-muted));
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.72em;
+  font-weight: 650;
+  line-height: 1.8;
+  text-align: right;
+  white-space: nowrap;
+  opacity: 0.82;
+}
+
+@media (max-width: 520px) {
+  .writing-unit-menu { inset-inline-start: -28px; width: 28px; opacity: .6; }
+  .writing-notebook-editor__surface .ProseMirror > section[data-writing-unit]::before {
+    inset-inline-start: -8px;
+  }
+}
+
+
+
+.writing-notebook-editor__surface .ProseMirror .writing-annotation-anchor {
+  background: color-mix(in srgb, var(--archive-gold, #7d97b0) 9%, transparent);
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in srgb, var(--archive-gold, #7d97b0) 72%, transparent);
+  text-decoration-style: dotted;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+
+.writing-notebook-editor__surface .ProseMirror .writing-inline-suggestion {
+  color: color-mix(in srgb, var(--archive-olive, #1f4d7a) 58%, var(--notebook-muted));
+  cursor: pointer;
+  opacity: 0.72;
+  white-space: pre-wrap;
+}
+
+.writing-notebook-editor.is-composing .writing-inline-suggestion {
+  display: none;
+}
+
+.writing-notebook-editor__surface .ProseMirror .writing-inline-suggestion__content {
+  font: inherit;
+}
+
+.writing-notebook-editor__surface .ProseMirror .writing-inline-suggestion__hint {
+  margin-inline-start: 0.65em;
+  color: color-mix(in srgb, var(--notebook-muted) 70%, transparent);
+  font: 10px/1 var(--font-sans, sans-serif);
+  white-space: nowrap;
+  vertical-align: 0.08em;
+}
+
+.writing-notebook-editor__surface .ProseMirror .writing-inline-suggestion:hover {
+  opacity: 0.92;
+}
+
+.writing-notebook-editor__surface .ProseMirror .writing-inline-suggestion.is-generating,
+.writing-notebook-editor__surface .ProseMirror .writing-inline-suggestion.is-error {
+  font-family: var(--font-sans, sans-serif);
+  font-size: 0.72em;
+}
+
+.writing-notebook-editor__surface .ProseMirror .writing-inline-suggestion.is-generating {
+  cursor: progress;
+}
+
+.writing-notebook-editor__surface .ProseMirror .writing-inline-suggestion.is-error {
+  color: var(--notebook-muted);
+}
+
+.writing-notebook-editor__surface .ProseMirror .writing-annotation-anchor.is-active {
+  background: color-mix(in srgb, var(--archive-olive, #1f4d7a) 12%, transparent);
+  text-decoration-color: var(--archive-olive-strong, #1f4d7a);
+}
+
+.writing-notebook-editor__surface .ProseMirror .writing-worldbook-mention {
+  border-bottom: 1px dotted color-mix(in srgb, var(--archive-olive, #1f4d7a) 34%, transparent);
+  cursor: text;
+}
+
+.writing-notebook-editor__surface .ProseMirror .writing-worldbook-mention.is-character {
+  border-bottom-color: color-mix(in srgb, var(--accent, #1677ff) 40%, transparent);
+}
+
+.writing-notebook-editor__surface .ProseMirror .writing-worldbook-mention.is-rule,
+.writing-notebook-editor__surface .ProseMirror .writing-worldbook-mention.is-forbidden {
+  border-bottom-style: dashed;
+}
+
+.writing-notebook-editor__surface .ProseMirror .writing-worldbook-mention.is-ambiguous {
+  border-bottom-style: dotted;
+  border-bottom-color: color-mix(in srgb, var(--text-secondary) 58%, transparent);
+}
+
+.writing-notebook-editor__surface .ProseMirror .writing-worldbook-mention:hover {
+  background: color-mix(in srgb, var(--archive-olive, #1f4d7a) 11%, transparent);
+}
+
+.writing-notebook-editor__surface .ProseMirror h1,
+.writing-notebook-editor__surface .ProseMirror h2,
+.writing-notebook-editor__surface .ProseMirror h3 {
+  margin-top: 1.8em;
+  color: var(--archive-olive-strong, var(--notebook-ink));
+  font-family: inherit;
+  letter-spacing: 0;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.writing-notebook-editor__surface .ProseMirror h1 { font-size: 1.45em; }
+.writing-notebook-editor__surface .ProseMirror h2 { font-size: 1.25em; }
+.writing-notebook-editor__surface .ProseMirror h3 { font-size: 1.1em; }
+
+.writing-notebook-editor__surface .ProseMirror blockquote {
+  padding-left: 1.1em;
+  border-left: 2px solid var(--archive-gold, #7d97b0);
+  color: var(--notebook-muted);
+}
+
+.writing-notebook-editor__surface .ProseMirror blockquote > p {
+  margin: 0;
+}
+
+.writing-notebook-editor__surface .ProseMirror blockquote > p + p {
+  margin-top: 0.72em;
+}
+
+.writing-notebook-editor__surface .ProseMirror hr {
+  width: 38%;
+  margin: 2.25em auto;
+  border: 0;
+  border-top: 1px solid var(--notebook-rule);
+}
+
+.writing-notebook-editor__surface .ProseMirror figure[data-media-reference] {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  min-height: 54px;
+  margin: 1.4em 0;
+  padding: 14px 12px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--notebook-muted);
+  font: 500 12px/1.5 var(--font-sans, sans-serif);
+  white-space: normal;
+}
+
+.writing-notebook-editor__surface .ProseMirror figure[data-media-reference].ProseMirror-selectednode {
+  border-color: color-mix(in srgb, var(--accent-primary) 54%, var(--notebook-rule));
+  background: color-mix(in srgb, var(--notebook-paper) 86%, var(--accent-primary) 14%);
+  outline: 2px solid color-mix(in srgb, var(--accent-primary) 16%, transparent);
+}
+
+.writing-media-reference__mark {
+  flex: none;
+  padding: 2px 6px;
+  border: 1px solid color-mix(in srgb, var(--notebook-rule) 86%, transparent);
+  border-radius: 999px;
+  color: var(--accent-primary);
+  font-size: 10px;
+}
+
+.writing-media-reference__caption {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: center;
+  line-height: 1.5;
+}
+
+.writing-media-reference__image {
+  display: block;
+  max-width: 100%;
+  width: auto;
+  height: auto;
+  max-height: min(70vh, 620px);
+  border-radius: 8px;
+  object-fit: contain;
+}
+.writing-media-reference__image[hidden] { display: none; }
+.writing-media-reference__status { color: var(--notebook-muted); font: 13px/1.5 var(--font-sans, sans-serif); }
+
+.writing-notebook-editor__loading {
+  padding: 36px;
+  color: var(--notebook-muted);
+  font: 13px/1.6 var(--font-sans, sans-serif);
+}
+
+.writing-command-menu-shell {
+  --notebook-paper: var(--surface-workbench-raised, var(--archive-paper-soft, #fbfdfe));
+  --notebook-ink: var(--archive-ink, var(--text-primary, #1a1a1a));
+  --notebook-muted: var(--archive-ink-soft, var(--text-secondary, #4a637d));
+  position: fixed;
+  z-index: var(--z-popover, 100);
+}
+
+.writing-command-menu {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  width: 100%;
+  padding: 5px;
+  border: 1px solid var(--hairline-strong, rgba(50, 80, 108, 0.22));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--notebook-paper) 96%, var(--archive-olive, #1f4d7a));
+  box-shadow: 0 12px 30px rgba(26, 51, 75, 0.16);
+}
+
+.writing-command-menu__item {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: center;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--notebook-ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.writing-command-submenu {
+  position: absolute;
+  top: 0;
+  left: calc(100% + 6px);
+}
+
+.writing-command-menu-shell.is-submenu-left .writing-command-submenu {
+  right: calc(100% + 6px);
+  left: auto;
+}
+
+/* visualViewport 变窄或变矮时，二级菜单替换一级而不是上下叠两块；
+   这同时覆盖移动端软键盘抬起后的短视口。 */
+.writing-command-menu-shell.is-stacked.is-sublevel > .writing-command-menu:not(.writing-command-submenu) {
+  visibility: hidden;
+  position: absolute;
+  pointer-events: none;
+}
+
+.writing-command-menu-shell.is-stacked .writing-command-submenu,
+.writing-command-menu-shell.is-stacked.is-submenu-left .writing-command-submenu {
+  top: 0;
+  right: auto;
+  left: 0;
+}
+
+.writing-command-submenu__title {
+  min-height: 27px;
+  margin: 0 4px 3px;
+  padding: 6px 6px 5px;
+  border-bottom: 1px solid var(--hairline, rgba(50, 80, 108, 0.13));
+  color: var(--notebook-muted);
+  font: 600 11px/1.2 var(--font-sans, sans-serif);
+}
+
+/* W2：子菜单返回按钮（≥44px 触控目标） */
+.writing-command-submenu__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  width: 100%;
+  padding: 6px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--notebook-muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.writing-command-menu__item.is-active {
+  background: color-mix(in srgb, var(--archive-olive, #1f4d7a) 9%, transparent);
+  color: var(--archive-olive-strong, #1f4d7a);
+}
+
+.writing-command-menu__copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.writing-command-menu__copy strong {
+  font: 600 13px/1.25 var(--font-sans, sans-serif);
+}
+
+.writing-command-menu__copy small {
+  overflow: hidden;
+  color: var(--notebook-muted);
+  font: 11px/1.25 var(--font-sans, sans-serif);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.writing-command-menu__expand {
+  color: var(--notebook-muted);
+}
+
+.writing-command-menu__item.is-active .writing-command-menu__expand {
+  color: var(--archive-olive-strong, #1f4d7a);
+}
+
+@media (max-width: 760px) {
+  .writing-command-submenu,
+  .writing-command-menu-shell.is-submenu-left .writing-command-submenu {
+    top: calc(100% + 6px);
+    right: auto;
+    left: 0;
+  }
+
+  .writing-notebook-editor__surface {
+    padding: 28px 20px 120px;
+  }
+
+  .writing-notebook-editor__surface .ProseMirror {
+    font-size: 17px;
+  }
+
+  .writing-notebook-editor__surface .ProseMirror > * {
+    padding-inline-start: 9px;
+  }
+
+  .writing-notebook-editor__surface .ProseMirror-focused .is-empty-command-line::after {
+    inset-inline-start: 9px;
+  }
+
+  .writing-notebook-editor__surface .ProseMirror > *::before {
+    left: 0;
+    width: 2px;
+  }
+
+  .writing-notebook-editor__surface .ProseMirror-focused > .is-live-markdown-active {
+    padding-inline-start: 2.7em;
+  }
+
+  .writing-notebook-editor__surface .ProseMirror-focused > .is-live-markdown-active::before {
+    left: 0;
+    width: 2.25em;
+    text-align: left;
+  }
+
+}
+
+.assistant-edit-original-range { text-decoration: line-through; text-decoration-color: var(--danger); background: color-mix(in srgb, var(--danger) 13%, transparent); }
+.assistant-inline-edit {
+  position: relative;
+  display: block;
+  margin: 4px 0 12px;
+  color: var(--text-primary);
+  white-space: normal;
+}
+.assistant-inline-edit.is-deletion { min-block-size: 3px; margin-block: 0; }
+.assistant-inline-edit__added {
+  max-block-size: 8em;
+  overflow-y: auto;
+  border-inline-start: 2px solid var(--success);
+  padding: 4px 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+}
+.assistant-inline-edit__actions {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: -14px;
+  inset-inline-end: 4px;
+  display: inline-flex;
+  gap: 1px;
+  padding: 2px;
+  border: 1px solid var(--hairline-soft);
+  border-radius: var(--radius-control);
+  background: var(--surface-workbench-raised);
+  box-shadow: var(--shadow-workbench-float);
+  opacity: 0;
+  pointer-events: none;
+}
+.assistant-inline-edit:is(:hover, :focus-within, .is-hovered) .assistant-inline-edit__actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.assistant-inline-edit__actions button {
+  display: grid;
+  place-items: center;
+  inline-size: 25px;
+  block-size: 25px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+.assistant-inline-edit__adopt { color: var(--success); }
+.assistant-inline-edit__discard { color: var(--danger); }
+.assistant-inline-edit__actions button:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.assistant-inline-edit__actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.assistant-inline-edit__actions button:disabled { opacity: .5; cursor: default; }
+.assistant-inline-edit__conflict { color: var(--text-secondary); font: 12px/1.5 var(--font-sans); }
+@media (hover: none) {
+  .assistant-inline-edit .assistant-inline-edit__actions { opacity: 1; pointer-events: auto; }
+}

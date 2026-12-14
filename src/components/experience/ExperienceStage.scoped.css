@@ -1,0 +1,647 @@
+.game-page {
+  position: relative;
+  isolation: isolate;
+  /* UI-E18-FIX2: was `height: 100vh; min-height: 100vh;` which forced
+     game-page to start at top-of-app-shell AND extend 100vh, so when
+     AppShell's shell-mast (~67px desktop / ~149px mobile) sits above
+     game-page, the bottom of game-page extends below the viewport and
+     InputArea gets clipped by `overflow: hidden`. Now: `flex: 1 1
+     auto; min-height: 0` lets game-page fill shell-content exactly
+     (AppShell is now a bounded flex column with height: 100vh; overflow:
+     hidden). `min-height: 0` is critical — without it, flex children
+     refuse to shrink below their content's intrinsic height, which
+     re-introduces overflow. */
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 14% 0%, color-mix(in srgb, var(--archive-olive) 14%, transparent), transparent 24%),
+    radial-gradient(circle at 88% 0%, color-mix(in srgb, var(--archive-gold) 12%, transparent), transparent 22%),
+    linear-gradient(180deg, color-mix(in srgb, var(--archive-paper-soft) 96%, var(--archive-paper)), color-mix(in srgb, var(--archive-paper) 92%, var(--archive-paper-strong)));
+  color: var(--archive-ink);
+  font-family: var(--font-sans, "Segoe UI Variable", "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, "Microsoft YaHei", sans-serif);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.ws-topstrip__reading-control {
+  display: inline-flex;
+  align-items: center;
+}
+
+.ws-topstrip__reading-control select {
+  min-width: 62px;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--archive-ink) 22%, transparent);
+  border-radius: 0;
+  padding: 3px 16px 3px 2px;
+  background: transparent;
+  color: var(--archive-ink-soft, var(--text-secondary));
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ws-topstrip__reading-control select:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--archive-olive) 55%, transparent);
+  outline-offset: 3px;
+}
+
+.sidebar-head-copy {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.sidebar-head-copy span {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.sidebar-head-copy strong {
+  font-size: 18px;
+  line-height: 1.2;
+  letter-spacing: 0;
+  color: var(--text-primary);
+}
+
+.quick-notes-rail {
+  position: fixed;
+  right: 12px;
+  top: calc(var(--app-viewport-half-height, 50vh) - 62px);
+  z-index: var(--z-floating-dock, 240);
+  transform: translateX(34px) translateY(-50%);
+  transition: transform 0.2s ease;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.quick-notes-rail > * {
+  pointer-events: auto;
+}
+
+.quick-notes-rail:hover,
+.quick-notes-rail:focus-within {
+  transform: translateX(0) translateY(-50%);
+}
+
+.quick-notes-btn {
+  width: 48px;
+  height: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--border));
+  border-radius: 12px 0 0 12px;
+  background: color-mix(in srgb, var(--bg-secondary) 90%, var(--archive-paper) 10%);
+  color: var(--text-primary);
+  cursor: pointer;
+  box-shadow: 0 8px 18px color-mix(in srgb, var(--accent) 18%, transparent);
+  transition: transform 0.16s ease, border-color 0.16s ease;
+}
+
+.quick-note-kind-select {
+  width: 112px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 10px;
+  padding: 3px 6px;
+  outline: none;
+}
+
+.quick-note-kind-select:focus {
+  border-color: var(--accent);
+}
+
+.quick-note-stat {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.quick-note-stat strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.quick-note-workspace-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: color-mix(in srgb, #000 22%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+.quick-note-workspace {
+  width: min(980px, calc(100vw - 36px));
+  height: min(76vh, 680px);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg-primary) 90%, var(--bg-secondary));
+  box-shadow: 0 22px 54px color-mix(in srgb, #000 26%, transparent);
+}
+
+.quick-note-workspace-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.quick-note-workspace-kicker {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.quick-note-workspace-title {
+  margin: 4px 0 0;
+  font-size: 18px;
+  line-height: 1.2;
+  color: var(--text-primary);
+}
+
+.quick-note-close {
+  color: var(--text-secondary);
+  font-size: 18px;
+}
+
+.quick-note-workspace-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(260px, 0.65fr);
+  gap: 14px;
+}
+
+.quick-note-editor-panel,
+.quick-note-dialogue-panel {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 0;
+  background: transparent;
+}
+
+.quick-note-dialogue-panel {
+  padding-left: 14px;
+  border-left: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+
+.quick-note-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+.quick-note-workspace-input {
+  flex: 1;
+  min-height: 240px;
+  resize: none;
+  border: 1px solid color-mix(in srgb, var(--border) 76%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg-primary) 96%, var(--bg-secondary));
+  color: var(--text-primary);
+  padding: 12px;
+  font-size: 14px;
+  line-height: 1.7;
+  outline: none;
+}
+
+.quick-note-workspace-input:focus {
+  border-color: var(--accent);
+}
+
+.quick-note-workspace-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.quick-note-message-list {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  overflow: auto;
+  padding-right: 2px;
+}
+
+.quick-note-message-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px;
+  border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg-primary) 94%, transparent);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.quick-note-message-item:hover {
+  border-color: color-mix(in srgb, var(--accent) 26%, var(--border));
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg-primary));
+}
+
+.quick-note-message-item.active {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-primary));
+}
+
+.quick-note-message-copy {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.quick-note-message-meta {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.quick-note-message-preview {
+  /* UI-E12-F: bumped 12 → 13px / 1.45 → 1.55 so the dialogue
+     preview row in the quick-note workspace reads as a usable
+     product preview, not as a faint label. */
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.quick-note-import-empty {
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.quick-note-panel-btn {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.quick-note-panel-btn:hover,
+.quick-note-panel-btn.primary {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-tertiary));
+}
+
+.quick-note-panel-btn.compact {
+  min-height: 26px;
+  font-size: 11px;
+}
+
+.quick-note-stat-grid {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg-primary) 94%, transparent);
+}
+
+.quick-note-workspace-tip {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.quick-notes-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.mechanism-notice {
+  position: fixed;
+  left: 50%;
+  bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: var(--z-mechanism-notice);
+  width: min(560px, calc(100vw - 32px));
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg-secondary) 96%, var(--archive-paper) 4%);
+  color: var(--text-primary);
+  box-shadow: 0 12px 28px color-mix(in srgb, #000 18%, transparent);
+  cursor: pointer;
+  text-align: left;
+}
+
+.mechanism-notice:hover {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  box-shadow: 0 16px 34px color-mix(in srgb, #000 22%, transparent);
+}
+
+.mechanism-notice-icon {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-tertiary));
+  color: var(--accent);
+  font-size: 14px;
+}
+
+.mechanism-notice-copy {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.mechanism-notice-copy strong {
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.mechanism-notice-copy span {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.mechanism-notice-action {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.mechanism-notice-fade-enter-active,
+.mechanism-notice-fade-leave-active {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.mechanism-notice-fade-enter-from,
+.mechanism-notice-fade-leave-to {
+  opacity: 0;
+  transform: translateX(-50%) translateY(8px);
+}
+
+@media (max-width: 980px) {
+
+  .quick-notes-rail {
+    top: auto;
+    right: 12px;
+    bottom: calc(150px + env(safe-area-inset-bottom, 0px));
+    transform: none;
+    transition: none;
+    flex-direction: column-reverse;
+    align-items: flex-end;
+  }
+
+  .quick-notes-rail:hover,
+  .quick-notes-rail:focus-within {
+    transform: none;
+  }
+
+  .quick-notes-btn {
+    width: 46px;
+    height: 46px;
+    border-radius: 999px;
+  }
+
+  .mechanism-notice {
+    bottom: calc(86px + env(safe-area-inset-bottom, 0px));
+    width: min(100vw - 20px, 100%);
+  }
+
+  .quick-note-workspace-overlay {
+    padding: 10px;
+  }
+
+  .quick-note-workspace {
+    width: min(100vw - 20px, 100%);
+    height: calc(var(--app-viewport-height, 100vh) - 20px);
+    padding: 14px;
+  }
+
+  .quick-note-workspace-body {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+
+  .sidebar-head-copy strong {
+    font-size: 20px;
+  }
+}
+
+/* 内联详情弹窗 */
+.inline-detail-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 3500;
+  backdrop-filter: blur(2px);
+}
+
+.inline-detail-card {
+  width: min(320px, 90vw);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3);
+  overflow: hidden;
+}
+
+.inline-detail-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  background: var(--bg-tertiary);
+  border-bottom: 1px solid var(--border);
+}
+
+.inline-detail-icon {
+  font-size: 18px;
+}
+
+.inline-detail-title {
+  flex: 1;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.inline-detail-close {
+  color: var(--text-muted);
+  font-size: 20px;
+}
+
+.inline-detail-close:hover {
+  background: var(--bg-hover);
+}
+
+.inline-detail-body {
+  padding: 16px;
+}
+
+.inline-detail-content {
+  margin: 0 0 12px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text-primary);
+}
+
+.inline-detail-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.inline-detail-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.inline-detail-actions .action-btn {
+  min-width: 96px;
+}
+
+/* Transition */
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.2s ease;
+}
+
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
+
+/* Phase 1C archive-folio overrides
+   5C v3.5: drop the page-level gradient + ::before / ::after pseudo
+   overlays. The page background and
+   folio chrome frame is gone (translucent panel reads through the
+   art). */
+.game-page {
+  color: var(--archive-ink);
+}
+
+.action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.action-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.sidebar-head-copy span {
+  color: color-mix(in srgb, var(--archive-gold-soft) 84%, var(--archive-paper));
+}
+
+.sidebar-head-copy strong {
+  color: color-mix(in srgb, var(--archive-paper-soft) 96%, var(--archive-ink));
+}
+
+.quick-notes-btn {
+  border-color: color-mix(in srgb, var(--archive-gold) 28%, var(--border));
+  background: color-mix(in srgb, var(--archive-paper-soft) 96%, var(--archive-ink));
+  color: var(--archive-ink);
+}
+
+.quick-notes-btn:hover {
+  border-color: color-mix(in srgb, var(--archive-olive) 34%, var(--border));
+  color: var(--archive-olive-strong);
+}
+
+@media (max-width: 760px) {
+  .action-btn {
+    font-size: 11px;
+  }
+}
+
+.sidebar-head-copy span {
+  color: color-mix(in srgb, var(--archive-gold-soft) 84%, var(--archive-paper));
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.sidebar-head-copy strong {
+  max-width: none;
+  color: color-mix(in srgb, var(--archive-paper-soft) 96%, var(--archive-ink));
+  font-family: var(--font-display);
+  font-size: 18px;
+  line-height: 1.1;
+}
+
+.quick-notes-btn {
+  border-color: color-mix(in srgb, var(--archive-gold) 28%, var(--border));
+  background: color-mix(in srgb, var(--archive-paper-soft) 96%, var(--archive-ink));
+  color: var(--archive-ink);
+}
+
+.quick-notes-btn:hover {
+  border-color: color-mix(in srgb, var(--archive-olive) 34%, var(--border));
+  color: var(--archive-olive-strong);
+}
+
+@media (max-width: 980px) {
+
+  .mechanism-notice,
+  .quick-notes-rail {
+    bottom: calc(150px + env(safe-area-inset-bottom, 0px));
+  }
+}

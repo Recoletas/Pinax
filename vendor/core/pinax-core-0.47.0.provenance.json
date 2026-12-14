@@ -1,0 +1,9 @@
+{
+  "package": "@pinax/core",
+  "version": "0.47.0",
+  "repository": "git@github.com:Recoletas/pinax-core.git",
+  "commit": "0b7969d11859b8d0324fc542d204c1a87a1116ba",
+  "filename": "pinax-core-0.47.0.tgz",
+  "sha256": "ff8ea8344990de9e52f49513da9f941505afb286cd422563757ecf90150e595c",
+  "integrity": "sha512-LIMs8OpHPxCRmSv/ytjsjYrQa8gd7cRFSAl3l3fjv5n/Izx79dMwPQOm6fnzE6dXbaMt8BQyN431nRA9l55W1Q=="
+}

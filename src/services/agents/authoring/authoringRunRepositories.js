@@ -3,6 +3,8 @@
 // 不一致一律返回 null/空列表，不回退页面当前对象，也不使用 frozen session 值。
 
 import { readProjectWritingContext } from '../context/projectWritingContextReaders.js'
+import { requireWorkspace, workspacePort } from '../../storage/workspaceBinding.js'
+import { readKernelViewpoint } from '../../worldbook/ledgerPerspective.js'
 import { readWorldbookSnapshot } from '../../../stores/worldStore.js'
 import { getExplorationDocument } from '../../writing/authoringDocumentRepository.js'
 import { findWritingBook, loadWritingBooks } from '../../writing/writingBooksRepository.js'
@@ -258,20 +260,41 @@ async function readViewpointKnowledge({ projectId, worldbookId, actorId, storyAt
   }))
 }
 
-function readRunProjectWritingContext({ target, document, worldbook }) {
+function runWritingContext({ target, document, worldbook }) {
   const unit = document?.content?.find(item => String(item.attrs?.unitId) === target.unitId)
   const nearby = (unit?.content || [])
     .map(node => node.content?.map(child => child.text || '').join('') || '').join('\n')
   return readProjectWritingContext(target.projectId, worldbook, target.chapterId, nearby)
 }
 
+async function localWritingContext(input) {
+  const { target } = input
+  const context = runWritingContext(input)
+  const { withLedgerDb } = await import('../../memory/ledger/ledgerDb.js')
+  const { encodeScopeKey } = await import('../../memory/ledger/ledgerContract.js')
+  const key = encodeScopeKey({ domain: 'book', bookId: target.projectId })
+  const seq = await withLedgerDb(async db => (await db.table('ledgerMeta').get('seq:' + key))?.seq ?? 0)
+  context.dependencyRevisions['author-note:ledger:' + target.projectId] = String(seq)
+  return context
+}
+
+const runContext = workspacePort({
+  local: () => ({ readViewpointKnowledge, readProjectContext: localWritingContext }),
+  kernel: owner => ({
+    readViewpointKnowledge(input, chapterId) { requireWorkspace(owner); return readKernelViewpoint(input, chapterId) },
+    readProjectContext(input) { requireWorkspace(owner); return runWritingContext(input) }
+  })
+})
+
 export function createAuthoringRunRepositoryAdapters({
   projectId = '',
+  chapterId,
   readLiveTarget = null
 } = {}) {
+  const context = runContext()
   const adapters = {
-    readViewpointKnowledge,
-    readProjectContext: readRunProjectWritingContext,
+    readProjectContext: context.readProjectContext,
+    readViewpointKnowledge: input => context.readViewpointKnowledge(input, chapterId),
     worldbookRepository: createAuthoringWorldbookRepository(),
     referenceRepositories: createAuthoringReferenceRepositories(),
     memoryRepository: createAuthoringMemoryRepository({ projectId })

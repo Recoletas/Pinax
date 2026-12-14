@@ -6,7 +6,7 @@ import { WRITING_SKILL_METHODS } from '../../../shared/writingSkillMethodContrac
 
 const props = defineProps({ workflow: { type: Object, required: true } })
 onBeforeUnmount(() => { props.workflow.cancel(); if (rewritingFinding.value && props.workflow.rewrite?.loading.value) props.workflow.rewrite.cancel() })
-const emit = defineEmits(['close'])
+const emit = defineEmits(['close', 'spot-fix'])
 const goal = ref(props.workflow.session.value?.goal?.text || '')
 const hasSelection = computed(() => Boolean(props.workflow.invocation.value?.selectionRanges?.length))
 const scope = ref(hasSelection.value ? 'selection' : props.workflow.session.value?.scope?.kind === 'chapter' ? 'chapter' : 'block')
@@ -44,6 +44,9 @@ async function resumeInterrupted() {
     :retry-available="workflow.retryAvailable.value" @close="close" @scan="run" @retry="workflow.run({ retry: true })"
     @cancel="workflow.cancel" @jump="workflow.jump" @apply="workflow.applyOne" @ignore="workflow.ignore"
     @apply-selected="workflow.applySelected" @undo="workflow.undo" @rewrite="rewrite">
+    <template #finding-action="{ finding }">
+      <button class="goal-review-spot-fix" v-if="finding.target?.exact" type="button" :disabled="workflow.loading.value" @click="emit('spot-fix', workflow.spotFixTarget(finding))">{{ tr('定点修复') }}</button>
+    </template>
     <template #controls>
       <fieldset class="goal-review-controls" :disabled="workflow.loading.value">
         <div v-if="workflow.resumeRecord.value" class="goal-review-resume" role="status">
@@ -55,9 +58,13 @@ async function resumeInterrupted() {
           <select v-model="scope" :aria-label="tr(&quot;审稿范围&quot;)"><option v-if="hasSelection" value="selection">{{ tr('当前选区') }}</option><option value="block">{{ tr('当前文本块') }}</option><option value="chapter">{{ tr('当前文稿') }}</option></select>
           <select v-model="skillId" :aria-label="tr(&quot;审稿方法&quot;)"><option v-for="method in WRITING_SKILL_METHODS" :key="method.id" :value="method.id">{{ tr(method.title) }}</option></select>
         </div>
+        <div class="goal-review-checks">
+          <button type="button" @click="workflow.run({ goal: '检查重复措辞与同构起句', scope, skillId: 'pacing-redundancy', localOnly: true })">{{ tr('本地预检') }}</button>
+        <button type="button" @click="goal = '逐句找出重复解释、模板化感叹、空泛评价和机械排比。每条引用原句，说明在本段为何多余，并给出保留人物语气与事实的局部修改。'; skillId = 'pacing-redundancy'">检查 AI 腔</button>
+        </div>
         <textarea v-model="goal" :aria-label="tr(&quot;审稿目标&quot;)" :placeholder="tr(&quot;这次想检查什么？&quot;)" rows="3" maxlength="400" @keydown.ctrl.enter.prevent="run" @keydown.meta.enter.prevent="run" />
         <small>{{ tr('只检查所选范围；引用资料不代表已通读全书。') }}</small>
-        <small v-if="workflow.coverage.value">{{ tr('已检查 {readChars} / {totalChars} 字（重叠批次不重复计数）', { readChars: workflow.coverage.value.prose.readChars, totalChars: workflow.coverage.value.prose.totalChars }) }}</small>
+        <small v-if="workflow.coverage.value && workflow.totalBatches.value > 0">{{ tr('已检查 {readChars} / {totalChars} 字（重叠批次不重复计数）', { readChars: workflow.coverage.value.prose.readChars, totalChars: workflow.coverage.value.prose.totalChars }) }}</small>
         <button v-if="workflow.saveRetryAvailable.value" type="button" class="goal-review-save-retry" @click="workflow.retrySave">{{ tr('只重试保存') }}</button>
         <label><input v-model="preserveDialogue" type="checkbox" />{{ tr('改写时保留原文对话') }}</label>
       <label>{{ tr('额外锁定原文（精确且唯一）') }}<input v-model="manualLockText" type="text" /></label>
@@ -93,6 +100,8 @@ async function resumeInterrupted() {
 .goal-review-resume { display: grid !important; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; color: var(--text-secondary); font-size: 12px; }
 .goal-review-resume button { border: 0; background: transparent; color: var(--accent-primary); cursor: pointer; }
 .goal-review-save-retry { justify-self: start; min-height: 30px; border: 1px solid var(--border-subtle); border-radius: 4px; background: var(--surface-secondary); color: var(--text-primary); cursor: pointer; }
+.goal-review-spot-fix, .goal-review-checks button { min-height: 28px; padding: 3px 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-control); background: var(--surface-secondary); color: var(--text-primary); font: inherit; cursor: pointer; }
+.goal-review-spot-fix { color: var(--accent-primary); background: transparent; }
 .goal-review-controls > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .goal-review-controls select { max-width: 100%; min-width: 0; min-height: 32px; border: 0; background: var(--surface-secondary); color: var(--text-primary); font: inherit; border-radius: 4px; }
 .goal-review-controls textarea { box-sizing: border-box; width: 100%; min-height: 80px; resize: vertical; padding: 10px; border: 1px solid var(--border-subtle); border-radius: 5px; background: var(--surface-primary); color: var(--text-primary); font: inherit; }

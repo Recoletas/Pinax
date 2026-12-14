@@ -102,7 +102,7 @@
                   {{ opt }}
                 </button>
                 <p v-if="dialogueOptionsError" class="dialogue-options-error">
-                  {{ dialogueOptionsError }}
+                  {{ dialogueOptionsError }} <button type="button" @click="loadDialogueOptions(dialogueOptionRequestKey)">重试</button>
                 </p>
               </div>
             </template>
@@ -119,7 +119,7 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { buildFallbackOptions, generateDialogueOptions } from '../services/experience/dialogueOptions'
+import { generateDialogueOptions } from '../services/experience/dialogueOptions'
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
@@ -208,7 +208,7 @@ const dialogueOptionRequestKey = computed(() => {
   })
 })
 
-watch(dialogueOptionRequestKey, async (key) => {
+async function loadDialogueOptions(key) {
   if (!key) return
 
   const requestId = ++dialogueOptionsRequestId
@@ -233,18 +233,15 @@ watch(dialogueOptionRequestKey, async (key) => {
     }
   } catch {
     if (requestId === dialogueOptionsRequestId) {
-      dialogueOptions.value = buildFallbackOptions({
-        ...contextValue.value,
-        speaker: dialogueData.value.name
-      })
-      dialogueOptionsError.value = '选项生成失败，已使用基础回应。'
+      dialogueOptionsError.value = '未能生成三个有效回应。'
     }
   } finally {
     if (requestId === dialogueOptionsRequestId) {
       dialogueOptionsLoading.value = false
     }
   }
-}, { immediate: true })
+}
+watch(dialogueOptionRequestKey, loadDialogueOptions, { immediate: true })
 
 function handleCombatAction(action) {
   emit('action', { type: 'combat', action })

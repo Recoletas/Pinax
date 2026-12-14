@@ -82,11 +82,10 @@ jobs:
       - name: StoryAgent integration regression
         run: npm run verify:storyagent
 
-      - name: Local project catalog integration
-        run: npm run smoke:project-catalog
-
-      - name: File Store integration and recovery
-        run: npm run smoke:file-stores
+      - name: Project MCP integration
+        run: |
+          npm run smoke:mcp
+          npm run mcp:conformance
 
   build:
     runs-on: ubuntu-latest
@@ -162,6 +161,7 @@ jobs:
         run: |
           npm run ci:authoring-concurrency-smoke
           npm run ci:authoring-large-shelf-smoke
+          npm run data:conformance
           npm run ci:scoped-storage-smoke
           npm run ci:novel-world-model-smoke
           npm run ci:assistant-journal-smoke

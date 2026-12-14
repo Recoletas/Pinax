@@ -1,4 +1,5 @@
 import { reviewTools } from './tools/reviewTools.js'
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import {
   CallToolRequestSchema,
@@ -39,16 +40,11 @@ const reviewOnlyTools = tools.filter(tool =>
 )
 
 const INSTRUCTIONS = [
-  'Pinax 本地 MCP：只服务本地项目文件夹（含 .pinax/project.json）。',
-  '浏览器缓存项目没有可读目录，调用会返回 ERR_NOT_LOCAL_PROJECT。',
-  '先 pinax_project_list / pinax_project_open 定位项目，再用 chapter / worldbook / outline 工具读取。',
-  '章节正文用 pinax_chapter_read 分页读取，避免一次塞满上下文。',
-  '跨正文/设定/构思的字面搜索用pinax_project_catalog；先status，过期时显式sync。RAG仍用pinax_project_index/knowledge_search。',
-  '新建项目用 pinax_project_init；作者既有稿子整目录进项目用 pinax_project_import（先 dryRun 看计划，再 dryRun:false 落盘），单类文本用 pinax_rule_write / pinax_worldbook_write / pinax_chapter_import（只导入，不生成）。',
-  'RAG 是文件目录的派生投影：导入或改完资料后用 pinax_project_index（status 只盘点，sync 走既有索引链）同步，检索用 pinax_knowledge_search；正文/大纲不进 RAG 输入集。',
-  'pinax_agent_ask 会把项目上下文交给本机 Pinax 既有 Agent 任务链做只读问答，不写文件。',
-  'pinax_expert_list / pinax_expert_invoke 使用专家配置（应用数据目录 experts.json）提问，仍只读。',
-  'pinax_chapter_write 只把改写写成 .pinax/proposals/ 审阅提案，绝不修改 正文/ 原稿。'
+  '用 pinax_project_list 定位本机作品。打开作品后按稳定 ID 读取章节、设定和大纲。',
+  '用 pinax_project_catalog 搜索原稿和正式设定。用 pinax_chapter_read 分页读取原句并保留 contentHash。',
+  '核对报告用 pinax_chapter_review_submit 提交原句和 findings。改稿用 pinax_chapter_write 提交提案。两者都需附上原稿 contentHash，保存到作品运行库。',
+  '用 pinax_project_init 创建作品。目录导入先用 pinax_project_import 预览，确认后设 dryRun=false。单项导入使用 pinax_rule_write、pinax_worldbook_write 或 pinax_chapter_import。',
+  '用 pinax_knowledge_search 检索公开关联或资料卡，pinax_project_index 检查资料卡索引。pinax_agent_ask 和 pinax_expert_invoke 提供只读问答。'
 ].join('\n')
 
 function publicTool(tool) {
@@ -61,65 +57,8 @@ function publicTool(tool) {
   }
 }
 
-/** 工具入参运行时校验：类型/范围/枚举/additionalProperties。required 与 anyOf/allOf
- *  仍由各工具给出业务化 typed error（例如缺 question 时返回 ERR_QUESTION_REQUIRED）。 */
-function validateToolArguments(tool, args) {
-  if (!args || typeof args !== 'object' || Array.isArray(args)) {
-    throw new McpError(ErrorCode.InvalidParams, `Invalid arguments for tool ${tool.name}: expected an object`)
-  }
-  const schema = tool.inputSchema || {}
-  const properties = schema.properties || {}
-  if (schema.additionalProperties === false) {
-    for (const key of Object.keys(args)) {
-      if (!Object.prototype.hasOwnProperty.call(properties, key)) {
-        throw new McpError(ErrorCode.InvalidParams, `Invalid arguments for tool ${tool.name}: unknown property "${key}"`)
-      }
-    }
-  }
-  for (const [key, def] of Object.entries(properties)) {
-    const value = args[key]
-    if (value === undefined || value === null) continue
-    const expected = def?.type
-    const typeOk = expected === 'integer'
-      ? Number.isInteger(value)
-      : expected === 'number'
-        ? typeof value === 'number' && Number.isFinite(value)
-        : expected === 'string'
-          ? typeof value === 'string'
-          : expected === 'boolean'
-            ? typeof value === 'boolean'
-            : expected === 'array'
-              ? Array.isArray(value)
-              : expected === 'object'
-                ? typeof value === 'object' && !Array.isArray(value)
-                : true
-    if (!typeOk) {
-      throw new McpError(ErrorCode.InvalidParams, `Invalid arguments for tool ${tool.name}: "${key}" must be ${expected}`)
-    }
-    if (typeof value === 'string') {
-      if (typeof def.minLength === 'number' && value.length < def.minLength) {
-        throw new McpError(ErrorCode.InvalidParams, `Invalid arguments for tool ${tool.name}: "${key}" is shorter than ${def.minLength}`)
-      }
-      if (typeof def.maxLength === 'number' && value.length > def.maxLength) {
-        throw new McpError(ErrorCode.InvalidParams, `Invalid arguments for tool ${tool.name}: "${key}" is longer than ${def.maxLength}`)
-      }
-    }
-    if (typeof value === 'number') {
-      if (typeof def.minimum === 'number' && value < def.minimum) {
-        throw new McpError(ErrorCode.InvalidParams, `Invalid arguments for tool ${tool.name}: "${key}" is below ${def.minimum}`)
-      }
-      if (typeof def.maximum === 'number' && value > def.maximum) {
-        throw new McpError(ErrorCode.InvalidParams, `Invalid arguments for tool ${tool.name}: "${key}" is above ${def.maximum}`)
-      }
-    }
-    if (Array.isArray(def.enum) && !def.enum.includes(value)) {
-      throw new McpError(ErrorCode.InvalidParams, `Invalid arguments for tool ${tool.name}: "${key}" must be one of ${def.enum.join('/')}`)
-    }
-    if (Array.isArray(value) && def.items?.type === 'string' && value.some((item) => typeof item !== 'string')) {
-      throw new McpError(ErrorCode.InvalidParams, `Invalid arguments for tool ${tool.name}: "${key}" must be an array of strings`)
-    }
-  }
-}
+const schemaValidator = new AjvJsonSchemaValidator()
+const validators = new Map(tools.map(tool => [tool.name, schemaValidator.getValidator(tool.inputSchema)]))
 
 function textResult(payload, isError = false) {
   const object = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : null
@@ -146,9 +85,11 @@ export function createPinaxMcpServer({ name = MCP_SERVER_NAME, version = MCP_SER
       // MCP 规范：未知工具按协议错误 -32602 返回（与官方 SDK 高层实现一致）。
       throw new McpError(ErrorCode.InvalidParams, `Tool ${request.params?.name} not found`)
     }
-    validateToolArguments(tool, request.params?.arguments || {})
+    const args = request.params.arguments ?? {}
+    const validation = validators.get(tool.name)(args)
+    if (!validation.valid) throw new McpError(ErrorCode.InvalidParams, tool.name + ': ' + validation.errorMessage)
     try {
-      const result = await tool.run(request.params?.arguments || {}, { advisorBaseUrl })
+      const result = await tool.run(args, { advisorBaseUrl })
       return textResult({ ok: true, ...(result && typeof result === 'object' ? result : { result }) })
     } catch (error) {
       return textResult({

@@ -1,3 +1,4 @@
+import { SUMMARY_INSTRUCTION, stripTransientWritingContext, verifyAssistantSummary } from './assistantSummaryPolicy.js'
 import { isAssistantContextOverflow } from './assistantErrors.js'
 
 // Native pi compaction can itself overflow when a long tool conversation is
@@ -49,5 +50,18 @@ export function completeAssistantSummary(models, model, input, options) {
     const final = await complete(replace(withInstructions(combined)))
     return { ...final, usage: sumUsage(usage, final.usage) }
   }
-  return complete(input)
+  const messages = input.messages.map(message => {
+    if (typeof message.content === 'string') return { ...message, content: stripTransientWritingContext(message.content) }
+    if (!Array.isArray(message.content)) return message
+    return { ...message, content: message.content.map(block => block.type === 'text'
+      ? { ...block, text: stripTransientWritingContext(block.text) } : block) }
+  })
+  return complete({ ...input, messages, systemPrompt: [stripTransientWritingContext(input.systemPrompt), SUMMARY_INSTRUCTION].filter(Boolean).join('\n') }).then(result => {
+    if (['error', 'aborted'].includes(result.stopReason)) return result
+    const output = (result.content || []).filter(part => part.type === 'text').map(part => part.text).join('\n')
+    const source = input.messages.flatMap(message => typeof message.content === 'string' ? [message.content] :
+      (message.content || []).filter(part => part.type === 'text').map(part => part.text)).join('\n')
+    verifyAssistantSummary(output, source)
+    return result
+  })
 }

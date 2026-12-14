@@ -39,7 +39,7 @@ let draftDirty = false
 let draftBaseline = ''
 let draftOwnerWorldbookId = ''
 const externalConflict = ref(false)
-const fingerprint = entry => JSON.stringify(entry || null)
+const fingerprint = entry => entry?.kernelSourceHash ?? JSON.stringify(entry || null)
 function preserveExternalDraft() {
   if (draftDirty && selectedId.value && !selectedCharacter.value?.__assistantPendingCreate) saveEntryPanelDraft(draftOwnerWorldbookId, selectedId.value, 'character', { baseline: draftBaseline, draft: { ...draft } })
 }
@@ -103,7 +103,7 @@ function loadDraft(entry) {
   clearTimeout(saveTimer); saveTimer = null; draftDirty = false; externalConflict.value = false; draftBaseline = fingerprint(entry)
   hydratingDraft = true
   Object.assign(draft, profileFor(entry))
-  const saved = readEntryPanelDraft(props.worldbook?.id, entry?.id, 'character')
+  const saved = entry && readEntryPanelDraft(props.worldbook?.id, entry?.id, 'character')
   if (saved?.draft && typeof saved.baseline === 'string') {
     for (const key of Object.keys(draft)) if (typeof saved.draft[key] === 'string') draft[key] = saved.draft[key]
     draftBaseline = saved.baseline; draftDirty = true; externalConflict.value = true
@@ -160,13 +160,24 @@ function flushSave() {
   saveTimer = null
   if (!draftDirty || selectedCharacter.value?.__assistantPendingCreate) return
   if (draftOwnerWorldbookId !== String(props.worldbook?.id || '')) { preserveExternalDraft(); return }
-  if (fingerprint(selectedCharacter.value) !== draftBaseline) { externalConflict.value = true; preserveExternalDraft(); return }
-  draftDirty = false
+  if (externalConflict.value || fingerprint(selectedCharacter.value) !== draftBaseline) { externalConflict.value = true; preserveExternalDraft(); return }
   const payload = characterPayload()
-  if (payload) {
-    preservedScroll = { entryId: String(selectedCharacter.value.id), top: profileScroll.value?.scrollTop || 0 }
-    emit('update', selectedCharacter.value.id, payload, { silent: true })
-  }
+  if (!payload) { preserveExternalDraft(); return }
+  const owner = draftOwnerWorldbookId
+  const entryId = selectedCharacter.value.id
+  const submitted = { baseline: draftBaseline, draft: { ...draft } }
+  draftDirty = false
+  preservedScroll = { entryId: String(entryId), top: profileScroll.value?.scrollTop || 0 }
+  emit('update', entryId, payload, {
+    silent: true,
+    onFailure(result) {
+      if (selectedId.value === String(entryId) && draftOwnerWorldbookId === owner) {
+        draftDirty = true
+        externalConflict.value = result.reason === 'CONFLICT'
+        preserveExternalDraft()
+      } else saveEntryPanelDraft(owner, entryId, 'character', submitted)
+    }
+  })
 }
 
 function scheduleSave() {

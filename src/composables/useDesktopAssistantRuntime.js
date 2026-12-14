@@ -1,3 +1,4 @@
+import { modelMessage } from '../services/agents/authoring/assistantHistory.js'
 import { computed, ref } from 'vue'
 import { getItem, setItem } from './useStorage.js'
 
@@ -136,6 +137,23 @@ export function updateDesktopReply(message, progress) {
     result.isError = tool.status === 'failed'
     if (progress.result !== undefined) result.result = progress.result
   }
+}
+
+export function desktopConversationDelta(messages, runtimeId) {
+  const index = messages.findLastIndex(message => message.desktopRuntimeId === runtimeId && message.status === 'completed')
+  if (index < 0 || index === messages.length - 1) return
+  let author = ''
+  let text = ''
+  for (let i = index + 1; i < messages.length; i += 1) {
+    const message = modelMessage(messages[i])
+    if (message.role === 'user') author = message.question
+    else if (author && message.role === 'assistant' && message.status === 'completed') {
+      const answer = message.answer?.stale ? '' : message.answer?.answer || message.text
+      if (answer) text = (text + '\n作者：' + author + '\n助手：' + answer).slice(-2400)
+      author = ''
+    }
+  }
+  return { after: messages[index].id, text: text.trim() }
 }
 
 export async function askDesktopAssistant(runtime, context, question, conversation, signal, requestId, onProgress) {

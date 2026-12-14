@@ -1,26 +1,18 @@
-import { chapterStats, listChapters, readChapter, resolveProject } from '../localProjects.js'
-
-const projectRef = {
-  projectPath: {
-    type: 'string',
-    description: '本地项目文件夹的绝对路径（目录内须有 .pinax/project.json）。'
-  },
-  projectId: {
-    type: 'string',
-    description: '注册表中的 projectId，或已绑定到本地文件夹的 bookId。'
-  }
-}
+import { projectRef, resolveProject, kernelChapter, kernelChapters, paginateChapter } from '../localProjects.js'
+import { readChapterProposals } from '../chapterProposals.js'
+import { withKernelProject } from '../../services/dataKernel/projectAccess.mjs'
 
 export const chapterTools = [
   {
     name: 'pinax_chapter_list',
     title: '列出章节',
-    description: '按「正文/」文件名排序列出章节标题、序号与文件字节数（不返回正文）。',
+    description: '按作品章序列出章节标题、序号、稳定 ID 和文件字节数。',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
       properties: {
         ...projectRef,
+        offset: { type: 'integer', minimum: 0, description: '从第几章开始，首章为 0。' },
         limit: { type: 'integer', minimum: 1, maximum: 500, description: '最多返回多少章，默认 200。' }
       },
       anyOf: [{ required: ['projectPath'] }, { required: ['projectId'] }]
@@ -28,26 +20,26 @@ export const chapterTools = [
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     run: async (args) => {
       const resolved = resolveProject(args)
-      const all = listChapters(resolved.root)
-      const stats = chapterStats(resolved.root)
-      const limit = Math.max(1, Math.min(500, Number(args.limit) || 200))
-      return {
-        total: stats.total,
-        truncated: all.length > limit,
-        cappedAt500: stats.truncated,
-        chapters: all.slice(0, limit)
-      }
+      const { offset = 0, limit = 200 } = args
+      return withKernelProject(resolved, query => {
+        const chapters = kernelChapters(query)
+        const nextOffset = offset + limit < chapters.length ? offset + limit : null
+        return { total: chapters.length, truncated: nextOffset !== null, nextOffset, chapters: chapters.slice(offset, offset + limit) }
+      })
     }
   },
   {
     name: 'pinax_chapter_read',
     title: '读取章节正文',
-    description: '按 index 或标题读取单章正文，支持 offset/maxChars 分页；返回是否截断与下一页 offset。',
+    description: '按 chapterId、index 或标题读取单章正文，支持 offset/maxChars 分页。优先使用 chapterId。',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
       properties: {
         ...projectRef,
+        proposalId: { type: 'string', description: '按提案 ID 分页读取待审稿。省略时返回原稿。' },
+        includeProposals: { type: 'boolean', description: '同时列出本章待审提案。' },
+        chapterId: { type: 'string', minLength: 1, maxLength: 120, description: 'Data Kernel 的稳定章节 ID。' },
         index: { type: 'integer', minimum: 0, description: '章节序号（从 0 开始），与 title 二选一。' },
         title: { type: 'string', description: '章节标题（精确或包含匹配），与 index 二选一。' },
         offset: { type: 'integer', minimum: 0, description: '正文字符偏移，默认 0。' },
@@ -58,7 +50,11 @@ export const chapterTools = [
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     run: async (args) => {
       const resolved = resolveProject(args)
-      return readChapter(resolved.root, args)
+      return withKernelProject(resolved, query => {
+        const chapter = kernelChapter(query, args)
+        if (args.includeProposals || args.proposalId) return readChapterProposals(query, chapter, args)
+        return paginateChapter(chapter, args)
+      })
     }
   }
 ]

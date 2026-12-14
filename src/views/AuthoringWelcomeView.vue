@@ -4,19 +4,27 @@
     <main class="library-main">
       <section class="library-heading" aria-labelledby="library-title">
         <div><h1 id="library-title">{{ tr('我的作品') }}</h1></div>
-        <LibraryQuickActions :empty="!books.length" @backup="settings.open('storage')" />
+        <LibraryQuickActions :empty="!shelfBooks.length" @backup="settings.open('storage')" />
       </section>
       <p v-if="recent.persistenceNotice" class="library-notice" role="status">{{ tr(recent.persistenceNotice) }}</p>
       <p v-if="openNotice" class="library-notice" role="status">{{ tr(openNotice) }}</p>
-      <LibraryRecentWork v-if="books.length" :entries="recent.resolvedEntries" :continue-entry="recent.continueEntry" :opening-key="openingKey" @open="openRecent" />
-      <template v-if="books.length">
+      <p v-if="shelfNotice" class="library-notice" role="status">{{ tr(shelfNotice) }}</p>
+      <LibraryRecentWork v-if="shelfBooks.length" :entries="recentEntries" :continue-entry="recent.continueEntry" :opening-key="openingKey" @open="openRecent" />
+      <template v-if="shelfBooks.length">
         <div class="library-toolbar">
-          <h2 class="library-section-title">{{ tr('全部作品') }}<span>{{ books.length }}</span></h2>
+          <h2 class="library-section-title">{{ tr('全部作品') }}<span>{{ shelfBooks.length }}</span></h2>
           <label class="library-search"><WorkbenchIcon name="search" :size="18" /><input ref="searchInput" v-model="search" type="search" :placeholder="tr(&quot;搜索书名&quot;)" :aria-label="tr(&quot;搜索书名&quot;)"></label>
           <div class="library-view-controls"><select v-model="sort" :aria-label="tr(&quot;书稿排序&quot;)"><option value="used">{{ tr('最近使用') }}</option><option value="updated">{{ tr('最近修改') }}</option><option value="title">{{ tr('书名排序') }}</option></select><div class="library-view-toggle" role="group" :aria-label="tr(&quot;书库视图&quot;)"><button type="button" :aria-pressed="view === 'grid'" @click="view = 'grid'"><WorkbenchIcon name="grid" :size="16" />{{ tr('书架') }}</button><button type="button" :aria-pressed="view === 'list'" @click="view = 'list'"><WorkbenchIcon name="list" :size="16" />{{ tr('列表') }}</button></div></div>
         </div>
         <p v-if="search.trim()" class="library-results" role="status">{{ tr('找到 {length} 本书稿', { length: visibleBooks.length }) }}</p>
-        <section v-if="visibleBooks.length" class="library-books" :class="{ 'is-list': view === 'list' }" :aria-label="tr(&quot;书稿&quot;)"><BookLibraryCard v-for="book in visibleBooks" :key="book.id" :book="book" :workspace-to="workspaceTo(book.id)" data-test="library-book" @click.capture="openBook($event, book)" /></section>
+        <section v-if="visibleBooks.length" class="library-books" :class="{ 'is-list': view === 'list' }" :aria-label="tr(&quot;书稿&quot;)">
+          <div v-for="book in visibleBooks" :key="book.id" class="library-item" :class="{ 'is-registered': book.projectKey }">
+            <BookLibraryCard :book="book" :workspace-to="book.projectKey ? null : workspaceTo(book.id)" data-test="library-book" @click.capture="openBook($event, book)" />
+            <button v-if="book.projectKey" class="library-item__forget" type="button" :disabled="shelfBusy"
+              :title="tr('从书架移除，保留原稿')" :aria-label="tr('从书架移除《{title}》，保留原稿', { title: book.title })"
+              @click="forgetProject(book.projectKey)"><WorkbenchIcon name="close" :size="15" /></button>
+          </div>
+        </section>
         <div v-else class="library-no-results"><h2>{{ tr('没有找到这本书') }}</h2><button type="button" class="library-button" @click="clearSearch">{{ tr('清除搜索') }}</button></div>
       </template>
       <section v-else class="library-empty" aria-labelledby="library-empty-title"><h2 id="library-empty-title">{{ tr('还没有作品') }}</h2><p>{{ tr('开始写作、和助手构思，或导入已有的 TXT / Markdown 书稿。') }}</p></section>
@@ -39,6 +47,7 @@ import WorkbenchIcon from '../components/workbench/WorkbenchIcon.vue'
 import { useWorkspaceTabsStore } from '../stores/workspaceTabsStore.js'
 import { groupWorkspaceProjectTabs } from '../services/workspace/workspaceTabContract.js'
 import { useWorkspaceRecentStore } from '../stores/workspaceRecentStore.js'
+import { useDesktopBookshelf } from '../composables/useDesktopBookshelf.js'
 const props = defineProps({ embedded: Boolean })
 const settings = useSettingsPopup()
 const router = useRouter()
@@ -52,6 +61,26 @@ function workspaceTo(bookId) {
 }
 recent.hydrate()
 const books = ref(loadWritingBooks())
+const { activeProject, projects, recentProjects, notice: shelfNotice, busy: shelfBusy, openProject, forgetProject } = useDesktopBookshelf(router)
+const shelfBooks = computed(() => [...books.value, ...projects.value])
+const activeShelfBook = computed(() => {
+  const project = activeProject.value
+  if (!project) return null
+  return books.value.find(book => book.id === project.projectId) || (books.value.length === 1 ? books.value[0] : null)
+})
+function lastUsed(book) {
+  const opened = book === activeShelfBook.value ? Date.parse(activeProject.value.lastOpenedAt) : 0
+  return Math.max(opened, recent.bookLastUsedAt[String(book.id)] || 0, book.projectKey ? book.lastUsedAt : 0)
+}
+const recentEntries = computed(() => {
+  const entries = [...recent.resolvedEntries, ...recentProjects.value]
+  const book = activeShelfBook.value
+  if (!book) return entries
+  const bookId = String(book.id)
+  const previous = recent.resolvedEntries.find(row => row.bookId === bookId && row.available)
+  const entry = previous || { key: 'active-' + bookId, available: true, bookId, currentProject: true }
+  return [{ ...entry, bookTitle: book.title, lastUsedAt: lastUsed(book) }, ...entries]
+})
 const search = ref('')
 const searchInput = ref(null)
 const sort = ref('used')
@@ -66,10 +95,10 @@ const recentBook = computed(() => {
 })
 const visibleBooks = computed(() => {
   const term = search.value.trim().toLocaleLowerCase(uiLocale.value)
-  return books.value.filter(book => (book.title || tr('未命名书稿')).toLocaleLowerCase(uiLocale.value).includes(term)).sort((a, b) => {
+  return shelfBooks.value.filter(book => (book.title || tr('未命名书稿')).toLocaleLowerCase(uiLocale.value).includes(term)).sort((a, b) => {
     if (sort.value === 'title') return (a.title || '').localeCompare(b.title || '', uiLocale.value, { numeric: true })
     if (sort.value === 'used') {
-      const used = (recent.bookLastUsedAt[String(b.id)] || 0) - (recent.bookLastUsedAt[String(a.id)] || 0)
+      const used = lastUsed(b) - lastUsed(a)
       if (used) return used
     }
     return timestamp(b, 'updatedAt') - timestamp(a, 'updatedAt')
@@ -77,17 +106,19 @@ const visibleBooks = computed(() => {
 })
 const stopBooks = subscribeWritingBooks(({ books: nextBooks }) => { books.value = Array.isArray(nextBooks) ? nextBooks : [] })
 async function openBook(event, book) {
+  if (book.projectKey) return openProject(book.projectKey)
   if (!props.embedded || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
   event.preventDefault()
   const failure = await router.push(workspaceTo(book.id))
   if (!failure || isNavigationFailure(failure, NavigationFailureType.duplicated)) host?.hide()
 }
 async function openRecent(entry) {
+  if (entry.projectKey) return openProject(entry.projectKey)
   const sequence = ++openSequence
   openingKey.value = entry.key
   openNotice.value = ''
   try {
-    const resolved = await recent.resolveForOpen(entry)
+    const resolved = entry.currentProject ? { ...entry, route: workspaceTo(entry.bookId) } : await recent.resolveForOpen(entry)
     if (sequence !== openSequence || (!props.embedded && router.currentRoute.value.name !== 'welcome')) return
     if (!resolved.available || !books.value.some(book => String(book.id) === resolved.bookId)) {
       openNotice.value = resolved.reason === 'lookup-failed' ? '暂时无法读取这个位置，请稍后再试。' : '上次打开的位置已不存在，请选择其他工作。'
@@ -129,6 +160,12 @@ onBeforeUnmount(() => { openSequence += 1; stopBooks(); settings.close() })
 .library-view-toggle button[aria-pressed="true"] { color: var(--text-primary); background: var(--surface-workbench-raised); box-shadow: var(--shadow-workbench); }
 .library-view-toggle button:hover { background: var(--nav-hover); }
 .library-books { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 190px)); gap: 28px 32px; padding: 8px 0 24px; align-content: start; }
+.library-item { position: relative; min-width: 0; }
+.library-item__forget { position: absolute; top: 7px; right: 7px; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--radius-control); background: var(--surface-workbench-raised); color: var(--text-secondary); opacity: 0; cursor: pointer; }
+.library-item:hover .library-item__forget, .library-item:focus-within .library-item__forget { opacity: 1; }
+.library-item__forget:hover { color: var(--text-primary); background: var(--surface-workbench-muted); }
+.library-books.is-list .library-item__forget { top: 50%; right: 0; transform: translateY(-50%); }
+.library-books.is-list .is-registered :deep(.book-card__details) { grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto; padding-right: 36px; }
 .library-books :deep(.book-card__open) { display: none; }
 .library-books.is-list { grid-template-columns: 1fr; gap: 0; }
 .is-list :deep(.book-card) { display: block; min-width: 0; padding: 14px 0; border: 0; border-bottom: 1px solid var(--hairline-soft); border-radius: 0; background: transparent; box-shadow: none; }

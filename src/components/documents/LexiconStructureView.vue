@@ -1,8 +1,4 @@
 <script setup>
-// 词汇表.json 结构视图（W1.5，只读）：禁用词 / 偏好词 / 专名口径 三段表格。
-// 数据来自 src/services/documents/documentReader.js parseLexiconJsonText（本地轨）
-// 或 GET /api/localmirror/lexicon（服务器轨），形状 = shared/lexiconFileContract.js 契约。
-// 文件即真相：本视图零编辑——空段引导直接编辑项目根「词汇表.json」。
 import { computed } from 'vue'
 import { tr } from '../../i18n/index.js'
 
@@ -35,10 +31,7 @@ function aliasesLabel(entry) {
 
     <p v-if="warning" class="lexicon-view__warning" role="status" data-test="doc-lexicon-warning">{{ warning }}</p>
 
-    <p v-if="!lexicon" class="lexicon-view__empty" data-test="doc-lexicon-empty">
-      {{ tr('尚未播种：项目根目录还没有「词汇表.json」。新建或首次同步项目时会自动生成默认骨架。') }}
-    </p>
-    <template v-else-if="hasAnyEntry">
+    <template v-if="hasAnyEntry">
       <section class="lexicon-view__section" data-test="doc-lexicon-banned">
         <h2>{{ tr('禁用词') }} <small>{{ banned.length }}</small></h2>
         <table>
@@ -87,10 +80,8 @@ function aliasesLabel(entry) {
       </section>
     </template>
     <p v-else class="lexicon-view__empty" data-test="doc-lexicon-empty">
-      {{ tr('这份词汇表三段都是空。直接编辑项目根目录下的「词汇表.json」（禁用词 banned／偏好词 own／专名口径 canon），保存后即生效。') }}
+      {{ tr('词汇表中没有记录。') }}
     </p>
-
-    <p class="lexicon-view__hint">{{ tr('文件即真相：本页只读，直接编辑项目根目录下的「词汇表.json」即可生效。') }}</p>
   </section>
 </template>
 
@@ -183,11 +174,5 @@ function aliasesLabel(entry) {
 }
 .lexicon-view__level.is-2 {
   color: var(--text-secondary);
-}
-.lexicon-view__hint {
-  margin: 26px 0 0;
-  color: var(--text-muted);
-  font-size: 11.5px;
-  line-height: 1.7;
 }
 </style>

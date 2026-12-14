@@ -1,21 +1,4 @@
-import {
-  buildProjectContext,
-  listLocalProjects,
-  openProject,
-  resolveProject
-} from '../localProjects.js'
-import { runProjectCatalog } from '../../services/projectCatalogService.js'
-
-const projectRef = {
-  projectPath: {
-    type: 'string',
-    description: '本地项目文件夹的绝对路径（目录内须有 .pinax/project.json）。'
-  },
-  projectId: {
-    type: 'string',
-    description: '注册表中的 projectId，或已绑定到本地文件夹的 bookId。'
-  }
-}
+import { projectRef, resolveProject, kernelProjectContext, listLocalProjects, openProject } from '../localProjects.js'
 
 export const projectTools = [
   {
@@ -42,7 +25,7 @@ export const projectTools = [
   {
     name: 'pinax_project_context',
     title: '读取项目上下文索引',
-    description: '返回项目的轻量上下文索引：章节标题、大纲节点、世界书条目摘要与约束文件清单。附带SQLite目录就绪状态，不自动建库或同步；正文请用 pinax_chapter_read 读取。',
+    description: '列出作品的章节、大纲、设定摘要、创作方向和索引状态。正文用 pinax_chapter_read 读取。',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -50,12 +33,6 @@ export const projectTools = [
       anyOf: [{ required: ['projectPath'] }, { required: ['projectId'] }]
     },
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-    run: async (args) => {
-      const resolved = resolveProject(args)
-      const context = buildProjectContext(resolved.root, resolved)
-      try { context.catalog = await runProjectCatalog(resolved.root, { action: 'status' }, { expectedProjectId: resolved.manifest.projectId }) }
-      catch (error) { context.catalog = { available: false, code: error.code || 'CATALOG_ERROR', message: error.message } }
-      return context
-    }
+    run: async args => kernelProjectContext(resolveProject(args))
   }
 ]

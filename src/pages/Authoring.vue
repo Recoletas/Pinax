@@ -426,7 +426,7 @@
                 <button type="button" class="control-quiet tool-btn sm wt3-back-btn" @click="closeExplorationDoc">{{ tr('返回正文') }}</button>
               </template>
               <template v-else>
-                <input v-model="editableChapterTitle" type="text" class="wall__dossier-title"
+                <input ref="chapterTitleInput" v-model="editableChapterTitle" type="text" class="wall__dossier-title"
                   :disabled="historyInteractionLocked" :aria-disabled="historyInteractionLocked.toString()"
                   :title="currentChapterTitle"
                   :placeholder="tr('章节标题')" @input="onTitleChange" :aria-label="tr(&quot;章节标题&quot;)" />
@@ -586,7 +586,7 @@
                 :initial-instruction="blockComposer.initialInstruction" :initial-draft="blockComposer.draft"
                 :initial-actor-id="sceneActiveActorId"
                 :initial-target-id="sceneDialogueTargetId"
-                @submit="prepareRehearsalSceneReview({ target: $event.target, resume: () => { if (openInspectorTool('rehearsal')) return submitBlockTurn($event) } })" @cancel="closeActiveWritingInspector" @stop="cancelAuthoringTask"
+                @submit="prepareRehearsalSceneReview({ target: $event.target, resume: () => { if (openInspectorTool('rehearsal')) return submitBlockTurn($event) } })" @cancel="closeWritingInspector" @stop="cancelAuthoringTask"
                 @draft-change="blockComposer.draft = $event; blockComposer.initialInstruction = $event.instruction"
                 @save-retained="blockWorkflow.saveRetainedAsExploration()"
                 @retry-persist="handleRetryAuthoringPersist">
@@ -619,7 +619,10 @@
             <div v-if="blockWorkflow.savedExploration.value?.projectId === selectedBookId" class="writing-inspector__pending-proposals" role="status">
               <button type="button" @click="runDocumentBoundary(openExplorationDoc, blockWorkflow.savedExploration.value.id)">{{ tr('已保存为构思') }} · {{ blockWorkflow.savedExploration.value.title }} →</button>
             </div>
-            <div v-if="blockWorkflow.recoverableDraft.value" class="writing-inspector__pending-proposals" role="status">
+            <div v-if="blockWorkflow.recoveryError.value" class="writing-inspector__pending-proposals" role="alert">
+              {{ tr('无法读取推演草稿') }} · {{ blockWorkflow.recoveryError.value.message }}
+            </div>
+            <div v-else-if="blockWorkflow.recoverableDraft.value" class="writing-inspector__pending-proposals" role="status">
               <button type="button" @click="selectInspectorTool('rehearsal'); blockWorkflow.open()">{{ tr('有一份未写入正文的推演草稿') }} · {{ tr('查看') }} →</button>
             </div>
             <Teleport v-if="!blockPreview && adoptionImpact" to="#authoring-block-gap">
@@ -748,6 +751,7 @@
             <button class="ctx-item" role="menuitem" @click="ctxAction('undo')" :disabled="historyInteractionLocked || !contextMenu.availability.undo">{{ tr('撤销') }}</button>
             <button class="ctx-item" role="menuitem" @click="ctxAction('redo')" :disabled="historyInteractionLocked || !contextMenu.availability.redo">{{ tr('重做') }}</button>
             <div class="ctx-divider"></div>
+            <button v-if="selectedBookId && forbiddenWordFromSelection(contextMenu.selectedText)" class="ctx-item" role="menuitem" @click="ctxAction('addForbiddenWord')">{{ tr('加入本书禁用词') }}</button>
             <button v-if="contextMenu.selectedText" class="ctx-item" role="menuitem" @click="ctxAction('clearMarks')" :disabled="historyInteractionLocked">{{ tr('清除字符格式') }}</button>
             <button class="ctx-item" role="menuitem" @click="ctxAction('cut')" :disabled="historyInteractionLocked || !contextMenu.availability.cut">{{ tr('剪切') }}</button>
             <button class="ctx-item" role="menuitem" @click="ctxAction('copy')" :disabled="!contextMenu.availability.copy">{{ tr('复制') }}</button>
@@ -779,10 +783,10 @@
         :worldbook="boundWorldbook"
         :main-chapter-id="selectedChapterId || ''"
         :main-exploration-id="wt3ActiveDocId"
-        :initial-chapter-id="dualTargetChapterId"
-        :initial-exploration-id="dualTargetExplorationId"
-        :initial-outline-node-id="dualTargetOutlineNodeId"
-        :initial-worldbook-entry-id="dualTargetWorldbookEntryId"
+        :initial-chapter-id="dualTarget.kind === 'chapter' ? dualTarget.id : ''"
+        :initial-exploration-id="dualTarget.kind === 'exploration' ? dualTarget.id : ''"
+        :initial-outline-node-id="dualTarget.kind === 'outline' ? dualTarget.id : ''"
+        :initial-worldbook-entry-id="dualTarget.kind === 'worldbook-entry' ? dualTarget.id : ''"
         :main-document="writingDocument"
         :main-markdown="markdownContent"
         :active="activeWritingPane === 'dual'"
@@ -870,7 +874,7 @@
               :title="tr(&quot;回到正文&quot;)"
               @click="scrollRehearsalBackToManuscript"
             >{{ tr('正文') }}</button>
-            <button class="writing-inspector__icon-btn" type="button" :title="tr(&quot;关闭检查器&quot;)" @click="closeActiveWritingInspector"><WorkbenchIcon name="close" :size="15" /></button>
+            <button class="writing-inspector__icon-btn" type="button" :title="tr(&quot;关闭检查器&quot;)" @click="closeWritingInspector"><WorkbenchIcon name="close" :size="15" /></button>
           </div>
         </header>
 
@@ -1069,7 +1073,7 @@
             @open-project-exploration="id => runDocumentBoundary(openExplorationDoc, id)"
             @open-dual="openOutlineInDual"
             @history="selectInspectorTool('history')"
-            @close="closeActiveWritingInspector"
+            @close="closeWritingInspector"
           />
         </div>
         <div v-else-if="activeInspectorTool === 'worldbook'" class="writing-inspector__body" data-authoring-inspector="worldbook">
@@ -1085,10 +1089,11 @@
             :annotations="chapterAnnotations"
             @bind="openBindingSelect"
             @create="createAuthoringSetting"
+            @created="selectNewSetting"
             @update="updateAuthoringSetting"
             @remove="removeAuthoringSetting"
             @open-full="entryId => openProjectSettingsSurface('settings', { entryId })"
-            @close="closeActiveWritingInspector"
+            @close="closeWritingInspector"
           />
         </div>
 
@@ -1252,7 +1257,7 @@
             @generate="openIllustratorForCharacter"
             @open-chapter="id => runDocumentBoundary(selectChapter, id)"
             @open-full="entryId => openProjectSettingsSurface('settings', { entryId })"
-            @close="closeActiveWritingInspector"
+            @close="closeWritingInspector"
           />
         </div>
         <div v-else-if="activeInspectorTool === 'materials'" class="writing-inspector__body" data-authoring-inspector="materials">
@@ -1520,6 +1525,10 @@
 </template>
 
 <script setup>
+import { useAuthoringObserverAndScene } from '../composables/useAuthoringObserverAndScene.js'
+import { useAuthoringInterventionAndGhost } from '../composables/useAuthoringInterventionAndGhost.js'
+import { useAuthoringDualPane } from '../composables/useAuthoringDualPane.js'
+import { useAuthoringExplorationDocs, explorationKey } from '../composables/useAuthoringExplorationDocs.js'
 import { chineseChapterNumber, writingChapterRowLabel, writingChapterRowParts } from '../services/writing/writingChapterLabels.js'
 import { useManuscriptImport } from '../composables/useManuscriptImport.js'
 import { tr, uiLocale } from '../i18n/index.js'
@@ -1529,7 +1538,6 @@ import { ref, reactive, shallowRef, computed, watch, onMounted, onBeforeUnmount,
 import { clampWorkspaceMenuPosition } from '../services/workspace/workspacePopupPosition.js'
 import { markdownToHtml, htmlToMarkdown, markdownToPlainText } from '../services/writing/writingHtmlConversion.js'
 import { useRoute, useRouter } from 'vue-router'
-import { extractWritingSuggestionWindow } from '../services/agents/authoring/writingSuggestion'
 import { readWorldbookSnapshot, useWorldStore } from '../stores/worldStore'
 import { useWorkspaceTabsStore } from '../stores/workspaceTabsStore'
 import { useWritingTypographyStore, WRITING_FONT_OPTIONS, MIN_FONT_SIZE, MAX_FONT_SIZE } from '../stores/writingTypographyStore'
@@ -1538,12 +1546,10 @@ import FolioSurface from '../components/folio/FolioSurface.vue'
 import WorkbenchIcon from '../components/workbench/WorkbenchIcon.vue'
 import { vWorkbenchTooltip } from '../components/workbench/workbenchTooltip.js'
 import WritingNotebookEditor from '../components/writing/WritingNotebookEditor.vue'
-import { buildWritingSelectionRanges } from '../services/writing/writingSelectionRanges.js'
 import AuthoringSceneRail from '../components/authoring/AuthoringSceneRail.vue'
 const AuthoringLivingStoryProjection = defineAsyncComponent(() => import('../components/authoring/AuthoringLivingStoryProjection.vue'))
 const AuthoringSceneLaboratory = defineAsyncComponent(() => import('../components/authoring/AuthoringSceneLaboratory.vue'))
 const AuthoringRehearsalPanel = defineAsyncComponent(() => import('../components/authoring/AuthoringRehearsalPanel.vue'))
-import { reconcileManifestDependencies } from '../services/agents/context/contextManifestLifecycle.js'
 const AuthoringSceneCurationPreview = defineAsyncComponent(() => import('../components/authoring/AuthoringSceneCurationPreview.vue'))
 const AuthoringInterventionComposer = defineAsyncComponent(() => import('../components/authoring/AuthoringInterventionComposer.vue'))
 const AuthoringInterventionGhost = defineAsyncComponent(() => import('../components/authoring/AuthoringInterventionGhost.vue'))
@@ -1576,38 +1582,13 @@ const AuthoringManuscriptImport = defineAsyncComponent(() => import('../componen
 const AuthoringFirstRunPath = defineAsyncComponent(() => import('../components/authoring/AuthoringFirstRunPath.vue'))
 const AuthoringCharacterPanel = defineAsyncComponent(() => import('../components/authoring/AuthoringCharacterPanel.vue'))
 const AuthoringWorldbookPanel = defineAsyncComponent(() => import('../components/authoring/AuthoringWorldbookPanel.vue'))
-import { buildWritingContextCandidates, readBookWritingDirection, readProjectWritingContext, readChapterWritingDirection, writingWorldbookSettings } from '../services/agents/context/writingContextReaders.js'
-import { collectWritingContextDependencyRevisions, discoverCrossChapterContext } from '../services/agents/context/crossChapterContext.js'
+import { forbiddenWordFromSelection, saveBookPersonalization, buildWritingContextCandidates, readBookWritingDirection, readProjectWritingContext, readChapterWritingDirection, writingWorldbookSettings } from '../services/agents/context/writingContextReaders.js'
+import { discoverCrossChapterContext } from '../services/agents/context/crossChapterContext.js'
 import { buildManuscriptPositionIndex } from '../services/writing/manuscriptPositionIndex.js'
-import { buildAuthoringPositionIndex as buildWritingAuthoringPositionIndex } from '../services/writing/authoringPositionIndex.js'
-import { createAuthoringKnowledgeQuerySession } from '../services/agents/authoring/lazyAuthoringKnowledgeQuerySession.js'
-import { createAuthoringKnowledgeReaderHost } from '../services/agents/authoring/authoringKnowledgeReaderHost.js'
 import { buildAuthoringReviewRewriteTarget, compareAuthoringReviewRewriteTarget, compareWritingRewriteTarget } from '../services/agents/authoring/authoringReviewRewriteTarget.js'
-import { sourceRefForAuthoringEvidenceLocator } from '../services/agents/authoring/authoringKnowledgeAnswerContract.js'
-import { createAuthoringInterventionSession } from '../services/agents/authoring/authoringInterventionSession.js'
-import { readAuthoringOutlineCausalLinks } from '../services/agents/authoring/authoringCausalLinkReader.js'
-import {
-  createAuthoringInterventionRehearsalRun,
-  discardAuthoringInterventionGhost
-} from '../services/agents/authoring/authoringInterventionRehearsalRun.js'
-import { generateAuthoringInterventionRehearsalDrafts } from '../services/agents/authoring/authoringInterventionRehearsalProvider.js'
-import {
-  createAuthoringInterventionSingleReceipt,
-  markAuthoringInterventionAdoptionPersisted,
-  prepareAuthoringInterventionAdoption,
-  prepareAuthoringInterventionUmbrella,
-  prepareAuthoringInterventionUmbrellaUndo
-} from '../services/agents/authoring/authoringInterventionAdoption.js'
 import { claimWritingGhostCandidate, createWritingGhostCandidate } from '../services/agents/authoring/writingGhostCandidate.js'
-import { canRedoWritingAdoptionDeltas, canUndoWritingAdoptionDeltas } from '../services/agents/authoring/writingAdoptionTransaction.js'
-import {
-  collectAuthoringSceneRunIntentEffects,
-  createAuthoringSceneRunIntent,
-  readAuthoringSceneRunIntentsForTarget
-} from '../services/agents/authoring/authoringSceneRunIntents.js'
 import { matchWorldbookEntries } from '../services/worldbook/worldbookContextBuilder.js'
 import { buildAuthoringCaretContext } from '../services/authoring/authoringSettingContext.js'
-import { deriveAuthoringSceneClues } from '../services/agents/authoring/authoringSceneRecognition.js'
 import { buildWritingWorldbookMentions } from '../services/writing/writingWorldbookMentions.js'
 import {
   buildAuthoringQuickWordCatalog,
@@ -1621,13 +1602,11 @@ import {
   createAuthoringEntitySelectionReceipt,
   findAuthoringEntitySelectionConflicts
 } from '../services/authoring/authoringEntitySelection.js'
-import { buildAuthoringSceneProjection, resolveAuthoringEmergenceDetailModel } from '../services/agents/authoring/authoringSceneProjection.js'
-import { buildAuthoringLivingStoryProjection } from '../services/agents/authoring/authoringLivingStoryProjection.js'
-import { buildAuthoringSceneLocationProjection } from '../services/agents/authoring/authoringSceneLocationProjection.js'
 import AuthoringTransientNotice from '../components/authoring/AuthoringTransientNotice.vue'
 const AuthoringMemoryReview = defineAsyncComponent(() => import('../components/authoring/AuthoringMemoryReview.vue'))
 const AuthoringHistoryPanel = defineAsyncComponent(() => import('../components/authoring/AuthoringHistoryPanel.vue'))
-import { listMemoryCandidates, queueMemoryCandidate, updateMemoryCandidate, confirmMemoryCandidate, rejectMemoryCandidate, mergeMemoryCandidateConflicts, replaceMemoryCandidateConflicts } from '../services/memory/memoryCandidates'
+import { useAuthoringMemoryReview } from '../composables/useAuthoringMemoryReview.js'
+import { useAuthoringAssetInbox } from '../composables/useAuthoringAssetInbox.js'
 import {
   loadWritingBooks,
   publishWritingBooks,
@@ -1639,56 +1618,14 @@ import {
   getAssetKindExplanation,
   getAssetKindLabel,
   getAssetSourceDetail,
-  createNarrativeAssetSourceRef,
   listNarrativeAssets,
-  mergeSourceRefs,
-  normalizeContentRef,
-  sourceRefsToEvidenceRefs,
-  setNarrativeAssetsStatusDurable
+  sourceRefsToEvidenceRefs
 } from '../services/media/narrativeAssets'
-import {
-  buildWorldbookEntryFromAsset,
-  canConvertAssetToWorldbookEntry
-} from '../services/worldbook/worldbookDraftAssets'
-import {
-  createWritingNoteFromAsset,
-  prependWritingNote
-} from '../services/agents/authoring/writingNotes'
-import {
-  addAssetsToChapterOutline,
-  buildChapterOutlineContext,
-  createChapterOutlineItem,
-  normalizeChapterOutlineItems,
-  removeChapterOutlineItem
-} from '../services/writing/chapterOutline'
-import { requestAdvisorTask } from '../services/advisorTaskService'
-import { getResolvedApiSettings } from '../services/api'
-import { createAuthoringTextWorkflow } from '../services/agents/authoring/authoringTextWorkflow'
+import { canConvertAssetToWorldbookEntry } from '../services/worldbook/worldbookDraftAssets'
+import { normalizeChapterOutlineItems } from '../services/writing/chapterOutline'
 import { generateAssistantNarrative } from '../services/agents/storyagent/assistantNarrativeGeneration.js'
-import { createNarrativeSceneWorkflow } from '../services/agents/authoring/narrativeSceneWorkflow'
-import { createNarrativeKernelExecutor } from '../services/agents/authoring/narrativeKernelExecutor'
-import { createAuthoringNarrativeRun } from '../services/agents/authoring/authoringNarrativeRun.js'
-import { createAuthoringRunRepositoryAdapters } from '../services/agents/authoring/authoringRunRepositories.js'
-import { createAuthoringRunSessionAdapter } from '../services/agents/authoring/authoringRunSessionAdapter.js'
-import { createAuthoringSceneLaboratoryRun } from '../services/agents/authoring/authoringSceneLaboratoryRun.js'
-import { planAuthoringSceneDirections } from '../services/agents/authoring/authoringSceneDirectionPlanner.js'
-import {
-  addAuthoringRunReferenceSelection,
-  buildAuthoringRunReferenceCatalog,
-  reconcileAuthoringRunReferenceSelections,
-  refreshAuthoringRunReferenceSelection,
-  removeAuthoringRunReferenceSelection,
-  toAuthoringRunReferences
-} from '../services/agents/authoring/authoringRunReferenceSelection.js'
-import { attachDependencyIssuesToReceipt } from '../services/agents/context/contextReceipt.js'
-import { createAuthoringAuxiliaryWorkflow } from '../services/agents/authoring/authoringAuxiliaryWorkflow'
-import { createAuthoringCommandRuntime } from '../services/agents/authoring/authoringRuntime'
 import { buildDocumentRevision } from '../services/agents/authoring/authoringTextTransaction'
-import { buildAuthoringTurnOriginRef } from '../services/writing/writingAuthoringTurnImport'
 import { applyWritingAgentTransaction } from '../services/agents/writingAgentTransaction'
-import { saveValidatedStoryboardVersion } from '../services/media/storyboardStore'
-import { extractShotsFromChapter, toMarkdown } from '../services/media/shotExporter'
-import { formatWorldbookStatus } from '../services/worldbook/worldbookFeedback'
 import {
   createAssetFromSelection,
   parseInsertBackQuery,
@@ -1707,34 +1644,10 @@ import {
   resolveWritingAnnotation
 } from '../services/writing/writingAnnotations.js'
 import { createWritingDocument, getChapterMarkdown, getWritingDocumentMarkdown, getWritingMarkdownPosition } from '../services/writing/writingDocumentSchema.js'
-import {
-  buildBookManuscriptExport,
-  buildChapterManuscriptExport
-} from '../services/writing/writingManuscriptExport.js'
 import { downloadTextFile } from '../utils/download.js'
-import {
-  buildWritingBlockHistoryEntries,
-  getWritingBlockText
-} from '../../shared/writingBlockHistoryContract.js'
-import {
-  listExplorationDocuments,
-  getExplorationDocument,
-  createExplorationDocument,
-  saveExplorationDocument,
-  deleteExplorationDocument,
-  authoringDocumentKey,
-  createDocumentHandle
-} from '../services/writing/authoringDocumentRepository.js'
-import {
-  listOutlineNodes as listProjectOutlineNodes,
-  listOutlineEdges as listProjectOutlineEdges,
-  fingerprintOutline,
-  normalizeOutlineNodes,
-  upsertOutlineNode as upsertProjectOutlineNode
-} from '../services/writing/projectOutlineRepository.js'
+import { buildWritingBlockHistoryEntries } from '../../shared/writingBlockHistoryContract.js'
+import { fingerprintOutline } from '../services/writing/projectOutlineRepository.js'
 import { projectExperienceSession } from '../services/agents/authoring/authoringSessionProjection.js'
-import { migrateWritingNotesToExplorations } from '../services/writing/authoringPeripheralBridge.js'
-import { listWritingNotes } from '../services/agents/authoring/writingNotes.js'
 import { buildChineseQuoteInsertion } from '../services/writing/writingChineseInput.js'
 import {
   blocksPassiveInlineSuggestion
@@ -1749,50 +1662,18 @@ import {
   createBoundWorldbookSync,
   buildChapterBoundaryPayload
 } from '../services/agents/authoring/authoringProjectWorldbook.js'
-import {
-  normalizeSceneAnchors,
-  reconcileSceneAnchorsForUnitTransition,
-  fingerprintSceneAnchors, sceneTimeLabel
-} from '../services/agents/authoring/authoringSceneAnchors.js'
+import { normalizeSceneAnchors, sceneTimeLabel } from '../services/agents/authoring/authoringSceneAnchors.js'
 import { normalizeAuthoringFailure } from '../services/agents/authoring/authoringExecutionResult.js'
 import {
-  useTheme,
-  useWritingAgent,
-  useInlineWritingAgentHost,
-  useAuthoringReferenceSource,
-  useAuthoringWorkspaceNavigation,
-  useAuthoringPersistence,
-  useAuthoringInspectorState,
-  useEditorHistory,
-  useAuthoringRehearsal,
-  useAuthoringRehearsalWorkflow,
-  useAuthoringRehearsalMemoryWorkflow,
-  useAuthoringHistoryWorkflow,
-  useAuthoringCollaborationWorkflow,
-  useAuthoringInterventionState,
-  useAuthoringInterventionWorkflow,
-  useAuthoringFirstRun,
-  useSettingsPopup,
-  useAuthoringCharacterIfWorkflow,
-  useAuthoringSceneLaboratoryWorkflow,
-  useAuthoringBlockWorkflow,
-  useAuthoringGhostAdoptionWorkflow,
-  useAuthoringReviewWorkflow,
-  useAuthoringSearchWorkflow, applyAuthoringSearchEditorTransaction,
-  useAuthoringRewriteWorkflow,
-  useAuthoringAnnotationSession,
-  useAuthoringAnnotationSelection,
-  useAuthoringAnnotationLayout,
-  useAuthoringBookActivation,
-  useChapterCore,
-  useAuthoringKnowledgeAssistant, createAuthoringStoryAgent,
-  useAuthoringIllustrator,
-  useBodyScrollLock,
-  useWritingDocument,
-  useAuthoringTask,
-  useAuthoringObservers,
-  useAuthoringSceneWorkflow,
-  useAuthoringSceneRecognition
+  useTheme, useWritingAgent, useInlineWritingAgentHost, useAuthoringReferenceSource,
+  useAuthoringWorkspaceNavigation, useAuthoringPersistence, useEditorHistory,
+  useAuthoringHistoryWorkflow, useAuthoringFirstRun, useSettingsPopup,
+  useAuthoringReviewWorkflow, useAuthoringSearchWorkflow,
+  applyAuthoringSearchEditorTransaction, useAuthoringRewriteWorkflow,
+  useAuthoringAnnotationSession, useAuthoringAnnotationSelection, useAuthoringAnnotationLayout,
+  useAuthoringBookActivation, useAuthoringEntryEdits, useChapterCore,
+  useAuthoringKnowledgeAssistant, createAuthoringStoryAgent, useAuthoringIllustrator,
+  useBodyScrollLock, useWritingDocument
 } from '../composables/useAuthoringWorkspaceOwners.js'
 const router = useRouter()
 const route = useRoute()
@@ -1820,6 +1701,7 @@ const selectedBookId = ref('')
 const chapters = ref([])
 const selectedChapterId = ref(null)
 const currentChapterTitle = ref('')
+const chapterTitleInput = ref(null)
 // 绑定保存在 book.worldbookId；生成链只读 boundWorldbook，绝不回退到全局 active 世界书。
 // 绑定世界书：时序安全同步（复验修复 2）——切书瞬间清空旧绑定，
 // 加载窗口（syncing）内暂停下一拍提交，慢返回不覆盖更新的选择。
@@ -1864,9 +1746,9 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', handleAuthoringVisibilityRefresh)
 })
 const sceneAnchors = ref([])
-// Declared before sceneProjection because that computed is watched during setup.
-const authoringObservations = ref([])
 const lastSceneAnchorUndoReceipt = shallowRef(null)
+const currentBook = computed(() => books.value.find((item) => item.id === selectedBookId.value) || null)
+const chapterCore = useChapterCore({ books, chapters, saveBooks: options => saveBooks(options) })
 const editorContent = ref('')
 const showNewBookModal = ref(false)
 const showManuscriptImport = ref(false)
@@ -1903,17 +1785,52 @@ const authoringPosition = computed(() => buildAuthoringCaretContext(
 const writingWorldbookMentions = computed(() => buildWritingWorldbookMentions(writingDocument.value, boundWorldbook.value))
 const editorMode = ref('wysiwyg')
 const markdownContent = ref('')
-const wt3ExplorationDocs = ref([])
-const wt3OutlineNodes = ref([])
-const wt3LegacyNoteCount = computed(() => {
-  const migrated = new Set(wt3ExplorationDocs.value.flatMap((doc) => doc.sourceRefs || []))
-  return listWritingNotes().filter((note) => String(note?.content || '').trim() && !migrated.has(`writing-note:${note.id}`)).length
+
+const explorations = useAuthoringExplorationDocs({
+  books, chapters, selectedBookId, selectedChapterId, writingDocument, markdownContent, editorContent,
+  loadChapterDocument, readChapterSource, syncMarkdownToEditor, resetAnnotationWorkspaceScope,
+  notify: message => authoringTask.notify(message),
+  dismissAuxiliary: () => authoringTask.dismissAuxiliary(),
+  hasPendingAdoption: () => Boolean(pendingGhostAdoption.value),
+  prepareSwitch(leaving) {
+    if (blockPreview.value) {
+      authoringTask.notify(tr('推演草稿尚未处理，请先采用或丢弃'))
+      return false
+    }
+    writingAgentHost.cancelForScopeChange()
+    if (blockComposer.open) {
+      if (leaving) abandonBlockComposer({ restoreSelection: false })
+      else closeBlockComposer()
+    }
+    return true
+  },
+  saveCurrentChapter,
+  buildCurrentChapterObserverBoundary: () => buildCurrentChapterObserverBoundary(),
+  dispatchChapterBoundary: boundary => dispatchChapterBoundary(boundary),
+  readRecovery: key => authoringHistory.readRecovery(key),
+  beforeSave: () => clearPendingDocumentSaveTimers(),
+  afterSave(key, saved) {
+    saveStatus.value = saved ? 'saved' : 'error'
+    if (!saved) return
+    cancelRecoveryDraftSchedule()
+    authoringHistory.clearRecovery(key)
+    workspaceTabsStore.updateContextByKey(`project:${selectedBookId.value}:authoring`, { dirty: false })
+  },
+  removeReference(docId) {
+    const reference = reconciledAuthoringRunReferences.value
+      .find(item => item.sourceKind === 'exploration-doc' && item.sourceId === docId)
+    if (reference) removeAuthoringRunReference(reference.id)
+  }
 })
-const wt3ActiveDocId = ref('')
-const wt3PreviousChapterId = ref(null)
-// 离开正文进入构思前的稿面滚动位置（返回正文时恢复，版心不跳）。
-let wt3PreviousChapterScrollTop = 0
-const wt3ActiveDoc = computed(() => wt3ExplorationDocs.value.find((doc) => doc.id === wt3ActiveDocId.value) || null)
+const {
+  wt3ExplorationDocs, wt3OutlineNodes, wt3LegacyNoteCount, wt3ActiveDocId, wt3ActiveDoc,
+  wt3OutlineEdges, wt3OutlineConflicts, wt3OutlineFilter, wt3Annotations, wt3IdeaShelfDocs,
+  wt3RefreshDocs, wt3PersistActiveDoc, wt3PersistBeforeLeaving, openExplorationDoc,
+  closeExplorationDoc, wt3QuickCapture, wt3RenameDoc, cancelExplorationTitleEdit,
+  wt3MigrateLegacyNotes, wt3DeleteDoc, wt3SetDocStatus, wt3LinkDocToCurrentChapter,
+  notesExtractionSource, openNotesExtraction, saveExplorationContent
+} = explorations
+
 const notebookHistoryEpoch = ref(0)
 // ProseMirror history 必须以书 + 文档作用域为硬边界。切章或在正文/构思间切换时
 // 重建 Notebook；否则旧章 undo step 会被映射到新文档并造成跨章串写。
@@ -1921,61 +1838,11 @@ const notebookDocumentKey = computed(() => `${selectedBookId.value || 'none'}:${
 function fenceNotebookHistory() {
   notebookHistoryEpoch.value += 1
 }
-const wt3Handle = shallowRef(null)
-const wt3OutlineEdges = ref([])
-const wt3OutlineConflicts = ref([])
-const wt3OutlineFilter = ref('all')
-const wt3MigratedBookIds = new Set()
-const wt3MigrationTasks = new Map()
-const wt3OutlineConflictsByBook = new Map()
-// Phase 3：每本书只迁移一次；动态 import 与仓库写入始终绑定捕获的 bookId。
-// 切书期间完成的旧请求只更新对应书的缓存，不得把节点/冲突串到当前书。
-async function wt3EnsureOutlineMigrated() {
-  const bookId = String(selectedBookId.value || '')
-  if (!bookId || wt3MigratedBookIds.has(bookId)) return true
-  if (wt3MigrationTasks.has(bookId)) return wt3MigrationTasks.get(bookId)
-  const task = (async () => {
-    try {
-      const migration = await import('../services/writing/projectOutlineMigration.js')
-      const book = loadWritingBooks().find((item) => String(item.id) === bookId)
-      if (!book) return false
-      const plan = migration.planChapterOutlineMigration(book)
-      let conflicts = plan.conflicts
-      if (plan.create.length || plan.skipped.length) {
-        const working = JSON.parse(JSON.stringify(book))
-        const result = migration.applyChapterOutlineMigration(working, plan)
-        conflicts = result.conflicts
-        for (const node of result.created) {
-          const persisted = upsertProjectOutlineNode(bookId, node)
-          if (!persisted?.ok) throw new Error('outline-migration-persist-failed')
-        }
-      }
-      wt3MigratedBookIds.add(bookId)
-      wt3OutlineConflictsByBook.set(bookId, conflicts)
-      wt3RefreshDocs(bookId)
-      return true
-    } catch {
-      if (String(selectedBookId.value || '') === bookId) {
-        authoringTask.notify(tr('旧章纲迁移失败，原章节内容仍保留，可稍后重试'))
-      }
-      return false
-    } finally {
-      wt3MigrationTasks.delete(bookId)
-    }
-  })()
-  wt3MigrationTasks.set(bookId, task)
-  return task
-}
-const wt3Annotations = ref([])
 const activeEditorAnnotations = computed(() => (wt3ActiveDoc.value ? wt3Annotations.value : chapterAnnotations.value))
 function activeAnnotationScopeKey() {
   const exploration = wt3ActiveDoc.value
   return exploration
-    ? authoringDocumentKey({
-        role: 'exploration',
-        bookId: exploration.bookId || selectedBookId.value,
-        documentId: exploration.id
-      })
+    ? explorationKey(exploration.bookId || selectedBookId.value, exploration.id)
     : selectedChapterId.value
 }
 function reconcileActiveEditorAnnotations(document, previousDocument = null, transition = null) {
@@ -1989,23 +1856,6 @@ function reconcileActiveEditorAnnotations(document, previousDocument = null, tra
   if (wt3ActiveDoc.value) wt3Annotations.value = reconciled
   else chapterAnnotations.value = reconciled
 }
-const wt3IdeaShelfDocs = computed(() => wt3ExplorationDocs.value.map((doc) => {
-  const chapterIds = new Set()
-  for (const node of wt3OutlineNodes.value) {
-    if (!(node.explorationRefs || []).some((ref) => ref.documentId === doc.id)) continue
-    for (const chapterId of node.chapterRefs || []) chapterIds.add(String(chapterId))
-  }
-  const associationLabels = [...chapterIds].map((chapterId) => {
-    const index = chapters.value.findIndex((chapter) => String(chapter.id) === chapterId)
-    if (index < 0) return ''
-    return chapterRowLabel(index, chapters.value[index]?.title)
-  }).filter(Boolean)
-  return {
-    ...doc,
-    associatedChapterIds: [...chapterIds],
-    associationLabel: associationLabels.length ? tr('关联 {value0}', { value0: associationLabels.join('、') }) : ''
-  }
-}))
 const chapterRowLabel = (index, title) => writingChapterRowLabel(index, title, uiLocale.value)
 const chapterRowParts = (index, title) => writingChapterRowParts(index, title, uiLocale.value)
 const editableChapterTitle = computed({
@@ -2016,265 +1866,6 @@ const editableChapterTitle = computed({
   },
   set(value) { currentChapterTitle.value = value }
 })
-watch([selectedBookId, books], () => {
-  const bookId = String(selectedBookId.value || '')
-  wt3RefreshDocs(bookId)
-  void wt3EnsureOutlineMigrated()
-})
-function wt3RefreshDocs(bookId = selectedBookId.value) {
-  const normalizedBookId = String(bookId || '')
-  if (!normalizedBookId) {
-    wt3ExplorationDocs.value = []
-    wt3OutlineNodes.value = []
-    wt3OutlineEdges.value = []
-    wt3OutlineConflicts.value = []
-    return
-  }
-  const isActiveBook = String(selectedBookId.value || '') === normalizedBookId
-  if (isActiveBook) {
-    wt3ExplorationDocs.value = listExplorationDocuments(normalizedBookId)
-    wt3OutlineNodes.value = listProjectOutlineNodes(normalizedBookId)
-    wt3OutlineEdges.value = listProjectOutlineEdges(normalizedBookId)
-    wt3OutlineConflicts.value = wt3OutlineConflictsByBook.get(normalizedBookId) || []
-  }
-  // 页面 saveChapters 以 books.value 为真源写回：仓库新建的探索文档必须
-  // 同步进页面书数组，否则下一次章节保存会把探索文档冲掉。
-  const fresh = loadWritingBooks()
-  const current = books.value.find((item) => String(item.id) === normalizedBookId)
-  if (current) {
-    const updated = fresh.find((item) => String(item.id) === normalizedBookId)
-    if (updated) {
-      current.explorationDocuments = updated.explorationDocuments
-      current.outlineNodes = updated.outlineNodes
-      current.outlineEdges = updated.outlineEdges
-    }
-  }
-}
-// 离开探索文档前的持久化：内容 + 批注写回探索文档，清除恢复草稿与 dirty。
-function wt3PersistActiveDoc() {
-  clearPendingDocumentSaveTimers()
-  const doc = wt3ActiveDoc.value
-  if (!doc) return { ok: true }
-  // 块级编辑器的真源是 writingDocument；markdown 投影可能滞后于 IME/命令路径。
-  const content = writingDocument.value
-    ? getWritingDocumentMarkdown(writingDocument.value)
-    : markdownContent.value
-  const result = saveExplorationDocument(doc.bookId || selectedBookId.value, doc.id, {
-    content,
-    annotations: wt3Annotations.value
-  })
-  if (result.ok) {
-    cancelRecoveryDraftSchedule()
-    authoringHistory.clearRecovery(authoringDocumentKey({ role: 'exploration', bookId: doc.bookId || selectedBookId.value, documentId: doc.id }))
-    const key = `project:${selectedBookId.value}:authoring`
-    workspaceTabsStore.updateContextByKey(key, { dirty: false })
-    saveStatus.value = 'saved'
-  } else {
-    saveStatus.value = 'error'
-  }
-  return result
-}
-function wt3PersistBeforeLeaving() {
-  if (pendingGhostAdoption.value) {
-    authoringTask.notify(tr('推演正文尚未保存，请先重试保存或留在当前文档'))
-    return { ok: false, reason: 'pending-adoption' }
-  }
-  if (!wt3ActiveDoc.value) return { ok: true }
-  const result = wt3PersistActiveDoc()
-  if (!result?.ok) {
-    authoringTask.notify(tr('构思文档保存失败，已留在当前文档'))
-    return result || { ok: false, reason: 'persist-failed' }
-  }
-  resetAnnotationWorkspaceScope()
-  wt3ActiveDocId.value = ''
-  // 关键：把稿面恢复为上一章已保存内容。随后的章节 boundary/保存以
-  // markdownContent 为准，不恢复就会把探索文本写进正文（Gate 场景 2）。
-  const prev = wt3PreviousChapterId.value
-  const chapter = chapters.value.find((item) => item.id === prev)
-  if (chapter) {
-    const { raw, format } = readChapterSource(chapter)
-    const fallbackMarkdown = format === 'md' ? raw : htmlToMarkdown(raw)
-    markdownContent.value = loadChapterDocument(chapter, fallbackMarkdown)
-    editorContent.value = markdownToHtml(markdownContent.value)
-    syncMarkdownToEditor()
-  }
-  wt3PreviousChapterId.value = null
-  return result
-}
-function openExplorationDoc(docId) {
-  if (wt3ActiveDocId.value === docId) return
-  if (pendingGhostAdoption.value) {
-    authoringTask.notify(tr('推演正文尚未保存，请先重试保存或留在当前章节'))
-    return false
-  }
-  if (blockPreview.value) {
-    authoringTask.notify(tr('推演草稿尚未处理，请先采用或丢弃'))
-    return false
-  }
-  writingAgentHost.cancelForScopeChange()
-  if (blockComposer.open) closeBlockComposer()
-  const bookId = selectedBookId.value
-  const doc = getExplorationDocument(bookId, docId)
-  if (!doc) return
-  const outgoingChapterBoundary = !wt3ActiveDoc.value
-    ? buildCurrentChapterObserverBoundary()
-    : null
-  if (wt3ActiveDoc.value) {
-    const result = wt3PersistActiveDoc()
-    if (!result?.ok) {
-      authoringTask.notify(tr('当前构思保存失败，未切换文档'))
-      return false
-    }
-  } else if (selectedChapterId.value && !saveCurrentChapter()) {
-    authoringTask.notify(tr('当前章节保存失败，未打开构思'))
-    return false
-  }
-  resetAnnotationWorkspaceScope()
-  if (outgoingChapterBoundary) dispatchChapterBoundary(outgoingChapterBoundary)
-  const previousChapterId = wt3PreviousChapterId.value || selectedChapterId.value
-  wt3RefreshDocs(bookId)
-  wt3ActiveDocId.value = docId
-  wt3PreviousChapterId.value = previousChapterId
-  authoringTask.dismissAuxiliary()
-  wt3Handle.value = createDocumentHandle({
-    bookId, role: 'exploration', documentId: doc.id, title: doc.title, revision: doc.revision
-  })
-  const key = authoringDocumentKey({ role: 'exploration', bookId, documentId: doc.id })
-  const draft = authoringHistory.readRecovery(key)
-  markdownContent.value = draft?.markdown || String(doc.content || '')
-  wt3Annotations.value = Array.isArray(doc.annotations) ? doc.annotations : []
-  if (!wt3PreviousChapterScrollTop) {
-    wt3PreviousChapterScrollTop = document.querySelector('.wall__dossier-scroll')?.scrollTop || 0
-  }
-  syncMarkdownToEditor()
-  return true
-}
-function closeExplorationDoc() {
-  if (blockPreview.value) {
-    authoringTask.notify(tr('推演草稿尚未处理，请先采用或丢弃'))
-    return false
-  }
-  writingAgentHost.cancelForScopeChange()
-  if (blockComposer.open) abandonBlockComposer({ restoreSelection: false })
-  const anchorChapterId = wt3PreviousChapterId.value
-  const ok = wt3PersistBeforeLeaving()?.ok === true
-  if (ok && wt3PreviousChapterScrollTop && anchorChapterId === selectedChapterId.value) {
-    const target = wt3PreviousChapterScrollTop
-    wt3PreviousChapterScrollTop = 0
-    nextTick(() => requestAnimationFrame(() => {
-      const scroll = document.querySelector('.wall__dossier-scroll')
-      if (scroll) scroll.scrollTop = target
-    }))
-  } else {
-    wt3PreviousChapterScrollTop = 0
-  }
-  return ok
-}
-function wt3QuickCapture() {
-  if (!selectedBookId.value) return
-  const now = new Date()
-  const stamp = `${now.getMonth() + 1}月${now.getDate()}日 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
-  const created = createExplorationDocument(selectedBookId.value, { title: `速记 ${stamp}`, content: '' })
-  // eslint-disable-next-line no-console
-  console.log('[wt3-capture]', JSON.stringify({ ok: created.ok, reason: created.reason || '', bookId: selectedBookId.value }))
-  if (!created.ok) return
-  wt3RefreshDocs()
-  openExplorationDoc(created.document.id)
-}
-function wt3RenameDoc(docId, input) {
-  const doc = wt3ExplorationDocs.value.find((item) => item.id === docId)
-  if (!doc || !input) return false
-  const title = String(input.value || '').trim()
-  if (!title) {
-    input.value = doc.title
-    authoringTask.notify(tr('速记标题不能为空'))
-    return false
-  }
-  if (title === doc.title) {
-    input.value = doc.title
-    return true
-  }
-  const result = saveExplorationDocument(selectedBookId.value, docId, { title })
-  if (!result?.ok) {
-    input.value = doc.title
-    authoringTask.notify(tr('速记标题保存失败'))
-    return false
-  }
-  input.value = result.document.title
-  wt3RefreshDocs()
-  return true
-}
-function cancelExplorationTitleEdit(event) {
-  event.target.value = wt3ActiveDoc.value?.title || ''
-  event.target.blur()
-}
-function wt3MigrateLegacyNotes() {
-  const result = migrateWritingNotesToExplorations(selectedBookId.value, listWritingNotes())
-  if (!result.ok) {
-    authoringTask.notify(tr('旧速记迁移失败，请检查存储空间'))
-    return false
-  }
-  wt3RefreshDocs()
-  authoringTask.notify(result.created.length ? tr('已迁移 {value0} 条旧速记到构思', { value0: result.created.length }) : tr('旧速记均已迁移'))
-}
-// 删除探索文档：绝不触碰正文；正在编辑时先回到上一章。
-function wt3DeleteDoc(docId) {
-  if (wt3ActiveDocId.value === docId) {
-    if (!wt3PersistBeforeLeaving()?.ok) return false
-  }
-  const result = deleteExplorationDocument(selectedBookId.value, docId)
-  if (!result?.ok) {
-    authoringTask.notify(tr('删除构思失败，请检查存储空间'))
-    return false
-  }
-  const selectedReference = reconciledAuthoringRunReferences.value
-    .find((item) => item.sourceKind === 'exploration-doc' && item.sourceId === docId)
-  if (selectedReference) removeAuthoringRunReference(selectedReference.id)
-  wt3RefreshDocs()
-  return true
-}
-function wt3SetDocStatus(docId, status) {
-  const doc = wt3ExplorationDocs.value.find((item) => item.id === docId)
-  if (!doc || !['active', 'parked'].includes(status)) return false
-  if (wt3ActiveDocId.value === docId && !wt3PersistBeforeLeaving()?.ok) {
-    authoringTask.notify(tr('速记保存失败，未改变状态'))
-    return false
-  }
-  const result = saveExplorationDocument(selectedBookId.value, docId, { status })
-  if (!result?.ok) {
-    authoringTask.notify(status === 'parked' ? tr('速记搁置失败') : tr('速记移回失败'))
-    return false
-  }
-  if (status === 'parked') {
-    const selectedReference = reconciledAuthoringRunReferences.value
-      .find((item) => item.sourceKind === 'exploration-doc' && item.sourceId === docId)
-    if (selectedReference) removeAuthoringRunReference(selectedReference.id)
-  }
-  wt3RefreshDocs()
-  return true
-}
-function wt3LinkDocToCurrentChapter(docId) {
-  const chapterId = String(selectedChapterId.value || '')
-  const doc = wt3ExplorationDocs.value.find((item) => item.id === docId)
-  if (!doc || !chapterId) return false
-  const linkNodeId = `idea-link-${doc.id}`
-  const existing = wt3OutlineNodes.value.find((node) => node.id === linkNodeId)
-  const result = upsertProjectOutlineNode(selectedBookId.value, {
-    ...(existing || {}),
-    id: linkNodeId,
-    title: doc.title,
-    intent: existing?.intent || '章节速记',
-    status: existing?.status || 'exploring',
-    chapterRefs: [...new Set([...(existing?.chapterRefs || []), chapterId])],
-    explorationRefs: [{ documentId: doc.id, role: 'alternative', state: 'proposed' }]
-  })
-  if (!result?.ok) {
-    authoringTask.notify(tr('速记关联章节失败'))
-    return false
-  }
-  wt3RefreshDocs()
-  return true
-}
 const notebookEditorActive = computed(() => editorMode.value === 'wysiwyg')
 // Scene projection is watched during setup, so this dependency must exist
 // before the projection computed is declared below.
@@ -2309,6 +1900,7 @@ const authoringHistory = useAuthoringHistoryWorkflow({
   confirmRestore: () => typeof window === 'undefined' || window.confirm(tr('当前章节在此快照之后已有修改。恢复会先保存一个“恢复前”检查点，继续吗？')),
   findChapter: (chapterId) => chapters.value.find((item) => item.id === chapterId),
   persistChapters: () => saveChapters(),
+  persistKernelSnapshot: payload => saveDualChapter({ ...payload, automaticHistory: false }),
   selectChapter: (chapterId) => selectChapter(chapterId, { reload: true }),
   reloadDual: (payload) => dualPaneRef.value?.reloadSearchSource?.(payload),
   markSaved: () => { saveStatus.value = 'saved' },
@@ -2326,8 +1918,6 @@ const {
   load: loadChapterSnapshots,
   formatTime: formatWritingSnapshotTime,
 } = authoringHistory
-let previousNotebookDocument = null
-let previousNotebookAnnotations = null
 const {
   getAnnotationSelectionContext,
   buildFullNodeAnnotationContext,
@@ -2443,53 +2033,46 @@ const sceneDetailNotice = ref('')
 const reviewRewriteSavePending = ref(false)
 const rehearsalComposerHostRef = ref(null)
 const sceneInspectorMode = ref('current')
-const dualPaneRef = ref(null)
-const dualNotebookSelection = ref(null)
-const dualCompositionActive = ref(false)
-const dualTargetChapterId = ref('')
-const dualTargetExplorationId = ref('')
-const dualTargetOutlineNodeId = ref('')
-const dualTargetWorldbookEntryId = ref('')
-const dualActiveChapterId = ref('')
-const inspectorOutlineNodeId = ref('')
+
+const panes = useAuthoringDualPane({
+  chapters, selectedChapterId, sceneDetailNotice, writingDocument,
+  discardSceneCurationDraft: () => discardSceneCurationDraft(),
+  selectedBookId, wt3ActiveDoc, currentDocumentRevision, notebookEditorRef,
+  currentChapterTitle, boundWorldbook, notebookSelection, markdownContent, activeWritingUnitId,
+  cloneAuthoringRunValue, currentBook, getWritingSelectionSnapshot, writingCompositionActive,
+  selectChapter, notebookEditorActive, wt3ActiveDocId, saveChapters, writingUiScale,
+  wt3ExplorationDocs, wt3OutlineNodes, router, openProjectSettingsSurface, deleteChapter,
+  editorContent, recordAutomaticHistoryAfterPersist, chapterCore,
+  getIllustratorBrief: () => illustratorBrief.value,
+  getSceneProjection: () => sceneProjection.value,
+  refreshChapterForSelection: (bookId, chapterId) => refreshChapterForSelection(bookId, chapterId),
+  notify: message => authoringTask.notify(message),
+  saveExplorationContent
+})
+const {
+  dualPaneRef, dualNotebookSelection, dualCompositionActive, inspectorOutlineNodeId,
+  knowledgeAssistantInvocation, activeInspectorLabel, activeInspectorTool, activeWritingPane,
+  clearInspectorReturnSurface, closeWritingInspector, freezeWritingSurfaceBeforeToolSelect,
+  inspectorDetailState, inspectorDualColumn, inspectorOpen, inspectorPinned,
+  inspectorTab, openInspectorTool, selectInspectorTool,
+  captureCurrentWritingSurface, captureMainDocumentSource, captureActiveDocumentSource,
+  captureActiveReviewSource, captureMainKnowledgeAssistantInvocation,
+  captureCurrentIllustratorSource, captureLiveIllustratorSource, restoreMainWritingSurface,
+  waitForWritingPaint, restoreMainWritingSurfaceWhenReady, dualSurfaceTargetMatches,
+  activateMainPane, activateDualPane, handleDualCommandAvailability, handleDualSourceChange,
+  swapDualChapter, emptyNotebookCommandAvailability, activeNotebookCommandAvailability,
+  dragIndex, dropTargetIndex, chapterShelfQuery, visibleChapterEntries,
+  onChapterDragStart, onChapterDragOver, onChapterDragLeave, onChapterDrop, onChapterDragEnd,
+  dualQuickWordDocument, shelfContextMenu, openShelfContextMenu, closeShelfContextMenu,
+  shelfMenuAction, openChapterInDual, openExplorationInDual, openOutlineInDual,
+  openOutlineFromDual, openWorldbookFromDual, renameChapterFromShelf, deleteChapterFromShelf,
+  readDualProjectChapter, saveDualChapter, captureWritingScrollState,
+  restoreWritingScrollState, refreshNotebookCommandAvailability, dualTarget,
+  saveDualExploration
+} = panes
+
 const inspectorCharacterEntryId = ref('')
 const assistantRailRef = shallowRef(null)
-const knowledgeAssistantInvocation = shallowRef(null)
-const {
-  activeInspectorLabel,
-  activeInspectorTool,
-  activeWritingPane,
-  clearInspectorReturnSurface,
-  closeWritingInspector,
-  freezeWritingSurfaceBeforeToolSelect,
-  inspectorDetailState,
-  inspectorDualColumn,
-  inspectorOpen,
-  inspectorPinned,
-  inspectorReturnFocusRef,
-  inspectorReturnSurface,
-  inspectorTab,
-  openInspectorTool,
-  selectInspectorTool
-} = useAuthoringInspectorState({
-  selectedChapterId,
-  chapters,
-  dualPaneRef,
-  dualTargetChapterId,
-  dualTargetExplorationId,
-  dualTargetOutlineNodeId,
-  dualTargetWorldbookEntryId,
-  clearDualQuickWordDocument: () => { dualQuickWordDocument.value = null },
-  sceneDetailNotice,
-  captureWritingSurface: captureCurrentWritingSurface,
-  captureAssistantInvocation: captureKnowledgeAssistantInvocation,
-  setAssistantInvocation: (invocation) => { knowledgeAssistantInvocation.value = invocation },
-  discardSceneDraft: () => discardSceneCurationDraft(),
-  restoreWritingSurface: restoreWritingSurfaceAfterInspector
-})
-function closeActiveWritingInspector() {
-  closeWritingInspector()
-}
 const {
   annotationLaneRef,
   annotationLaneStyle,
@@ -2569,222 +2152,6 @@ const {
   generationError: handleIllustratorGenerationError,
   generationCancel: handleIllustratorGenerationCancel
 } = illustratorController
-function activeMainSurfaceIdentity() {
-  const sourceKind = wt3ActiveDoc.value ? 'exploration' : 'chapter'
-  const sourceId = String(wt3ActiveDoc.value?.id || selectedChapterId.value || '')
-  return {
-    pane: 'main',
-    projectId: String(selectedBookId.value || ''),
-    sourceKind,
-    sourceId,
-    scopeKey: `${selectedBookId.value || ''}|main|${sourceKind}|${sourceId}`,
-    documentRevision: String(currentDocumentRevision()),
-    documentSchemaRevision: String(writingDocument.value?.revision ?? '')
-  }
-}
-function captureMainWritingSurface() {
-  if (!notebookEditorRef.value || !selectedBookId.value) return null
-  const identity = activeMainSurfaceIdentity()
-  if (!identity.sourceId) return null
-  return Object.freeze({
-    ...identity,
-    selectionBookmark: notebookEditorRef.value.captureSelectionBookmark?.() || null,
-    scroll: captureWritingScrollState(),
-    editorFocused: notebookEditorRef.value.hasEditorFocus?.() === true
-  })
-}
-function captureCurrentWritingSurface() {
-  if (activeWritingPane.value === 'dual') {
-    const dualSurface = dualPaneRef.value?.captureSurfaceState?.()
-    if (dualSurface) return dualSurface
-  }
-  return captureMainWritingSurface()
-}
-function captureMainDocumentSource() {
-  if (!writingDocument.value || !selectedBookId.value) return null
-  const exploration = wt3ActiveDoc.value
-  const documentRole = exploration ? 'exploration' : 'manuscript'
-  const documentId = String(exploration?.id || selectedChapterId.value || '')
-  if (!documentId) return null
-  const selection = notebookEditorRef.value?.getSelectionSnapshot?.() || notebookSelection.value
-  return Object.freeze({
-    pane: 'main',
-    projectId: String(selectedBookId.value),
-    sourceKind: exploration ? 'exploration' : 'chapter',
-    role: documentRole,
-    documentRole,
-    documentId,
-    chapterId: exploration ? '' : String(selectedChapterId.value || ''),
-    unitId: String(notebookSelection.value?.unitId || activeWritingUnitId.value || ''),
-    selectionRanges: buildWritingSelectionRanges(writingDocument.value, selection),
-    title: String(exploration?.title || currentChapterTitle.value || ''),
-    document: cloneAuthoringRunValue(writingDocument.value),
-    markdown: String(markdownContent.value || ''),
-    documentRevision: currentDocumentRevision(),
-    documentSchemaRevision: String(writingDocument.value?.revision ?? ''),
-    sceneProjection: cloneAuthoringRunValue(sceneProjection.value),
-    worldbookEntries: cloneAuthoringRunValue(boundWorldbook.value?.entries || [])
-  })
-}
-function captureActiveDocumentSource() {
-  if (activeWritingPane.value === 'dual') {
-    return dualPaneRef.value?.captureSearchSource?.() || null
-  }
-  return captureMainDocumentSource()
-}
-function captureActiveReviewSource() {
-  const source = activeWritingPane.value === 'dual' ? dualPaneRef.value?.captureReviewSource?.() : captureMainDocumentSource()
-  if (!source) return null
-  const selected = source.chapterId === selectedChapterId.value ? getWritingSelectionSnapshot().end : 0
-  return { ...source, projectWritingContext: readChapterWritingDirection(source.projectId, boundWorldbook.value, source.chapterId, source.markdown, selected) }
-}
-function captureMainKnowledgeAssistantInvocation() {
-  const projectId = String(selectedBookId.value || '')
-  const role = wt3ActiveDoc.value ? 'exploration' : 'manuscript'
-  const documentId = String(wt3ActiveDoc.value?.id || selectedChapterId.value || '')
-  const chapterId = role === 'manuscript' ? String(selectedChapterId.value || '') : ''
-  if (!projectId || !documentId || (role === 'manuscript' && !chapterId)) return null
-  const selection = notebookSelection.value || {}
-  const unitId = String(selection.unitId || activeWritingUnitId.value || '')
-  const unit = (writingDocument.value?.content || []).find((item) => String(item?.attrs?.unitId || '') === unitId)
-  const selectedNodeId = String(selection.nodeId || '')
-  const node = (unit?.content || []).find((item) => String(item?.attrs?.nodeId || '') === selectedNodeId)
-  const target = role === 'manuscript'
-    ? Object.freeze({
-        projectId,
-        documentId,
-        chapterId,
-        ...(unit ? { unitId: String(unit.attrs.unitId) } : {}),
-        ...(node ? { nodeId: String(node.attrs.nodeId) } : {})
-      })
-    : null
-  return Object.freeze({
-    pane: 'main',
-    projectId,
-    role,
-    documentId,
-    chapterId,
-    target,
-    sceneProjection: cloneAuthoringRunValue(sceneProjection.value),
-    liveSource: Object.freeze({
-      projectId,
-      role,
-      documentRole: role,
-      documentId,
-      chapterId,
-      title: String(wt3ActiveDoc.value?.title || currentChapterTitle.value || ''),
-      documentRevision: currentDocumentRevision(),
-      documentSchemaRevision: String(writingDocument.value?.revision ?? ''),
-      document: cloneAuthoringRunValue(writingDocument.value)
-    })
-  })
-}
-function captureKnowledgeAssistantInvocation() {
-  if (activeWritingPane.value !== 'dual') return captureMainKnowledgeAssistantInvocation()
-  const source = dualPaneRef.value?.getActiveSource?.() || null
-  const liveSource = dualPaneRef.value?.captureKnowledgeSource?.() || null
-  if (!liveSource) {
-    // 大纲/设定等只读副窗没有落笔 target；助手按项目范围查询，绝不借用
-    // 被遮在后面的主栏章节作为“当前写作位置”。
-    return Object.freeze({
-      pane: 'dual-reference',
-      projectId: String(selectedBookId.value || ''),
-      role: '',
-      documentId: String(source?.id || ''),
-      chapterId: '',
-      target: null,
-      sceneProjection: null,
-      liveSource: null
-    })
-  }
-  const role = liveSource.documentRole === 'exploration' ? 'exploration' : 'manuscript'
-  const target = role === 'manuscript'
-    ? Object.freeze({
-        projectId: String(liveSource.projectId || ''),
-        documentId: String(liveSource.documentId || ''),
-        chapterId: String(liveSource.chapterId || ''),
-        ...(liveSource.unitId ? { unitId: String(liveSource.unitId) } : {}),
-        ...(liveSource.nodeId ? { nodeId: String(liveSource.nodeId) } : {})
-      })
-    : null
-  return Object.freeze({
-    pane: 'dual',
-    projectId: String(liveSource.projectId || ''),
-    role,
-    documentId: String(liveSource.documentId || ''),
-    chapterId: String(liveSource.chapterId || ''),
-    target,
-    sceneProjection: cloneAuthoringRunValue(liveSource.sceneProjection),
-    liveSource
-  })
-}
-function writingUnitVisualText(unit) {
-  return (unit?.content || []).map((node) => {
-    if (node?.type === 'mediaReference') return String(node?.attrs?.alt || '')
-    const readNode = (value) => {
-      if (typeof value?.text === 'string') return value.text
-      return (value?.content || []).map(readNode).join('')
-    }
-    return readNode(node)
-  }).filter(Boolean).join('\n\n').trim()
-}
-function captureMainIllustratorSource() {
-  if (!notebookEditorRef.value || writingCompositionActive.value) return null
-  const projectId = String(selectedBookId.value || '')
-  const role = wt3ActiveDoc.value ? 'exploration' : 'manuscript'
-  const documentId = String(wt3ActiveDoc.value?.id || selectedChapterId.value || '')
-  const chapterId = role === 'manuscript' ? String(selectedChapterId.value || '') : ''
-  const selection = notebookEditorRef.value.getSelectionSnapshot?.() || notebookSelection.value
-  const unitId = String(selection?.unitId || activeWritingUnitId.value || '')
-  const unit = (writingDocument.value?.content || []).find((item) => String(item?.attrs?.unitId || '') === unitId)
-  const nodeId = String(selection?.nodeId || unit?.content?.[0]?.attrs?.nodeId || '')
-  const node = (unit?.content || []).find((item) => String(item?.attrs?.nodeId || '') === nodeId)
-  if (!projectId || !documentId || !unit || !node || !selection) return null
-  return Object.freeze({
-    pane: 'main',
-    projectId,
-    role,
-    documentRole: role,
-    documentId,
-    chapterId,
-    title: String(wt3ActiveDoc.value?.title || currentChapterTitle.value || ''),
-    documentRevision: currentDocumentRevision(),
-    documentSchemaRevision: String(writingDocument.value?.revision ?? ''),
-    unitId,
-    unitRevision: String(unit?.attrs?.unitRevision ?? ''),
-    nodeId,
-    nodeRevision: String(node?.attrs?.nodeRevision ?? ''),
-    selection: cloneAuthoringRunValue(selection),
-    writingUnit: cloneAuthoringRunValue(unit),
-    writingUnitText: writingUnitVisualText(unit),
-    document: cloneAuthoringRunValue(writingDocument.value),
-    sceneProjection: role === 'manuscript' ? cloneAuthoringRunValue(sceneProjection.value) : null,
-    worldbook: cloneAuthoringRunValue(boundWorldbook.value)
-  })
-}
-function captureCurrentIllustratorSource() {
-  if (activeWritingPane.value !== 'dual') return captureMainIllustratorSource()
-  const source = dualPaneRef.value?.captureVisualSource?.()
-  if (!source) return null
-  return Object.freeze({
-    ...source,
-    pane: 'dual',
-    worldbook: cloneAuthoringRunValue(boundWorldbook.value)
-  })
-}
-function captureLiveIllustratorSource() {
-  const expectedPane = illustratorBrief.value?.pane
-  if (!expectedPane) return null
-  if (String(activeWritingPane.value || '') !== String(expectedPane || '')) {
-    return captureCurrentIllustratorSource()
-  }
-  return expectedPane === 'dual'
-    ? (() => {
-        const source = dualPaneRef.value?.captureVisualSource?.()
-        return source ? { ...source, pane: 'dual', worldbook: cloneAuthoringRunValue(boundWorldbook.value) } : null
-      })()
-    : captureMainIllustratorSource()
-}
 async function refreshBoundWorldbookAfterCharacterChange() {
   if (!currentBook.value?.id) return null
   return syncBookWorldbook(currentBook.value, selectedBookId.value)
@@ -2813,266 +2180,27 @@ async function createAuthoringCharacter(payload) {
     authoringTask.notify(error?.message || tr('角色创建失败'))
   }
 }
-let authoringCharacterSaveQueue = Promise.resolve()
-function entryRevisionOf(entry) {
-  return String(entry?.metadata?.updatedAt ?? entry?.updatedAt ?? '')
-}
-function updateAuthoringCharacter(entryId, payload, options = {}) {
-  if (!boundWorldbook.value?.id || !entryId) return false
-  // L5 冲突防护：设定页改过同一条目时，本地旧快照不得覆盖新值。
-  const persistedForConflict = readWorldbookSnapshot(boundWorldbook.value.id)
-  const persistedEntry = (persistedForConflict?.entries || []).find((item) => String(item?.id || '') === String(entryId))
-  const localEntry = (boundWorldbook.value.entries || []).find((item) => String(item?.id || '') === String(entryId))
-  if (persistedEntry && localEntry
-    && entryRevisionOf(persistedEntry) !== entryRevisionOf(localEntry)) {
-    void refreshBoundWorldbookAfterCharacterChange()
-    authoringTask.notify((options.label || '人物') + '在其他页面已被修改，已刷新为最新值；请基于新内容再编辑')
-    return false
-  }
-  const worldbookId = boundWorldbook.value.id
-  authoringCharacterSaveQueue = authoringCharacterSaveQueue.catch(() => false).then(async () => {
-    try {
-      const updated = await worldStore.updateEntry(worldbookId, entryId, payload)
-      if (String(boundWorldbook.value?.id || '') === String(worldbookId)) {
-        const entries = (boundWorldbook.value.entries || []).map((entry) => String(entry.id) === String(entryId) ? updated : entry)
-        boundWorldbook.value = { ...boundWorldbook.value, entries, entriesMap: { ...(boundWorldbook.value.entriesMap || {}), [entryId]: updated }, updatedAt: Date.now() }
-      }
-      if (!options.silent) authoringTask.notify(tr('已保存{value0}「{value1}」', { value0: options.label || '角色', value1: payload.name }))
-      return true
-    } catch (error) {
-      authoringTask.notify(error?.message || tr('{value0}保存失败', { value0: options.label || '角色' }))
-      return false
-    }
-  })
-  return authoringCharacterSaveQueue
-}
-async function removeAuthoringCharacter(entryId) {
-  if (!boundWorldbook.value?.id || !entryId) return false
-  try {
-    await authoringCharacterSaveQueue.catch(() => false)
-    await worldStore.deleteEntry(boundWorldbook.value.id, entryId)
-    await refreshBoundWorldbookAfterCharacterChange()
-    authoringTask.notify(tr('角色已删除'))
-    return true
-  } catch (error) {
-    authoringTask.notify(error?.message || tr('角色删除失败'))
-    return false
-  }
+const {
+  updateAuthoringCharacter, updateAuthoringSetting, removeAuthoringCharacter, removeAuthoringSetting
+} = useAuthoringEntryEdits({
+  worldStore, boundWorldbook, notify: message => authoringTask.notify(message)
+})
+async function selectNewSetting(entryId) {
+  await refreshBoundWorldbookAfterCharacterChange()
+  inspectorWorldbookEntryId.value = entryId
 }
 async function createAuthoringSetting(payload) {
   try {
     const worldbook = await ensureBookWorldbookForAuthoring()
     if (!worldbook?.id) throw new Error(tr('请先打开一本书稿'))
     const entry = await worldStore.addEntry(worldbook.id, payload)
-    await refreshBoundWorldbookAfterCharacterChange()
-    inspectorWorldbookEntryId.value = String(entry?.id || '')
+    await selectNewSetting(entry.id)
     authoringTask.notify(tr('已新建设定「{value0}」', { value0: payload.name }))
   } catch (error) {
     authoringTask.notify(error?.message || tr('设定创建失败'))
   }
 }
-function updateAuthoringSetting(entryId, payload, options = {}) {
-  return updateAuthoringCharacter(entryId, payload, { ...options, label: '设定' })
-}
-async function removeAuthoringSetting(entryId) {
-  if (!boundWorldbook.value?.id || !entryId) return false
-  try {
-    await authoringCharacterSaveQueue.catch(() => false)
-    await worldStore.deleteEntry(boundWorldbook.value.id, entryId)
-    await refreshBoundWorldbookAfterCharacterChange()
-    authoringTask.notify(tr('设定已删除'))
-    return true
-  } catch (error) {
-    authoringTask.notify(error?.message || tr('设定删除失败'))
-    return false
-  }
-}
-function mainWritingSurfaceMatches(snapshot = {}) {
-  const live = activeMainSurfaceIdentity()
-  return Boolean(
-    snapshot?.pane === 'main'
-    && snapshot.scopeKey === live.scopeKey
-    && snapshot.projectId === live.projectId
-    && snapshot.sourceKind === live.sourceKind
-    && snapshot.sourceId === live.sourceId
-    && snapshot.documentRevision === live.documentRevision
-    && String(snapshot.documentSchemaRevision ?? '') === live.documentSchemaRevision
-  )
-}
-function restoreMainWritingSurface(snapshot) {
-  if (!snapshot || !mainWritingSurfaceMatches(snapshot) || !notebookEditorRef.value) return false
-  const restored = snapshot.selectionBookmark
-    ? notebookEditorRef.value.restoreSelectionBookmark?.(snapshot.selectionBookmark, { scrollIntoView: false }) === true
-    : true
-  if (!restored) return false
-  restoreWritingScrollState(snapshot.scroll)
-  if (!snapshot.selectionBookmark) notebookEditorRef.value.focus?.({ scrollIntoView: false })
-  return true
-}
-function waitForWritingPaint() {
-  return new Promise((resolve) => {
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve())
-    else setTimeout(resolve, 0)
-  })
-}
-async function restoreMainWritingSurfaceWhenReady(snapshot, { attempts = 6, previousEditor = null } = {}) {
-  const retryCount = Math.max(1, Number(attempts) || 1)
-  for (let attempt = 0; attempt < retryCount; attempt += 1) {
-    await nextTick()
-    if (previousEditor && notebookEditorRef.value === previousEditor) {
-      await waitForWritingPaint()
-      continue
-    }
-    const editorInstance = notebookEditorRef.value
-    if (restoreMainWritingSurface(snapshot)) {
-      // selectedChapterId 会先于 keyed Notebook remount 更新。至少跨两次 paint
-      // 复验 ref 与焦点，避免把即将卸载的旧章实例误判为恢复成功。
-      await waitForWritingPaint()
-      await waitForWritingPaint()
-      if (
-        notebookEditorRef.value === editorInstance
-        && mainWritingSurfaceMatches(snapshot)
-        && notebookEditorRef.value?.hasEditorFocus?.() === true
-      ) return true
-    }
-    await waitForWritingPaint()
-  }
-  return false
-}
-function dualSurfaceTargetMatches(snapshot = {}) {
-  if (snapshot?.pane !== 'dual' || String(snapshot.projectId || '') !== String(selectedBookId.value || '')) return false
-  const liveId = ({
-    chapter: dualTargetChapterId.value,
-    exploration: dualTargetExplorationId.value,
-    outline: dualTargetOutlineNodeId.value,
-    'worldbook-entry': dualTargetWorldbookEntryId.value
-  })[snapshot.sourceKind]
-  return String(snapshot.sourceId || '') === String(liveId || '')
-}
-function restoreWritingSurfaceAfterInspector(snapshot) {
-  if (!snapshot) return false
-  if (snapshot.pane === 'dual') {
-    if (!dualSurfaceTargetMatches(snapshot)) {
-      clearInspectorReturnSurface()
-      return false
-    }
-    const previous = snapshot.previous || null
-    activeInspectorTool.value = 'dual'
-    inspectorOpen.value = true
-    inspectorPinned.value = true
-    activeWritingPane.value = 'dual'
-    inspectorReturnSurface.value = previous
-    nextTick(async () => {
-      const restored = await dualPaneRef.value?.restoreSurfaceState?.(snapshot)
-      if (restored) return
-      // 来源或 revision 在工具打开期间变化：保持 fail-closed，不继续回退到
-      // 更早的主窗 bookmark，也不留下一个看似恢复成功的空副窗。
-      inspectorOpen.value = false
-      activeWritingPane.value = 'main'
-      dualQuickWordDocument.value = null
-      clearInspectorReturnSurface()
-    })
-    return true
-  }
-  clearInspectorReturnSurface()
-  nextTick(() => restoreMainWritingSurface(snapshot))
-  return true
-}
-function activateMainPane() {
-  activeWritingPane.value = 'main'
-  nextTick(refreshNotebookCommandAvailability)
-}
-function activateDualPane(source = {}) {
-  dualActiveChapterId.value = source?.kind === 'chapter' ? String(source.id || '') : ''
-  activeWritingPane.value = 'dual'
-}
-function handleDualCommandAvailability(availability = {}) {
-  dualNotebookCommandAvailability.value = {
-    ...emptyNotebookCommandAvailability,
-    ...availability
-  }
-}
-function handleDualSourceChange(source = {}) {
-  const nextId = String(source?.id || '')
-  if (source?.kind === 'exploration') {
-    dualTargetExplorationId.value = nextId
-    dualTargetChapterId.value = ''
-    dualTargetOutlineNodeId.value = ''
-    dualTargetWorldbookEntryId.value = ''
-    dualActiveChapterId.value = ''
-  } else if (source?.kind === 'outline') {
-    dualTargetOutlineNodeId.value = nextId
-    dualTargetChapterId.value = ''
-    dualTargetExplorationId.value = ''
-    dualTargetWorldbookEntryId.value = ''
-    dualActiveChapterId.value = ''
-  } else if (source?.kind === 'worldbook-entry') {
-    dualTargetWorldbookEntryId.value = nextId
-    dualTargetChapterId.value = ''
-    dualTargetExplorationId.value = ''
-    dualTargetOutlineNodeId.value = ''
-    dualActiveChapterId.value = ''
-  } else {
-    dualTargetChapterId.value = nextId
-    dualTargetExplorationId.value = ''
-    dualTargetOutlineNodeId.value = ''
-    dualTargetWorldbookEntryId.value = ''
-    dualActiveChapterId.value = nextId
-  }
-}
-function swapDualChapter({ chapterId = '' } = {}) {
-  const nextMainId = String(chapterId || '')
-  const previousMainId = String(selectedChapterId.value || '')
-  if (!nextMainId || !previousMainId || nextMainId === previousMainId) return false
-  if (!selectChapter(nextMainId)) return false
-  dualTargetChapterId.value = previousMainId
-  dualTargetExplorationId.value = ''
-  dualTargetOutlineNodeId.value = ''
-  dualTargetWorldbookEntryId.value = ''
-  dualActiveChapterId.value = previousMainId
-  activeWritingPane.value = 'main'
-  return true
-}
-watch(selectedBookId, (nextBookId, previousBookId) => {
-  if (!previousBookId || String(nextBookId) === String(previousBookId)) return
-  clearInspectorReturnSurface()
-  if (activeInspectorTool.value === 'dual') inspectorOpen.value = false
-  dualTargetChapterId.value = ''
-  dualTargetExplorationId.value = ''
-  dualTargetOutlineNodeId.value = ''
-  dualTargetWorldbookEntryId.value = ''
-  dualActiveChapterId.value = ''
-})
 const editorHistory = useEditorHistory()
-const emptyNotebookCommandAvailability = Object.freeze({
-  undo: false,
-  redo: false,
-  cut: false,
-  copy: false,
-  paste: false,
-  deleteSelection: false,
-  selectAll: false,
-  splitUnit: false,
-  mergePreviousUnit: false,
-  moveUnitUp: false,
-  moveUnitDown: false,
-  bold: false,
-  italic: false
-})
-const notebookCommandAvailability = ref({ ...emptyNotebookCommandAvailability })
-const dualNotebookCommandAvailability = ref({ ...emptyNotebookCommandAvailability, editable: false })
-const activeNotebookCommandAvailability = computed(() => (
-  activeWritingPane.value === 'dual'
-    ? dualNotebookCommandAvailability.value
-    : { ...notebookCommandAvailability.value, editable: notebookEditorActive.value }
-))
-function dualSharesMainDocument() {
-  const source = dualPaneRef.value?.getActiveSource?.()
-  if (!source?.editable) return false
-  if (source.kind === 'chapter') return String(source.id || '') === String(selectedChapterId.value || '') && !wt3ActiveDocId.value
-  if (source.kind === 'exploration') return String(source.id || '') === String(wt3ActiveDocId.value || '')
-  return false
-}
 const contextMenuRef = ref(null)
 const contextMenu = ref({
   show: false,
@@ -3084,51 +2212,6 @@ const contextMenu = ref({
   documentRevision: '',
   availability: { ...emptyNotebookCommandAvailability }
 })
-const dragIndex = ref(-1)
-const dropTargetIndex = ref(-1)
-const chapterShelfQuery = ref('')
-const visibleChapterEntries = computed(() => {
-  const query = chapterShelfQuery.value.trim().toLocaleLowerCase()
-  return chapters.value
-    .map((chapter, index) => ({ chapter, index }))
-    .filter(({ chapter, index }) => !query || `${index + 1} ${chapter.title || ''}`.toLocaleLowerCase().includes(query))
-    .map(entry => ({ ...entry, wordCount: countWritingText(getChapterMarkdown(entry.chapter), currentBook.value?.manuscriptLanguage) }))
-})
-function reorderChapter(fromIdx, toIdx) {
-  if (fromIdx < 0 || toIdx < 0 || fromIdx >= chapters.value.length || toIdx >= chapters.value.length) return
-  const previous = chapters.value
-  const list = [...previous]
-  const [moved] = list.splice(fromIdx, 1)
-  list.splice(toIdx, 0, moved)
-  chapters.value = list
-  if (!saveChapters()) {
-    chapters.value = previous
-    authoringTask.notify(tr('章节排序保存失败，已恢复原顺序'))
-  }
-}
-function onChapterDragStart(e, idx, bookId = null) {
-  // 只有当前书的章节参与拖拽排序；展开的其他书章节为静态列表。
-  if (bookId && bookId !== selectedBookId.value) return
-  dragIndex.value = idx
-  e.dataTransfer.effectAllowed = 'move'
-}
-function onChapterDragOver(e, idx, bookId = null) {
-  if (bookId && bookId !== selectedBookId.value) return
-  dropTargetIndex.value = idx
-}
-function onChapterDragLeave(_idx) {
-  dropTargetIndex.value = -1
-}
-function onChapterDrop(e, idx, bookId = null) {
-  dropTargetIndex.value = -1
-  if (bookId && bookId !== selectedBookId.value) return
-  if (dragIndex.value < 0 || dragIndex.value === idx) return
-  reorderChapter(dragIndex.value, idx)
-}
-function onChapterDragEnd() {
-  dragIndex.value = -1
-  dropTargetIndex.value = -1
-}
 const writingTypography = useWritingTypographyStore()
 writingTypography.init()
 const editorFont = computed(() => writingTypography.fontFamily)
@@ -3170,7 +2253,6 @@ const {
 const showNameGen = ref(false)
 const showQuickWords = ref(false)
 const quickWordEnabledIds = ref([])
-const dualQuickWordDocument = shallowRef(null)
 // 仅保存于当前页面会话；切回同一本书时保留最近顺序，不污染世界书或 localStorage。
 const quickWordRecentIdsByBook = reactive(new Map())
 const activeQuickWordSelection = computed(() => (
@@ -3277,95 +2359,6 @@ function moreAction(action) {
 function toggleInlineSuggestion() {
   if (!setWritingAgentEnabled(!inlineSuggestionEnabled.value)) authoringTask.notify(tr('自动联想偏好未能保存到本机'))
 }
-// 一律 prevent 默认并使用自研菜单；动作只接真实存在的能力。──
-const shelfContextMenu = ref({ show: false, x: 0, y: 0, kind: '', chapterId: '', index: -1, title: '' })
-function openShelfContextMenu(event, kind, entry = null) {
-  closeShelfContextMenu()
-  shelfContextMenu.value = {
-    show: true,
-    x: event.clientX,
-    y: event.clientY,
-    kind,
-    chapterId: String(entry?.chapter?.id || ''),
-    index: Number(entry?.index ?? -1),
-    title: String(entry?.chapter?.title || '')
-  }
-  nextTick(clampShelfContextMenu)
-}
-function clampShelfContextMenu() {
-  const el = document.querySelector('.shelf-context-menu')
-  if (!el) return
-  const scale = writingUiScale()
-  const rect = el.getBoundingClientRect()
-  const x = Math.max(8, Math.min(shelfContextMenu.value.x, window.innerWidth - rect.width / scale - 8))
-  const y = Math.max(8, Math.min(shelfContextMenu.value.y, window.innerHeight - rect.height / scale - 8))
-  shelfContextMenu.value.x = Math.round(x / scale)
-  shelfContextMenu.value.y = Math.round(y / scale)
-}
-function closeShelfContextMenu() {
-  shelfContextMenu.value.show = false
-}
-function shelfMenuAction(action) {
-  const { chapterId } = shelfContextMenu.value
-  closeShelfContextMenu()
-  action(chapterId)
-}
-function openChapterInDual(chapterId) {
-  const target = chapters.value.find((chapter) => String(chapter?.id) === String(chapterId || ''))
-  if (!target) return false
-  if (!openInspectorTool('dual', { pinned: true })) return false
-  dualTargetChapterId.value = String(target.id)
-  dualTargetExplorationId.value = ''
-  dualTargetOutlineNodeId.value = ''
-  dualTargetWorldbookEntryId.value = ''
-  dualActiveChapterId.value = String(target.id)
-  return true
-}
-function openExplorationInDual(documentId) {
-  const target = wt3ExplorationDocs.value.find((doc) => String(doc?.id) === String(documentId || ''))
-  if (!target) return false
-  if (!openInspectorTool('dual', { pinned: true })) return false
-  dualTargetExplorationId.value = String(target.id)
-  dualTargetChapterId.value = ''
-  dualTargetOutlineNodeId.value = ''
-  dualTargetWorldbookEntryId.value = ''
-  dualActiveChapterId.value = ''
-  return true
-}
-function openOutlineInDual(nodeId) {
-  const target = wt3OutlineNodes.value.find((node) => String(node?.id) === String(nodeId || ''))
-  if (!target) return false
-  if (!openInspectorTool('dual', { pinned: true })) return false
-  dualTargetOutlineNodeId.value = String(target.id)
-  dualTargetChapterId.value = ''
-  dualTargetExplorationId.value = ''
-  dualTargetWorldbookEntryId.value = ''
-  dualActiveChapterId.value = ''
-  return true
-}
-function openOutlineFromDual(nodeId) {
-  inspectorOutlineNodeId.value = ''
-  selectInspectorTool('outline')
-  nextTick(() => { inspectorOutlineNodeId.value = String(nodeId || '') })
-}
-function openWorldbookFromDual(entryId) {
-  // L4：项目上下文出程——同一书绑定的同一条目；无书时保留全局世界书访问。
-  if (openProjectSettingsSurface('entries', { entryId: String(entryId || '') })) return
-  router.push({ name: 'settings-worldbook-advanced', query: { entryId: String(entryId || '') } })
-}
-async function renameChapterFromShelf(chapterId) {
-  if (selectedChapterId.value !== chapterId) selectChapter(chapterId)
-  await nextTick()
-  const input = document.querySelector('.wall__dossier-title')
-  input?.focus()
-  input?.select?.()
-}
-function deleteChapterFromShelf(chapterId) {
-  const chapter = chapters.value.find((item) => String(item.id) === String(chapterId))
-  const label = chapter?.title ? `「${chapter.title}」` : tr('这一章')
-  if (typeof window !== 'undefined' && !window.confirm(tr('确定删除{value0}？其快照与历史会一并删除。', { value0: label }))) return
-  deleteChapter(chapterId)
-}
 const hasSelection = ref(false)
 const selectionToolbarStyle = ref({ top: '100px', left: '100px' })
 const selectionActionsVisible = ref(false)
@@ -3405,7 +2398,7 @@ function writeCurrentWritingRecoveryDraft() {
   // Persistence owns the recovery timer/write path; history only reads and adopts it.
   if (wt3ActiveDoc.value) {
     if (!writingDocument.value) return null
-    const key = authoringDocumentKey({ role: 'exploration', bookId: selectedBookId.value, documentId: wt3ActiveDoc.value.id })
+    const key = explorationKey(selectedBookId.value, wt3ActiveDoc.value.id)
     return authoringHistory.writeRecovery({
       chapterId: key, chapterTitle: wt3ActiveDoc.value.title, label: '未保存草稿', reason: 'crash-recovery',
       document: writingDocument.value, markdown: markdownContent.value, annotations: wt3Annotations.value
@@ -3417,70 +2410,62 @@ function writeCurrentWritingRecoveryDraft() {
     document: writingDocument.value, markdown: markdownContent.value, annotations: chapterAnnotations.value
   })
 }
-// —— 书与世界书绑定（Task 2）——
-// currentBook / selectedBookWorldbookId 必须先于 sceneProjection 声明：
-// watch(sceneProjection) 在 setup 期间就会求值，晚声明会触发 TDZ ReferenceError。
-const currentBook = computed(() => books.value.find((item) => item.id === selectedBookId.value) || null)
 const selectedBookWorldbookId = computed(() => normalizeBookWorldbookBinding(currentBook.value))
 const chapterOutlineItems = ref([])
-// Plan Task 1.3：共享现场投影 —— 左栏现场条与右侧详情（Task 1.4）读取同一份只读投影。
-// 只挑选必要字段，避免 getRuntimeSnapshot 的全量克隆进入每次重算。
-const sceneActiveActorId = ref('')
-const sceneDialogueTargetId = ref('')
-function resolveScenePerson(id) {
-  if (!id) return null
-  const fromCast = (gameStore.sceneThread?.cast || []).find((member) => member?.characterId === id)
-  if (fromCast) return { id, name: fromCast.name || '' }
-  const fromEncountered = (gameStore.encounteredCharacters || []).find((item) => item?.id === id)
-  if (fromEncountered) return { id, name: fromEncountered.name || '' }
-  return { id, name: '' }
-}
-function resolveMainSceneProjection(activeUnitId) {
-  return buildAuthoringSceneProjection({
-    chapter: selectedChapterId.value ? { id: selectedChapterId.value } : null,
-    documentRevision: writingDocument.value?.revision ?? null,
-    projectId: selectedBookId.value || null,
-    runtimeState: {
-      encounteredCharacters: gameStore.encounteredCharacters,
-      plotJournal: gameStore.plotJournal,
-      worldMapState: gameStore.worldMapState,
-      writingTime: gameStore.writingTime,
-      // 复验修复 2：正常投影不携带 Experience sceneThread（会话只参与显式导入）。
-      worldMapStateNote: undefined,
-      emergenceCandidates: gameStore.emergenceCandidates,
-      dialogueMode: gameStore.dialogueMode,
-      dialogueCharacter: gameStore.dialogueCharacter,
-      activeActor: resolveScenePerson(sceneActiveActorId.value),
-      dialogueTarget: resolveScenePerson(sceneDialogueTargetId.value)
-    },
-    // v2 输入（Task 5）：提供锚点数据时现场以锚点 + 绑定世界书 + 真实观察器为唯一依据。
-    document: writingDocument.value,
-    activeUnitId,
-    // 单元顺序是“沿用前文锚点”继承解析的输入；缺了它投影只能在当前单元
-    // 找锚点，落笔处之后/之前的场景会整体退化为待设置。
-    unitOrder: documentUnitOrder(),
-    expectedWorldbookId: selectedBookWorldbookId.value,
-    worldbook: boundWorldbook.value || null,
-    sceneAnchors: sceneAnchors.value,
-    acceptedObservations: authoringObservations.value,
-    outlineItems: chapterOutlineItems.value
-  })
-}
-const sceneProjection = computed(() => resolveMainSceneProjection(wt3ActiveDoc.value ? null : activeWritingUnitId.value))
-const authoringSceneClues = computed(() => wt3ActiveDoc.value ? null : deriveAuthoringSceneClues(authoringPosition.value, boundWorldbook.value, sceneProjection.value))
-const sceneOverviewPresentNames = computed(() => (
-  (sceneProjection.value.presentCharacters || []).map((person) => person.name).filter(Boolean).join('、')
-))
-const livingStoryProjection = computed(() => buildAuthoringLivingStoryProjection({
-  projectId: selectedBookId.value,
-  chapterId: selectedChapterId.value,
-  document: writingDocument.value,
-  positionIndex: buildInterventionPositionIndex(),
-  sceneAnchors: sceneAnchors.value,
-  worldbook: boundWorldbook.value,
-  outlineNodes: wt3OutlineNodes.value,
-  outlineEdges: wt3OutlineEdges.value
+
+const bookWorldbookStatus = computed(() => resolveBookWorldbookStatus({
+  book: currentBook.value,
+  worldbooks: worldStore.worldbooksIndex
 }))
+const isEmptyChapter = computed(() => !String(markdownContent.value || '').trim())
+const chapterShelfRef = ref(null)
+const scenes = useAuthoringObserverAndScene({
+  panes, explorations, router, writingDocument, gameStore, openProjectSettingsSurface,
+  selectedBookId, chapters, selectedChapterId, boundWorldbook, sceneAnchors,
+  lastSceneAnchorUndoReceipt, notebookEditorRef, writingMainRef, writingInspectorRef,
+  notebookSelection, inspectorWorldbookEntryId, authoringPosition, activeWritingUnitId,
+  sceneDetailNotice, captureAnnotationLaneScroll, restoreAnnotationLaneScroll,
+  selectedBookWorldbookId, chapterOutlineItems, currentChapterDocumentText,
+  currentDocumentRevision, bookWorldbookStatus, isEmptyChapter, chapterShelfRef,
+  readLiveWritingSelectionSnapshot, saveCurrentChapter, openWorldbookMentionDetail,
+  getIntervention: () => intervention,
+  openMemoryReview: () => { memoryReviewOpen.value = true },
+  openWorkspaceRoute: route => workspaceNavigationController.openWorkspaceRoute(route),
+  cancelCopilot: () => writingAgentHost.cancelForToolTakeover(),
+  readSelectionScrollTop: () => notebookSelectionScrollTop,
+  activeDocumentSaveScopeKey: () => activeDocumentSaveScopeKey(),
+  syncChapterOutlineToCurrentChapter: () => syncChapterOutlineToCurrentChapter()
+})
+const {
+  sceneActiveActorId, sceneDialogueTargetId, sceneProjection, authoringSceneClues,
+  sceneOverviewPresentNames, livingStoryProjection, resolveDualSceneProjection,
+  handleSceneAdvanceWith, sceneDetailModel, locateLivingStoryBeat, openLivingStorySource,
+  interveneFromLivingStory, openSceneDetail, closeSceneDetail, curationCharacterCandidates,
+  curationLocationCandidates, curationCalendars, curationMissingCharacterIds,
+  curationMissingLocationId, discardSceneCurationDraft, handleCurationDraftUpdate,
+  handleCurationRestoreInheritance, handleCurationSearch, handleCurationUndo,
+  sceneCurationBaseline, sceneCurationBusy, sceneCurationCanRestoreInheritance,
+  sceneCurationCanUndo, sceneCurationDraft, sceneCurationError, sceneCurationPreviewOpen,
+  sceneCurationTarget, activeSceneLaboratoryIntent, rehearsal, rehearsalMemoryWorkflow,
+  sceneLaboratory, sceneLaboratoryAppendRequirement, sceneLaboratoryDirections,
+  sceneLaboratoryPressure, selectSceneLaboratoryDirection, confirmSceneLaboratoryDirection,
+  retrySceneLaboratoryDirections, scrollRehearsalBackToManuscript, locateRehearsalOrigin,
+  openRehearsalIf, revealRehearsalDraft, rehearsalPreparing, rehearsalDrafting,
+  rehearsalNotice, rehearsalOriginTitle, rehearsalDraftState, cancelRehearsalWorkflow,
+  selectRehearsalTask, startRehearsal, writeRehearsalDraft, sceneRecognitionSuggestions,
+  sceneRecognitionPending, scanCurrentSceneMentions, prepareRehearsalSceneReview,
+  acceptSceneRecognitionSuggestion, saveSceneRecognitionReview, cancelSceneRecognitionReview,
+  skipSceneRecognition, ifEntryOpen, ifEntryActor, openIfEntry, openSceneLaboratoryEvidence,
+  openOrdinaryTurnFromSceneLaboratory, supplementSceneFromSceneLaboratory,
+  handleSceneEditRequest, handleDetailSetActor, handleSceneRunIntent, handleDetailAdvanceWith,
+  handleDetailAddToOutline, handleDetailConfirmEmergence, handleDetailDismissEmergence,
+  handleDetailOpenEmergenceSource, handleDetailOpenFull, handleDetailOpenMap,
+  authoringObserverWarning, refreshAuthoringObserverState, authoringVisibleExceptions,
+  resolveAuthoringException, commitDirectAuthoringObservation, collectChangedWritingNodes,
+  collectInvalidatedWritingUnits, rememberPendingObserverNodes, dispatchChapterBoundary,
+  buildCurrentChapterObserverBoundary
+} = scenes
+
 const knowledgeAssistantRevisionSignal = computed(() => [
   selectedBookId.value,
   selectedChapterId.value,
@@ -3527,17 +2512,18 @@ function resolveKnowledgeAssistantLiveSource({ phase = 'prepare' } = {}) {
   }
   return phase === 'prepare' ? cloneAuthoringRunValue(invocation.liveSource) : null
 }
-const knowledgeAssistantSceneProjection = computed(() => (
-  knowledgeAssistantInvocation.value?.sceneProjection || sceneProjection.value
-))
+const knowledgeAssistantSceneProjection = computed(() => knowledgeAssistantInvocation.value?.sceneProjection || sceneProjection.value)
 const knowledgeAssistant = useAuthoringKnowledgeAssistant({
   projectId: selectedBookId,
-  desktopContext: () => {
+  desktopContext: question => {
     if (wt3ActiveDoc.value || !selectedChapterId.value) return null
     if (pendingGhostAdoption.value || blockPreview.value || dualPaneRef.value?.prepareClose?.() === false || !persistPendingDocument(saveBooks)) throw new Error('请先保存当前章节，再向助手提问。')
-    return { bookId: String(selectedBookId.value), chapterId: String(selectedChapterId.value),
-      writingDirection: readChapterWritingDirection(selectedBookId.value, boundWorldbook.value, selectedChapterId.value, markdownContent.value, getWritingSelectionSnapshot().end),
-      settings: writingWorldbookSettings(boundWorldbook.value?.entries).map(({ name, content }) => ({ name, content })) }
+    const target = { bookId: String(selectedBookId.value), chapterId: String(selectedChapterId.value), cursor: getWritingSelectionSnapshot().end }
+    if (currentBook.value?.storage === 'data-kernel') return target
+    return { ...target,
+      writingDirection: readChapterWritingDirection(selectedBookId.value, boundWorldbook.value, selectedChapterId.value, markdownContent.value, target.cursor, question),
+      settings: [...writingWorldbookSettings(boundWorldbook.value?.entries).map(({ id, name, aliases, content }) => ({ id: String(id), kind: 'worldbook', name, aliases, content })),
+        ...(currentBook.value?.outlineNodes || []).map(node => ({ id: String(node.id), kind: 'outline', name: node.title, content: node.intent || '' }))] }
   },
   onReviewProposal: locateAssistantProposal,
   agentEngine: createAuthoringStoryAgent({ projectId: selectedBookId, readWorldbookSnapshot, getBook: () => readBookWritingDirection(currentBook.value),
@@ -3638,90 +2624,9 @@ const assistantWorkspace = useAuthoringAssistantWorkspace({
   captureScroll: captureWritingScrollState, restoreScroll: restoreWritingScrollState,
   focusEditor: () => nextTick(() => notebookEditorRef.value?.focus?.({ scrollIntoView: false })),
   focusAssistantDraft: () => assistantRailRef.value?.focusDraft(), notify: message => authoringTask.notify(tr(message)),
-  openEvidence: openAuthoringKnowledgeEvidence, createBook: createNewBook,
+  openEvidence: evidence => openAuthoringKnowledgeEvidence(evidence), createBook: createNewBook,
   openSources: () => openProjectSettingsSurface('sources'), openSettings: () => openProjectSettingsSurface('settings'), openSurface: surface => openProjectSettingsSurface(surface), getReviewWorkflow: () => reviewWorkflow, openIllustrator
 })
-function resolveDualSceneProjection({ kind = '', sourceId = '', document = null, activeUnitId = null, documentRevision = null } = {}) {
-  if (!document || !Array.isArray(document.content)) return null
-  const chapter = kind === 'chapter'
-    ? chapters.value.find((item) => String(item?.id || '') === String(sourceId || '')) || null
-    : null
-  if (kind === 'chapter' && !chapter) return null
-  if (kind !== 'chapter' && kind !== 'exploration') return null
-  const chapterId = String(chapter?.id || '')
-  const acceptedObservations = chapterId
-    ? (gameStore.getAuthoringDerivedState?.() || [])
-      .filter((observation) => (
-        String(observation?.projectId || '') === String(selectedBookId.value || '')
-        && String(observation?.chapterId || '') === chapterId
-      ))
-      .map((observation) => ({
-        id: String(observation?.id || ''),
-        kind: String(observation?.kind || ''),
-        text: String(observation?.text || observation?.summary || ''),
-        subjectId: String(observation?.subjectId || resolveObserverCharacterId(observation?.subject) || ''),
-        objectId: String(observation?.objectId || resolveObserverCharacterId(observation?.object) || ''),
-        relation: String(observation?.relation || ''),
-        unitId: String(observation?.unitId || ''),
-        unitRevision: Number(observation?.unitRevision || 0),
-        documentRevision: String(observation?.documentRevision || ''),
-        sourceRefs: Array.isArray(observation?.sourceRefs) ? observation.sourceRefs : [],
-        status: String(observation?.status || 'applied')
-      }))
-    : []
-  return buildAuthoringSceneProjection({
-    chapter: chapter ? { id: chapterId } : null,
-    documentRevision,
-    projectId: selectedBookId.value || null,
-    runtimeState: {
-      encounteredCharacters: gameStore.encounteredCharacters,
-      plotJournal: gameStore.plotJournal,
-      worldMapState: gameStore.worldMapState,
-      writingTime: gameStore.writingTime,
-      worldMapStateNote: undefined,
-      emergenceCandidates: gameStore.emergenceCandidates,
-      dialogueMode: false,
-      dialogueCharacter: null,
-      activeActor: null,
-      dialogueTarget: null
-    },
-    document,
-    activeUnitId,
-    expectedWorldbookId: selectedBookWorldbookId.value,
-    worldbook: boundWorldbook.value || null,
-    sceneAnchors: chapter ? normalizeSceneAnchors(chapter.sceneAnchors) : [],
-    acceptedObservations,
-    outlineItems: chapter ? normalizeChapterOutlineItems(chapter.outlineItems) : []
-  })
-}
-watch([selectedChapterId, selectedBookId], () => {
-  sceneActiveActorId.value = ''
-  sceneDialogueTargetId.value = ''
-})
-// 选择对象失效时安静清空，不保留幽灵选择。
-watch(sceneProjection, (projection) => {
-  const knownIds = new Set([
-    projection.viewpointCharacter?.id,
-    projection.activeActor?.id,
-    projection.dialogueTarget?.id,
-    ...(projection.presentCharacters || []).map((person) => person.id),
-    ...(gameStore.encounteredCharacters || []).map((item) => item?.id)
-  ].filter(Boolean))
-  if (sceneActiveActorId.value && !knownIds.has(sceneActiveActorId.value)) sceneActiveActorId.value = ''
-  if (sceneDialogueTargetId.value && !knownIds.has(sceneDialogueTargetId.value)) sceneDialogueTargetId.value = ''
-})
-function handleSceneAdvanceWith(eventId) {
-  // F1-3：左栏“推演本场”和未决事件推进都先进入同一个场景实验室。
-  // 它只冻结上下文并规划方向；F1-4 前不会生成或写入正文。
-  const event = (sceneProjection.value.unresolvedEvents || []).find((item) => item.id === eventId)
-  if (authoringTaskBusy.value) return
-  const instruction = event
-    ? tr('以此事件推进：{value0}', { value0: event.label })
-    : tr('结合当前场的人物、地点、时间与正文进度，推演本场自然发生的下一步。')
-  void openSceneLaboratory({ target: notebookSelection.value, instruction })
-}
-// —— 右侧临时详情（Task 1.4）：数据从同一 projection + worldbook 运行时读取。 ——
-const sceneDetailModel = computed(() => resolveSceneDetailModel(inspectorDetailState.value))
 const reviewWorkflow = useAuthoringReviewWorkflow({
   rewrite: {
     candidates: rewriteCandidates, lockedSegments: rewriteLockedSegments, loading: rewriteLoading, error: rewriteError, cancel: cancelRewriteGeneration,
@@ -3743,9 +2648,7 @@ const reviewWorkflow = useAuthoringReviewWorkflow({
   },
   currentTitle: () => currentChapterTitle.value || '',
   captureSource: () => captureActiveReviewSource(),
-  captureLiveSource: (invocation) => invocation.pane === 'dual'
-    ? dualPaneRef.value?.captureReviewSource?.()
-    : captureMainDocumentSource(),
+  captureLiveSource: invocation => captureActiveReviewSource(invocation.pane),
   sceneProjection: () => sceneProjection.value || null,
   worldbookEntries: () => boundWorldbook.value?.entries || [],
   historyLocked: () => historyInteractionLocked.value,
@@ -3828,784 +2731,6 @@ const {
   ignore: ignoreReviewFinding,
   undo: undoReviewApplication
 } = reviewWorkflow
-const sceneLocationBridge = computed(() => buildAuthoringSceneLocationProjection({
-  projectId: selectedBookId.value,
-  chapterId: selectedChapterId.value,
-  writingUnitId: activeWritingUnitId.value,
-  worldbook: boundWorldbook.value,
-  location: sceneProjection.value?.location
-}))
-function scenePersonRoles(personId) {
-  const projection = sceneProjection.value
-  const roles = []
-  if (!personId) return roles
-  if (projection.viewpointCharacter?.id === personId) roles.push('视角')
-  if (projection.activeActor?.id === personId) roles.push('行动者')
-  if (projection.dialogueTarget?.id === personId) roles.push('对象')
-  if ((projection.presentCharacters || []).some((item) => item.id === personId)) roles.push('在场')
-  return roles
-}
-function resolveSceneDetailModel(detail) {
-  if (!detail?.kind || !detail.id) return null
-  const projection = sceneProjection.value
-  if (detail.kind === 'character') {
-    const person = [
-      projection.viewpointCharacter,
-      projection.activeActor,
-      projection.dialogueTarget,
-      ...(projection.presentCharacters || [])
-    ].find((item) => item?.id === detail.id)
-    if (!person) return null
-    // 复验修复 3：v2 投影的人物摘要来自绑定世界书（goal/mood/voiceBasis），
-    // 只有当投影没有世界书证据时才回退到旧 encountered 记录。
-    const fromWorldbook = (person.sourceRefs || []).some((ref) => String(ref).startsWith('worldbook-entry:'))
-    const profile = (gameStore.encounteredCharacters || []).find((item) => item?.id === detail.id)
-    // 复验修复 3：v2 关系是 subjectId/objectId；v1 兼容对象保留姓名匹配。
-    const relations = (projection.activeRelations || [])
-      .filter((rel) => (
-        rel.subjectId === detail.id || rel.objectId === detail.id
-        || rel.subject === person.name || rel.object === person.name
-      ))
-      .slice(0, 3)
-      .map((rel) => rel.label)
-    return {
-      kind: 'character',
-      id: detail.id,
-      name: person.name,
-      sections: [
-        { label: '当前目标', value: (fromWorldbook ? person.goal : '') || (profile?.goal ? String(profile.goal).slice(0, 120) : '') },
-        { label: '当前心境', value: (fromWorldbook && person.mood) ? tr('心境 {value0}', { value0: person.mood }) : (profile?.mood != null ? tr('心境 {value0}', { value0: profile.mood }) : '') },
-        { label: '本场身份', value: scenePersonRoles(detail.id).join(' · ') },
-        { label: '本场关系', value: relations.join('；') },
-        { label: '最近行动', value: person.lastAction || '' },
-        { label: '口吻依据', value: (fromWorldbook ? person.voiceBasis : '') || (profile?.description ? String(profile.description).slice(0, 80) : '') }
-      ]
-    }
-  }
-  if (detail.kind === 'location') {
-    if (!projection.location || projection.location.id !== detail.id) return null
-    const bridge = sceneLocationBridge.value
-    return {
-      kind: 'location',
-      id: detail.id,
-      name: projection.location.name,
-      sections: [
-        { label: '当前地点', value: projection.location.name },
-        { label: '上级区域', value: projection.location.region },
-        { label: '世界书来源', value: bridge.availability === 'ready' ? `${bridge.worldbookName || tr('当前世界书')} · ${bridge.name}` : tr('设定已删除或解绑') },
-        { label: '本场环境事实', value: '' },
-        { label: '当前控制势力', value: '' }
-      ],
-      locationBridge: bridge
-    }
-  }
-  if (detail.kind === 'time') {
-    if (!projection.time || projection.time.id !== detail.id) return null
-    return {
-      kind: 'time',
-      id: detail.id,
-      name: sceneTimeLabel(projection.time, tr('故事序号')),
-      sections: [
-        { label: '当前时间锚点', value: sceneTimeLabel(projection.time, tr('故事序号')) },
-        { label: '与上一节拍的推进量', value: '' },
-        { label: '时间来源', value: '写作时间设定' }
-      ]
-    }
-  }
-  if (detail.kind === 'event') {
-    const event = (projection.unresolvedEvents || []).find((item) => item.id === detail.id)
-    if (!event) return null
-    const candidate = (projection.emergenceCandidates || []).find(
-      (item) => item.summary === event.label || item.title === event.label
-    )
-    return {
-      kind: 'event',
-      id: detail.id,
-      name: event.label,
-      sections: [
-        { label: '未决问题', value: event.label },
-        { label: '已知起因与压力', value: candidate?.summary || candidate?.hook || '' },
-        { label: '相关人物与地点', value: '' },
-        { label: '最近兑现', value: '' }
-      ]
-    }
-  }
-  // spec §8.3：涌现候选审阅详情——内容/来源来自同一共享投影，动作由页面落点。
-  if (detail.kind === 'emergence') {
-    return resolveAuthoringEmergenceDetailModel(projection, detail.id)
-  }
-  return null
-}
-function livingStoryUsesSheet() {
-  return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(max-width: 720px)')?.matches)
-}
-function locateLivingStoryBeat(beat) {
-  const target = beat?.target
-  if (!target || String(target.projectId || '') !== String(selectedBookId.value || '')
-    || String(target.chapterId || '') !== String(selectedChapterId.value || '')) return false
-  const unit = (writingDocument.value?.content || []).find((item) => (
-    String(item?.attrs?.unitId || '') === String(target.unitId || '')
-  ))
-  if (!unit || !(unit.content || []).some((node) => String(node?.attrs?.nodeId || '') === String(target.nodeId || ''))) {
-    authoringTask.notify(tr('这个故事节点已不在当前正文中'))
-    return false
-  }
-  clearInspectorReturnSurface()
-  const focus = () => nextTick(() => {
-    if (target.nodeId) notebookEditorRef.value?.focusNode?.(target.nodeId)
-    else notebookEditorRef.value?.focusWritingUnit?.(target.unitId)
-  })
-  if (livingStoryUsesSheet()) {
-    closeWritingInspector({ restoreSurface: false })
-    nextTick(focus)
-  } else focus()
-  return true
-}
-function openLivingStorySource(source) {
-  const sourceRef = String(source?.sourceRef || '')
-  if (sourceRef.startsWith('worldbook-entry:')) {
-    openWorldbookMentionDetail(sourceRef.slice('worldbook-entry:'.length))
-    return true
-  }
-  if (sourceRef.startsWith('outline-node:')) {
-    const nodeId = sourceRef.slice('outline-node:'.length)
-    if (!wt3OutlineNodes.value.some((node) => String(node?.id || '') === nodeId)) {
-      authoringTask.notify(tr('这条线索已从项目大纲移除'))
-      return false
-    }
-    inspectorOutlineNodeId.value = ''
-    selectInspectorTool('outline')
-    nextTick(() => { inspectorOutlineNodeId.value = nodeId })
-    return true
-  }
-  return false
-}
-function interveneFromLivingStory(beat) {
-  if (!beat?.target) return false
-  clearInspectorReturnSurface()
-  if (livingStoryUsesSheet()) {
-    closeWritingInspector({ restoreSurface: false })
-    nextTick(() => openInterventionComposer(beat.target))
-    return true
-  }
-  return openInterventionComposer(beat.target)
-}
-function openSceneDetail(payload) {
-  if (!payload?.kind || !payload.id) return
-  // 左栏是现场简报，人物/地点/事件点击后都先进入“现场”详情；
-  // 完整人物档案或地点设定由详情页中的显式动作再跳转，避免把现场点击
-  // 误路由成另一个工具的默认页。
-  const enteringDetail = !inspectorDetailState.value
-  if (!openInspectorTool('scene', { detailState: { kind: payload.kind, id: payload.id } })) return
-  if (enteringDetail) {
-    captureAnnotationLaneScroll()
-  }
-  sceneDetailNotice.value = ''
-  inspectorReturnFocusRef.value = `${payload.kind}:${payload.id}`
-}
-async function closeSceneDetail() {
-  const returnRef = inspectorReturnFocusRef.value
-  const closingSceneEditor = inspectorDetailState.value?.kind === 'scene-edit'
-  inspectorDetailState.value = null
-  sceneDetailNotice.value = ''
-  if (closingSceneEditor) {
-    discardSceneCurationDraft()
-  }
-  await restoreAnnotationLaneScroll()
-  // 恢复批注滚动位置，并把焦点还给左栏来源条目。
-  if (returnRef && chapterShelfRef.value) {
-    chapterShelfRef.value.querySelector(`[data-scene-rail-item="${CSS.escape(returnRef)}"]`)?.focus?.()
-  }
-}
-// 详情对象失效（被删除/来源消失）时安全返回默认批注并提示一次。
-watch([inspectorDetailState, sceneProjection], () => {
-  if (!inspectorDetailState.value) return
-  // 现场调整是受控草稿路由：失效由草稿 watch 负责，不在这里清。
-  if (inspectorDetailState.value.kind === 'scene-edit') return
-  if (resolveSceneDetailModel(inspectorDetailState.value)) return
-  void closeSceneDetail().then(() => {
-    sceneDetailNotice.value = tr('详情对象已失效，已返回当前场。')
-  })
-})
-// —— 现场调整（worldbook scene closure Task 10）——
-// 草稿只存在于内存；保存走 commitSceneAnchorDraft 的原子事务（revision 守卫 +
-// 单次章节持久化）；取消零写入；撤销先做锚点指纹校验。
-const {
-  prepareSceneCurationDraft,
-  curationCharacterCandidates,
-  curationLocationCandidates, curationCalendars,
-  curationMissingCharacterIds,
-  curationMissingLocationId,
-  discardSceneCurationDraft,
-  handleCurationCancel,
-  handleCurationDraftUpdate,
-  handleCurationRestoreInheritance,
-  handleCurationSave,
-  handleCurationSearch,
-  handleCurationUndo,
-  sceneCurationBaseline,
-  sceneCurationBusy,
-  sceneCurationCanRestoreInheritance,
-  sceneCurationCanUndo,
-  sceneCurationDraft,
-  sceneCurationError,
-  sceneCurationHasUnsavedChanges,
-  sceneCurationPreviewOpen,
-  sceneCurationTarget
-} = useAuthoringSceneWorkflow({
-  activeWritingUnitId,
-  boundWorldbook,
-  getBookWorldbookStatus: () => bookWorldbookStatus.value,
-  inspectorDetailState,
-  lastSceneAnchorUndoReceipt,
-  sceneAnchors,
-  selectedBookId,
-  selectedBookWorldbookId,
-  selectedChapterId,
-  getDocumentRevision: () => currentDocumentRevision(),
-  persistChapter: () => saveCurrentChapter(),
-  closeSceneDetail: () => closeSceneDetail(),
-  reopenSceneCuration: () => handleSceneEditRequest(),
-  getSceneAnchorStatus: () => sceneProjection.value?.anchorStatus,
-  setSceneDetailNotice: (message) => { sceneDetailNotice.value = message },
-  notify: (message) => authoringTask.notify(message),
-  onScopeInvalidated: () => authoringTask.notify(tr('当前场作用域已变化，请在新的落笔处重新打开'))
-})
-const authoringSceneRunIntents = shallowRef([])
-const activeSceneLaboratoryIntent = computed(() => authoringSceneRunIntents.value[0] || null)
-const rehearsal = useAuthoringRehearsal({
-  getSettings: getResolvedApiSettings,
-  validate: async (run) => {
-    const live = await getAuthoringRunSessionAdapter().collectLiveDependencies(run.runSession)
-    return reconcileManifestDependencies(run.runSession.manifest, live).length === 0
-  }
-})
-const rehearsalMemoryWorkflow = useAuthoringRehearsalMemoryWorkflow({
-  queue: queueMemoryCandidate,
-  openReview: () => { memoryReviewOpen.value = true }
-})
-const sceneLaboratoryWorkflow = useAuthoringSceneLaboratoryWorkflow({
-  boundWorldbook,
-  rehearsal,
-  notifyPendingDraft: () => { rehearsalNotice.value = tr('请先处理正文中已有的试稿，再开始新的试演。') },
-  isBusy: () => Boolean(authoringTaskBusy.value || rehearsal.busy.value || ifBusy.value),
-  hasPendingDrafts: () => Boolean(blockPreview.value || Object.values(ifBranchDrafts.value).some(Boolean)),
-  resolveTarget: (target) => resolveBlockComposerTarget(target),
-  getDefaultTarget: () => notebookSelection.value,
-  isEmptyDocument: () => isEmptyChapter.value,
-  prepareSurface: () => {
-    if (characterIfActive.value) characterIfWorkflow.reset()
-    ifEntryOpen.value = false
-    if (!openInspectorTool('rehearsal')) return false
-    if (interventionComposer.open) closeInterventionComposer({ restoreSelection: false })
-    if (blockComposer.open) abandonBlockComposer({ restoreSelection: false })
-    writingAgentHost.cancelForToolTakeover()
-  },
-  restoreScroll: (scrollTop) => nextTick(() => requestAnimationFrame(() => requestAnimationFrame(() => {
-    const dossier = document.querySelector('.wall__dossier-scroll')
-    if (dossier && Number.isFinite(scrollTop)) dossier.scrollTop = scrollTop
-  }))),
-  getRunner: () => getAuthoringSceneLaboratoryRunner(),
-  collectLiveDependencies: (session) => getAuthoringRunSessionAdapter().collectLiveDependencies(session),
-  createDraft: ({ target, validation, instruction }) => {
-    const submittedVersion = beginBlockRequest()
-    blockComposer.open = true
-    blockComposer.target = target
-    blockComposer.failure = null
-    blockComposer.staleResult = null
-    return runAuthoringTurn({
-      operation: 'next-passage',
-      kind: 'action',
-      instruction: instruction || '',
-      sourceRefs: [...new Set([...composerSourceRefs.value, ...validation.selection.evidenceRefs])],
-      invocationTarget: target,
-      selectedDirection: validation.selection,
-      authoringRunSession: validation.runSession
-    }, submittedVersion).then((outcome) => {
-      if (!outcome?.preview) {
-        blockComposer.open = false
-        blockComposer.target = null
-      }
-      return outcome
-    }).catch((error) => ({ ok: false, reason: error?.code || 'provider-failed' }))
-  },
-  onRunReady: () => {
-    rehearsalOriginTitle.value = chapters.value.find(chapter => chapter.id === selectedChapterId.value)?.title || '当前段落'
-    openInspectorTool('rehearsal')
-  },
-  resetCharacterIf: () => {
-    ifEntryOpen.value = false
-    ifEntryActor.value = ''
-    characterIfWorkflow.reset()
-  },
-  clearSceneIntents: () => clearAuthoringSceneRunIntents(),
-  restoreSelection: (bookmark) => nextTick(() => restoreBlockSelection(bookmark))
-})
-const {
-  laboratory: sceneLaboratory,
-  appendRequirement: sceneLaboratoryAppendRequirement,
-  directions: sceneLaboratoryDirections,
-  pressure: sceneLaboratoryPressure,
-  open: openSceneLaboratory,
-  close: closeSceneLaboratory,
-  selectDirection: selectSceneLaboratoryDirection,
-  confirmDirection: confirmSceneLaboratoryDirection,
-  retryDirections: retrySceneLaboratoryDirections
-} = sceneLaboratoryWorkflow
-function scrollRehearsalBackToManuscript() {
-  const scroller = writingMainRef.value
-  if (scroller?.scrollTo) scroller.scrollTo({ top: 0 })
-  else if (scroller) scroller.scrollTop = 0
-  const dossier = document.querySelector('.wall__dossier')
-  if (dossier) dossier.scrollIntoView({ block: 'start' })
-}
-function locateRehearsalOrigin() {
-  const target = rehearsal.run.value?.target
-  if (target) restoreBlockSelection(target.selectionBookmark || target)
-  closeRehearsalOverlay()
-}
-function openRehearsalIf() {
-  if (!rehearsal.run.value) return
-  sceneLaboratory.run = rehearsal.run.value; sceneLaboratory.target = rehearsal.run.value.target
-  sceneLaboratory.open = true; sceneLaboratory.phase = 'ready'; ifEntryOpen.value = true
-}
-function revealRehearsalDraft() {
-  closeRehearsalOverlay()
-  const candidate = blockPreview.value
-  nextTick(() => requestAnimationFrame(() => requestAnimationFrame(() => {
-    if (candidate && candidate === blockPreview.value) document.querySelector('[data-test="block-draft"]')?.scrollIntoView({ block: 'start' })
-  })))
-}
-const {
-  preparing: rehearsalPreparing,
-  drafting: rehearsalDrafting,
-  notice: rehearsalNotice,
-  originTitle: rehearsalOriginTitle,
-  draftSource: rehearsalDraftSource,
-  draftState: rehearsalDraftState,
-  reset: resetRehearsalWorkflow,
-  cancel: cancelRehearsalWorkflow,
-  selectTask: selectRehearsalTask,
-  start: startRehearsal,
-  writeDraft: writeRehearsalDraft
-} = useAuthoringRehearsalWorkflow({
-  rehearsal,
-  getDraftPreview: () => blockPreview.value,
-  hasAlternativeDraft: () => Object.values(ifBranchDrafts.value).some(Boolean),
-  isAuthoringTaskBusy: () => authoringTaskBusy.value,
-  confirmRestart: () => window.confirm(tr('重新确定起点会清除本次试演。继续吗？')),
-  prepareStart: (options) => prepareRehearsalSceneReview(options),
-  cancelPreparation: () => { sceneLaboratoryWorkflow.stopPreparing(); if (sceneRecognitionPending.value) cancelSceneRecognitionReview(); else resetSceneRecognition() },
-  cancelGeneration: () => { if (authoringTaskBusy.value) cancelAuthoringTask() },
-  openProse: () => { sceneLaboratory.open = false; ifEntryOpen.value = false; if (blockComposer.target) blockComposer.open = true; else openBlockComposer() },
-  openExploration: () => { blockComposer.open = false; sceneLaboratory.open = Boolean(rehearsal.run.value) },
-  readStartFailure: () => sceneLaboratory.notice,
-  closeComparison: () => {
-    if (characterIfActive.value) closeSceneLaboratory({ restoreSelection: false, clearIntents: false })
-  },
-  closeComparisonEntry: () => { ifEntryOpen.value = false },
-  getDocumentScopeKey: () => activeDocumentSaveScopeKey(),
-  prepareDraftTarget: (target) => { blockComposer.open = true; blockComposer.target = target },
-  generateDraft: ({ run, instruction }) => {
-    const version = beginBlockRequest()
-    return runAuthoringTurn({ operation: 'next-passage', kind: 'action', instruction,
-      invocationTarget: run.target, authoringRunSession: run.runSession }, version)
-  },
-  readDraftFailure: () => blockComposer.failure?.message,
-  dismissDraft: () => dismissBlockPreview(),
-  revealDraft: () => revealRehearsalDraft()
-})
-const {
-  sceneRecognitionSuggestions,
-  sceneRecognitionPending,
-  scanCurrentSceneMentions,
-  prepareRehearsalSceneReview,
-  acceptSceneRecognitionSuggestion,
-  saveSceneRecognitionReview,
-  cancelSceneRecognitionReview,
-  skipSceneRecognition,
-  resetSceneRecognition
-} = useAuthoringSceneRecognition({
-  selectedBookId, selectedChapterId, activeWritingUnitId, selectedBookWorldbookId,
-  boundWorldbook, notebookSelection, writingDocument, sceneProjection,
-  sceneCurationPreviewOpen, sceneCurationDraft, sceneCurationHasUnsavedChanges,
-  getDocumentRevision: () => currentDocumentRevision(),
-  getDocumentScopeKey: () => activeDocumentSaveScopeKey(),
-  getBookWorldbookStatus: () => bookWorldbookStatus.value,
-  readLiveSelection: readLiveWritingSelectionSnapshot,
-  getLivePosition: () => authoringPosition.value,
-  resolveSceneProjection: resolveMainSceneProjection,
-  resolveTarget: (target) => resolveBlockComposerTarget(target),
-  handleSceneEditRequest, handleCurationDraftUpdate, handleCurationSave, handleCurationCancel,
-  openSceneLaboratory, startRehearsal
-})
-watch([selectedBookId, selectedChapterId, wt3ActiveDocId], () => {
-  resetRehearsalWorkflow()
-  rehearsalMemoryWorkflow.reset()
-})
-onBeforeUnmount(() => rehearsal.clear())
-const ifEntryOpen = ref(false)
-const ifEntryActor = ref('')
-async function openIfEntry(candidate = null) {
-  const name = candidate?.name || sceneProjection.value.presentCharacters?.[0]?.name || ''
-  await closeSceneDetail()
-  await openSceneLaboratory()
-  ifEntryOpen.value = true
-  ifEntryActor.value = name
-}
-const notesExtractionSource = shallowRef(null)
-function openNotesExtraction(doc) {
-  const id = typeof doc === 'string' ? doc : doc?.id
-  if (id === wt3ActiveDocId.value && !wt3PersistActiveDoc()?.ok) return
-  notesExtractionSource.value = getExplorationDocument(selectedBookId.value, id)
-}
-watch(selectedBookId, () => { notesExtractionSource.value = null })
-function closeRehearsalOverlay() {
-  if (writingInspectorRef.value && getComputedStyle(writingInspectorRef.value).position === 'absolute') closeWritingInspector()
-}
-function openSceneLaboratoryEvidence(evidence = {}) {
-  if (!['character', 'location'].includes(evidence.kind) || !evidence.entityId) return
-  openSceneDetail({ kind: evidence.kind, id: evidence.entityId })
-}
-function openOrdinaryTurnFromSceneLaboratory() {
-  const target = sceneLaboratory.target
-  const preserveSceneIntents = authoringSceneRunIntents.value.length > 0
-  closeSceneLaboratory({ restoreSelection: false, clearIntents: !preserveSceneIntents })
-  blockComposer.initialInstruction = '结合当前场与正文进度，推演自然发生的下一步。'
-  openBlockComposer(target, { preserveInstruction: true, preserveSceneIntents })
-}
-function supplementSceneFromSceneLaboratory() {
-  closeSceneLaboratory({ restoreSelection: true })
-  nextTick(() => handleSceneEditRequest())
-}
-function clearAuthoringSceneRunIntents() {
-  authoringSceneRunIntents.value = []
-}
-function handleSceneEditRequest(options = {}) {
-  const unitId = sceneProjection.value.activeUnitId
-  if (!unitId) { authoringTask.notify(tr('先把光标放在要调整的正文里')); return false }
-  if (!sceneLaboratory.open) {
-    sceneLaboratory.returnScrollTop = notebookSelectionScrollTop
-  }
-  if (!openInspectorTool('scene')) return false
-  prepareSceneCurationDraft({ unitOrder: documentUnitOrder(), projection: sceneProjection.value || {} })
-  if (options?.scan !== false) scanCurrentSceneMentions()
-  if (!inspectorDetailState.value) {
-    captureAnnotationLaneScroll()
-  }
-  inspectorReturnFocusRef.value = 'scene-edit'
-  inspectorTab.value = 'detail'
-  inspectorDetailState.value = { kind: 'scene-edit', id: unitId }
-  const focusSelector = {
-    time: '[data-test="curation-time-label"]',
-    location: '[data-test="curation-location-query"]',
-    people: '[data-test="curation-people-query"]'
-  }[options?.axis]
-  if (focusSelector) nextTick(() => document.querySelector(focusSelector)?.focus())
-  return true
-}
-// 已准备的推演意图只随文档切换重置，运行时仍用提交时的目标。
-watch([selectedBookId, selectedChapterId, wt3ActiveDocId, selectedBookWorldbookId], () => {
-  if (authoringSceneRunIntents.value.length) clearAuthoringSceneRunIntents()
-  if (sceneLaboratory.open) closeSceneLaboratory({ restoreSelection: false })
-  resetSceneRecognition()
-})
-function handleDetailSetActor(id) {
-  sceneActiveActorId.value = id
-  sceneDialogueTargetId.value = ''
-  closeSceneDetail().then(() => {
-    blockComposer.initialInstruction = '从这个人物此刻的目标、感受与关系出发，推演下一段。'
-    if (!openBlockComposer(notebookSelection.value, { preserveInstruction: true })) return
-    nextTick(() => document.querySelector('[data-test="block-composer"] textarea')?.focus())
-  })
-}
-// C1-2：下一段安排 / 带入本次都先冻结为 run-only scene intent。
-// 这里不保存 scene anchor；下一段意图只有在 Ghost 采纳事务中才兑现。
-async function handleSceneRunIntent(payload = {}) {
-  const draft = sceneCurationDraft.value
-  if (!draft) return false
-  if (sceneCurationHasUnsavedChanges.value) {
-    sceneCurationError.value = {
-      phase: 'unsaved-current-scene',
-      message: tr('当前场还有未保存的纠正；请先保存当前场或取消改动，再选择临时推演意图。')
-    }
-    return false
-  }
-  const entityKind = payload.entityKind === 'location' ? 'location' : 'character'
-  const entityId = String(payload.entityId || '')
-  const entry = (boundWorldbook.value?.entries || []).find((candidate) => (
-    String(candidate?.id || '') === entityId && String(candidate?.type || '') === entityKind
-  ))
-  const target = resolveBlockComposerTarget({
-    unitId: draft.unitId,
-    selectionBookmark: notebookEditorRef.value?.captureSelectionBookmark?.() || null
-  })
-  const intent = createAuthoringSceneRunIntent({
-    mode: payload.mode,
-    entityKind,
-    entry,
-    target,
-    worldbookId: selectedBookWorldbookId.value,
-    presentCharacterIds: (sceneProjection.value.presentCharacters || []).map((character) => character.id)
-  })
-  if (!intent) {
-    sceneCurationError.value = { phase: 'invalid-run-intent', message: tr('这条设定已变化，请重新选择。') }
-    return false
-  }
-  authoringSceneRunIntents.value = [intent]
-  sceneActiveActorId.value = ''
-  sceneDialogueTargetId.value = ''
-  blockComposer.initialInstruction = intent.content
-  await closeSceneDetail()
-  // The laboratory owns this central interaction. Keeping the inspector open
-  // would shrink the dossier at desktop widths and cover it on compact screens.
-  inspectorOpen.value = false
-  sceneLaboratory.returnScrollTop = notebookSelectionScrollTop
-  const opened = await openSceneLaboratory({ target, instruction: intent.content })
-  if (!opened) {
-    // A failed planner still owns the frozen intent and can retry in place.
-    if (!sceneLaboratory.open) clearAuthoringSceneRunIntents()
-    return false
-  }
-  return true
-}
-function handleDetailAdvanceWith(eventId) {
-  handleSceneAdvanceWith(eventId)
-}
-function handleDetailAddToOutline(id) {
-  // 详情动作按对象类型分派：涌现候选走候选纲要路径，未决事件走事件路径。
-  if (inspectorDetailState.value?.kind === 'emergence') {
-    handleDetailEmergenceOutline(id)
-    return
-  }
-  const event = (sceneProjection.value.unresolvedEvents || []).find((item) => item.id === id)
-  if (!event || !selectedChapterId.value) return
-  chapterOutlineItems.value = [...chapterOutlineItems.value, createChapterOutlineItem({
-    title: event.label.slice(0, 24),
-    content: event.label,
-    sourceRefs: event.sourceRefs,
-    source: {
-      type: 'unresolved-event',
-      assetId: '',
-      assetKind: '',
-      projectId: selectedBookId.value || null,
-      sourceType: 'scene-rail',
-      sourceId: id,
-      messageIds: []
-    }
-  })]
-  syncChapterOutlineToCurrentChapter()
-  sceneDetailNotice.value = tr('已加入章节纲要。')
-}
-// —— 涌现候选审阅闭环（plan Phase 3 任务 5 / spec §8.3）——
-function currentEmergenceCandidate(id) {
-  return (sceneProjection.value.emergenceCandidates || []).find((item) => item?.id === id) || null
-}
-// 确认：只走派生状态路径（runtime event + 移出待审），不自动成为 locked 事实。
-function handleDetailConfirmEmergence(id) {
-  const candidate = currentEmergenceCandidate(id)
-  if (!candidate) return
-  const result = gameStore.acknowledgeEmergenceCandidate(id)
-  if (!result?.ok) return
-  void closeSceneDetail().then(() => {
-    sceneDetailNotice.value = tr('已确认候选，可在纲要与正文中显式使用。')
-  })
-}
-// 忽略：走既有 dismissal 路径（dismissedIds 防止重复涌现）。
-function handleDetailDismissEmergence(id) {
-  if (!currentEmergenceCandidate(id)) return
-  gameStore.dismissEmergenceCandidate(id)
-  void closeSceneDetail().then(() => {
-    sceneDetailNotice.value = tr('已忽略该候选。')
-  })
-}
-// 加入纲要：复用章节纲要派生写入路径，不动正文。
-function handleDetailEmergenceOutline(id) {
-  const candidate = currentEmergenceCandidate(id)
-  if (!candidate || !selectedChapterId.value) return
-  chapterOutlineItems.value = [...chapterOutlineItems.value, createChapterOutlineItem({
-    title: String(candidate.title || '').slice(0, 24),
-    content: candidate.summary || candidate.title || '',
-    sourceRefs: [`emergence:${candidate.id}`],
-    source: {
-      type: 'emergence-candidate',
-      assetId: '',
-      assetKind: '',
-      projectId: selectedBookId.value || null,
-      sourceType: 'emergence-review',
-      sourceId: candidate.id,
-      messageIds: []
-    }
-  })]
-  syncChapterOutlineToCurrentChapter()
-  sceneDetailNotice.value = tr('已加入章节纲要。')
-}
-// 打开来源：按 typed 来源映射到对应设置页；不修改任何状态。
-function handleDetailOpenEmergenceSource(id) {
-  const candidate = currentEmergenceCandidate(id)
-  if (!candidate) return
-  const firstRef = (Array.isArray(candidate.sourceRefs) ? candidate.sourceRefs : [])[0]
-  const refType = typeof firstRef === 'object' ? firstRef?.type : String(firstRef || '').split(':')[0]
-  const refId = typeof firstRef === 'object' ? String(firstRef?.id || '') : String(firstRef || '').split(':')[1] || ''
-  if (openProjectSettingsSurface(refType === 'place' ? 'map' : 'settings', refType === 'place' ? { placeId: refId } : {})) return
-  if (refType === 'place') router.push({ name: 'settings-world-map' })
-  else router.push({ name: 'settings-worldbook' })
-}
-function handleDetailOpenFull(detail) {
-  if (detail.kind === 'time') {
-    handleSceneEditRequest({ axis: 'time' })
-    return
-  }
-  inspectorWorldbookEntryId.value = String(detail?.id || '')
-  openInspectorTool('worldbook', { detailState: null })
-}
-async function handleDetailOpenMap(detail) {
-  if (detail?.kind !== 'location') return false
-  const bridge = sceneLocationBridge.value
-  if (!bridge?.canOpenMap || !bridge.mapRoute) return false
-  return workspaceNavigationController?.openWorkspaceRoute({
-    surface: 'map',
-    projectId: bridge.projectId,
-    worldbookId: bridge.worldbookId,
-    route: bridge.mapRoute,
-    chapterId: bridge.chapterId,
-    objectId: bridge.entryId
-  })
-}
-const notebookCopilotCanUndo = ref(false)
-const pendingWritingGhost = shallowRef(null)
-const pendingGhostAdoption = shallowRef(null)
-const blockDraftRef = ref(null)
-const adoptionImpact = shallowRef(null)
-let adoptionImpactTimer = null
-function clearAdoptionImpact() {
-  adoptionImpact.value = null
-  if (adoptionImpactTimer) clearTimeout(adoptionImpactTimer)
-  adoptionImpactTimer = null
-}
-function showAdoptionImpact(projection, target) {
-  clearAdoptionImpact()
-  if (!projection?.headline || !target?.unitId) return
-  adoptionImpact.value = Object.freeze({ projection, target: Object.freeze({ ...target }) })
-  adoptionImpactTimer = setTimeout(clearAdoptionImpact, 4200)
-}
-// ProseMirror 只保存正文 steps；Ghost 的现场/大纲 delta 与结构编辑的现场锚点
-// 必须共用同一条按时间排序的 sidecar ledger，两个独立栈无法可靠判断谁才是
-// 当前 history 顶层事务。
-const notebookAtomicUndoReceipts = shallowRef([])
-const notebookAtomicRedoReceipts = shallowRef([])
-const lastNotebookAtomicUndoReceipt = computed(() => notebookAtomicUndoReceipts.value.at(-1) || null)
-const lastNotebookAtomicRedoReceipt = computed(() => notebookAtomicRedoReceipts.value.at(-1) || null)
-const lastGhostAdoptionReceipt = computed(() => lastNotebookAtomicUndoReceipt.value?.kind === 'ghost-adoption'
-  ? lastNotebookAtomicUndoReceipt.value : null)
-const lastGhostUndoReceipt = computed(() => lastNotebookAtomicRedoReceipt.value?.kind === 'ghost-adoption'
-  ? lastNotebookAtomicRedoReceipt.value : null)
-const lastStructureUndoReceipt = computed(() => lastNotebookAtomicUndoReceipt.value?.kind === 'unit-transition'
-  ? lastNotebookAtomicUndoReceipt.value : null)
-const lastStructureRedoReceipt = computed(() => lastNotebookAtomicRedoReceipt.value?.kind === 'unit-transition'
-  ? lastNotebookAtomicRedoReceipt.value : null)
-const atomicHistoryBusy = ref(false)
-let applyingAtomicNotebookHistory = false
-function currentGhostTarget(overrides = {}) {
-  const exploration = wt3ActiveDoc.value
-  const selection = notebookSelection.value || {}
-  return {
-    projectId: selectedBookId.value || '',
-    documentId: exploration?.id || selectedChapterId.value || '',
-    role: exploration ? 'exploration' : 'manuscript',
-    chapterId: exploration ? '' : selectedChapterId.value || '',
-    unitId: overrides.unitId || selection.unitId || '',
-    unitRevision: overrides.unitRevision ?? selection.unitRevision ?? '',
-    nodeId: overrides.nodeId || selection.nodeId || '',
-    nodeRevision: overrides.nodeRevision ?? selection.nodeRevision ?? '',
-    caret: overrides.caret ?? copilotCursorPos.value,
-    documentRevision: String(overrides.documentRevision ?? currentDocumentRevision())
-  }
-}
-function ghostReceiptMatchesCurrentScope(receipt) {
-  const target = currentGhostTarget()
-  return Boolean(receipt
-    && receipt.projectId === target.projectId
-    && receipt.documentId === target.documentId
-    && receipt.documentRole === target.role)
-}
-function currentDocumentContainsGhostUnit(receipt) {
-  const ids = receipt?.insertedUnitIds?.length ? receipt.insertedUnitIds : [receipt?.insertedUnitId]
-  const currentIds = new Set((writingDocument.value?.content || []).map((unit) => unit?.attrs?.unitId))
-  return Boolean(ids.length && ids.every((unitId) => unitId && currentIds.has(unitId)))
-}
-function currentDocumentContainsNoGhostUnits(receipt) {
-  const ids = receipt?.insertedUnitIds?.length ? receipt.insertedUnitIds : [receipt?.insertedUnitId]
-  const currentIds = new Set((writingDocument.value?.content || []).map((unit) => unit?.attrs?.unitId))
-  return Boolean(ids.length && ids.every((unitId) => unitId && !currentIds.has(unitId)))
-}
-function currentDocumentMatchesGhostUnitSnapshot(receipt, direction) {
-  const snapshot = direction === 'redo' ? receipt?.afterUnitSnapshot : receipt?.beforeUnitSnapshot
-  const current = (writingDocument.value?.content || [])
-    .find((unit) => unit?.attrs?.unitId === receipt?.insertedUnitId)
-  if (!snapshot || !current) return false
-  return getWritingDocumentMarkdown({ content: [current], meta: {} })
-    === getWritingDocumentMarkdown({ content: [snapshot], meta: {} })
-}
-const hasGhostAdoptionUndoBoundary = computed(() => ghostReceiptMatchesCurrentScope(lastGhostAdoptionReceipt.value)
-  && (lastGhostAdoptionReceipt.value.operation === 'rewrite-unit'
-    ? currentDocumentMatchesGhostUnitSnapshot(lastGhostAdoptionReceipt.value, 'redo')
-    : lastGhostAdoptionReceipt.value.afterBodyRevision === currentDocumentBodyRevision())
-  && currentDocumentContainsGhostUnit(lastGhostAdoptionReceipt.value))
-const hasGhostAdoptionRedoBoundary = computed(() => ghostReceiptMatchesCurrentScope(lastGhostUndoReceipt.value)
-  && (lastGhostUndoReceipt.value.operation === 'rewrite-unit'
-    ? currentDocumentMatchesGhostUnitSnapshot(lastGhostUndoReceipt.value, 'undo')
-    : lastGhostUndoReceipt.value.beforeBodyRevision === currentDocumentBodyRevision())
-  && (lastGhostUndoReceipt.value.operation === 'rewrite-unit'
-    ? currentDocumentContainsGhostUnit(lastGhostUndoReceipt.value)
-    : currentDocumentContainsNoGhostUnits(lastGhostUndoReceipt.value)))
-const canUndoGhostAdoption = computed(() => !atomicHistoryBusy.value
-  && hasGhostAdoptionUndoBoundary.value
-  && canUndoWritingAdoptionDeltas(lastGhostAdoptionReceipt.value, {
-    sceneAnchors: sceneAnchors.value,
-    outlineNodes: wt3OutlineNodes.value,
-    outlineEdges: wt3OutlineEdges.value
-  }))
-const canRedoGhostAdoption = computed(() => !atomicHistoryBusy.value
-  && hasGhostAdoptionRedoBoundary.value
-  && canRedoWritingAdoptionDeltas(lastGhostUndoReceipt.value, {
-    sceneAnchors: sceneAnchors.value,
-    outlineNodes: wt3OutlineNodes.value,
-    outlineEdges: wt3OutlineEdges.value
-  }))
-function structureReceiptMatchesCurrentScope(receipt) {
-  const target = currentGhostTarget()
-  return Boolean(receipt
-    && receipt.projectId === target.projectId
-    && receipt.documentId === target.documentId
-    && receipt.documentRole === target.role)
-}
-const hasStructureUndoBoundary = computed(() => structureReceiptMatchesCurrentScope(lastStructureUndoReceipt.value)
-  && lastStructureUndoReceipt.value.afterBodyRevision === currentDocumentBodyRevision())
-const hasStructureRedoBoundary = computed(() => structureReceiptMatchesCurrentScope(lastStructureRedoReceipt.value)
-  && lastStructureRedoReceipt.value.beforeBodyRevision === currentDocumentBodyRevision())
-const canUndoStructureTransition = computed(() => !atomicHistoryBusy.value
-  && hasStructureUndoBoundary.value
-  && fingerprintSceneAnchors(sceneAnchors.value) === lastStructureUndoReceipt.value.afterAnchorFingerprint
-  && fingerprintWritingAnnotationState(activeEditorAnnotations.value) === lastStructureUndoReceipt.value.afterAnnotationFingerprint)
-const canRedoStructureTransition = computed(() => !atomicHistoryBusy.value
-  && hasStructureRedoBoundary.value
-  && fingerprintSceneAnchors(sceneAnchors.value) === lastStructureRedoReceipt.value.beforeAnchorFingerprint
-  && fingerprintWritingAnnotationState(activeEditorAnnotations.value) === lastStructureRedoReceipt.value.beforeAnnotationFingerprint)
-function invalidateNotebookAtomicHistory() {
-  notebookAtomicUndoReceipts.value = []
-  notebookAtomicRedoReceipts.value = []
-}
-function clearNotebookAtomicRedoHistory() {
-  if (notebookAtomicRedoReceipts.value.length) notebookAtomicRedoReceipts.value = []
-}
-function pushNotebookAtomicUndoReceipt(receipt) {
-  notebookAtomicUndoReceipts.value = [
-    ...notebookAtomicUndoReceipts.value.slice(-79),
-    Object.freeze(receipt)
-  ]
-  notebookAtomicRedoReceipts.value = []
-}
 function canRunInlineWritingAgent() {
   return !pendingGhostAdoption.value
     && !blockPreview.value
@@ -4635,7 +2760,7 @@ const {
   canStartSuggestion: canRunInlineWritingAgent,
   canPresentSuggestion: canRunInlineWritingAgent,
   onContextManifest: (manifest) => { lastCompiledContextManifest.value = manifest },
-  getLiveContextDependencies: buildLiveContextDependencyRevisions,
+  getLiveContextDependencies: () => buildLiveContextDependencyRevisions(),
   onCandidateShown: (payload) => {
     // 请求完成与块推演打开可能同拍发生；块草稿一旦取得所有权，迟到的
     // inline 结果不得覆盖冻结的 narrative candidate。
@@ -4693,21 +2818,6 @@ const {
   }
 })
 const inlineSuggestionEnabled = copilotEnabled
-// 创作命令运行时：一个意图 = 一次 AI 请求 + 一个可撤销的正文事务。
-// 全部命令走统一链：canonical TaskRequest → resolveAgentContext（真实 facade + profile ledger）
-// → dispatcher workflow（叙事经 NarrativeKernel 适配器；文本走写作工作流；辅助只出候选）
-// → applyAgentResultTransaction（stale 门禁）→ 应用。
-const AUTHORING_COMMAND_QUESTIONS = {
-  'authoring.continue': '从当前光标位置自然续写一段正文，保持既有的叙事声音与节奏。',
-  'authoring.advance': '把当前场景向前推进一步，给出事件或局势的下一步变化。',
-  'authoring.simulate.character': '模拟当前视角人物的即时反应与内心活动。',
-  'authoring.simulate.scene': '推演当前场景接下来可能发生的一段情节。',
-  'authoring.insert': '围绕当前上下文生成一段可插入的正文。',
-  'authoring.rewrite': '在保持原意的前提下改写选中的文字。',
-  'authoring.next-actions': '基于当前正文给出 2-4 个可能的下一步行动方向。',
-  'authoring.dialogue-options': '给出当前情境下人物可以说的几条对话选项。',
-  'authoring.emergence': '从当前正文中提炼可能浮现的新设定、关系或伏笔。'
-}
 function currentChapterDocumentText() {
   return String(markdownContent.value || '')
 }
@@ -4760,797 +2870,10 @@ function documentBodyStateRevision(document = writingDocument.value) {
 function currentDocumentBodyRevision() {
   return documentBodyStateRevision(writingDocument.value)
 }
-const authoringKnowledgeReaderHost = createAuthoringKnowledgeReaderHost({
-  readLiveDocument: () => ({
-    projectId: selectedBookId.value || '',
-    chapterId: selectedChapterId.value || '',
-    documentRole: wt3ActiveDoc.value ? 'exploration' : 'manuscript',
-    documentId: wt3ActiveDoc.value?.id || selectedChapterId.value || '',
-    text: currentChapterDocumentText(),
-    revision: currentDocumentRevision()
-  }),
-  readSelection: () => readLiveWritingSelectionSnapshot(),
-  findChapter: (projectId, chapterId) => books.value
-    .find((book) => String(book.id || '') === String(projectId || ''))
-    ?.chapters?.find((chapter) => String(chapter.id || '') === String(chapterId || '')) || null,
-  outline: () => chapterOutlineItems.value,
-  worldbook: () => boundWorldbook.value,
-  characters: () => gameStore.writingCharacters || [],
-  location: () => gameStore.worldMapState?.currentScene || '',
-  history: () => gameStore.activities || [],
-  sessionId: () => gameStore.currentSessionId || '',
-  reference: () => readCurrentCopilotReference()
-})
-const getAuthoringFacade = () => authoringKnowledgeReaderHost.getFacade()
-// 模型步骤：文本/辅助任务经既有 advisor 端点作为 provider 传输层，
-// 但命令链本身已全部走 dispatcher/workflow/事务。
-async function runAuthoringModelStep({ taskId, envelope, question, signal }) {
-  const result = await requestAdvisorTask({
-    envelope,
-    question,
-    taskType: taskId,
-    scope: 'writing',
-    mode: 'direct',
-    signal
-  })
-  const payload = result.result || {}
-  const text = String(payload.replacement || payload.text || '').trim()
-    || (payload.summary && payload.summary !== '未获取到有效建议' ? String(payload.summary).trim() : '')
-    || String(result.advice || '').trim()
-  return { text, payload, advice: String(result.advice || '') }
-}
-function parseOptionsFromAdvice(rawAdvice) {
-  const raw = String(rawAdvice || '').trim()
-  try {
-    const parsed = JSON.parse(raw.replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim())
-    if (Array.isArray(parsed.options)) {
-      return parsed.options
-        .map((option) => String(typeof option === 'string' ? option : option?.label ?? option?.text ?? '').trim())
-        .filter(Boolean)
-    }
-  } catch { /* 非 JSON 输出退回逐行解析 */ }
-  return raw
-    .split(/\n+/)
-    .map((line) => line.replace(/^[-*\d.\s、)]+/, '').trim())
-    .filter((line) => line.length >= 2)
-    .slice(0, 4)
-}
-function questionFromIntent(request, fallbackKey) {
-  return String(request?.intent?.instruction || '').trim() || AUTHORING_COMMAND_QUESTIONS[fallbackKey]
-}
-// 真实 NarrativeKernel 执行器（spec §9）：模块级能力，页面只注入运行时快照。
-let narrativeKernelExecutor = null
-function getNarrativeKernelExecutor() {
-  if (!narrativeKernelExecutor) narrativeKernelExecutor = createNarrativeKernelExecutor()
-  return narrativeKernelExecutor
-}
-let authoringRunSessionAdapter = null
-let authoringRunSessionProjectId = ''
-let authoringNarrativeRun = null
-let authoringNarrativeRunProjectId = ''
-let authoringSceneLaboratoryRunner = null
-let authoringSceneLaboratoryProjectId = ''
 function cloneAuthoringRunValue(value) {
   if (value == null) return value
   return JSON.parse(JSON.stringify(value))
 }
-// 页面只实现“当前编辑器内存稿”的严格读取边界。adapter 会再次核对全部
-// scope ID；不匹配时返回 null，绝不把切章后的新页面状态冒充旧目标。
-function readLiveAuthoringRunTarget(expected = {}) {
-  // 双栏是与主栏平级的可编辑落笔面。先让它按 expected scope 自证；不匹配
-  // 才读取主栏，禁止副栏任务在切章后借到主栏当前文档。
-  const dualTarget = dualPaneRef.value?.readLiveRunTarget?.(expected)
-  if (dualTarget) return dualTarget
-  const role = wt3ActiveDoc.value ? 'exploration' : 'manuscript'
-  const projectId = String(selectedBookId.value || '')
-  const documentId = String(wt3ActiveDoc.value?.id || selectedChapterId.value || '')
-  const chapterId = role === 'manuscript' ? String(selectedChapterId.value || '') : ''
-  if (String(expected.projectId || '') !== projectId
-    || String(expected.role || expected.documentRole || '') !== role
-    || String(expected.documentId || '') !== documentId
-    || String(expected.chapterId || '') !== chapterId) return null
-  const unit = (writingDocument.value?.content || []).find((item) => (
-    String(item?.attrs?.unitId || '') === String(expected.unitId || '')
-  ))
-  const node = (unit?.content || []).find((item) => (
-    String(item?.attrs?.nodeId || '') === String(expected.nodeId || '')
-  ))
-  if (!unit || !node) return null
-  return {
-    projectId,
-    role,
-    documentRole: role,
-    documentId,
-    chapterId,
-    unitId: String(unit.attrs.unitId),
-    nodeId: String(node.attrs.nodeId),
-    document: cloneAuthoringRunValue(writingDocument.value),
-    documentRevision: currentDocumentRevision(),
-    documentSchemaRevision: String(writingDocument.value?.revision ?? ''),
-    unitRevision: String(unit.attrs.unitRevision ?? ''),
-    nodeRevision: String(node.attrs.nodeRevision ?? ''),
-    // Bind the scene to the frozen target, not the editor focus left by an earlier edit.
-    sceneProjection: cloneAuthoringRunValue(resolveMainSceneProjection(String(unit.attrs.unitId)))
-  }
-}
-function selectedAuthoringRunReferences() {
-  return toAuthoringRunReferences(authoringRunReferenceSelections.value)
-}
-function getAuthoringRunSessionAdapter() {
-  const projectId = String(selectedBookId.value || '')
-  if (!authoringRunSessionAdapter || authoringRunSessionProjectId !== projectId) {
-    authoringRunSessionProjectId = projectId
-    const repositoryAdapters = createAuthoringRunRepositoryAdapters({
-      projectId,
-      readLiveTarget: readLiveAuthoringRunTarget
-    })
-    authoringRunSessionAdapter = createAuthoringRunSessionAdapter({
-      repositoryAdapters,
-      readProjectContext: repositoryAdapters.readProjectContext,
-      readOutlineNodes: (target) => listProjectOutlineNodes(target.projectId),
-      readSceneIntents: (target) => readAuthoringSceneRunIntentsForTarget(
-        authoringSceneRunIntents.value,
-        target
-      ),
-      readReferenceSelections: () => selectedAuthoringRunReferences(),
-      readPinnedCandidateIds: () => contextRunPinnedIds.value,
-      readExcludedCandidateIds: () => contextRunExcludedIds.value,
-      sessionId: () => gameStore.currentSessionId || ''
-    })
-  }
-  return authoringRunSessionAdapter
-}
-function getAuthoringNarrativeRun() {
-  const projectId = String(selectedBookId.value || '')
-  if (!authoringNarrativeRun || authoringNarrativeRunProjectId !== projectId) {
-    authoringNarrativeRunProjectId = projectId
-    authoringNarrativeRun = createAuthoringNarrativeRun({
-      prepareSession: (input) => getAuthoringRunSessionAdapter().prepareSession(input),
-      executeSession: async ({ session, ...execution }) => {
-        const settings = execution.assistantModelSettings || (session === ifBaselineRun.value?.runSession && ifSettings.value
-          ? ifSettings.value : await getResolvedApiSettings())
-        return getNarrativeKernelExecutor().executeTurn({
-          ...execution,
-          authoringRunSession: session,
-          settings,
-          resolveLiveContextDependencies: () => (
-            getAuthoringRunSessionAdapter().collectLiveDependencies(session)
-          )
-        })
-      }
-    })
-  }
-  return authoringNarrativeRun
-}
-function getAuthoringSceneLaboratoryRunner() {
-  const projectId = String(selectedBookId.value || '')
-  if (!authoringSceneLaboratoryRunner || authoringSceneLaboratoryProjectId !== projectId) {
-    authoringSceneLaboratoryProjectId = projectId
-    authoringSceneLaboratoryRunner = createAuthoringSceneLaboratoryRun({
-      prepareSession: (input) => getAuthoringRunSessionAdapter().prepareSession(input),
-      planDirections: planAuthoringSceneDirections
-    })
-  }
-  return authoringSceneLaboratoryRunner
-}
-const authoringWorkflows = {
-  text: createAuthoringTextWorkflow({
-    insert: ({ request, envelope, signal }) => runAuthoringModelStep({ taskId: 'authoring.insert', envelope, question: questionFromIntent(request, 'authoring.insert'), signal }),
-    rewrite: ({ request, envelope, signal }) => runAuthoringModelStep({ taskId: 'authoring.rewrite', envelope, question: questionFromIntent(request, 'authoring.rewrite'), signal }),
-    expand: ({ request, envelope, signal }) => runAuthoringModelStep({ taskId: 'authoring.expand', envelope, question: questionFromIntent(request, 'authoring.rewrite'), signal }),
-    shorten: ({ request, envelope, signal }) => runAuthoringModelStep({ taskId: 'authoring.shorten', envelope, question: questionFromIntent(request, 'authoring.rewrite'), signal }),
-    completeInline: ({ request, envelope, signal }) => runAuthoringModelStep({ taskId: 'authoring.complete.inline', envelope, question: questionFromIntent(request, 'authoring.continue'), signal }),
-    reviewSelection: ({ request, envelope, signal }) => runAuthoringModelStep({ taskId: 'authoring.review.selection', envelope, question: questionFromIntent(request, 'authoring.emergence'), signal }),
-    reviewChapter: ({ request, envelope, signal }) => runAuthoringModelStep({ taskId: 'authoring.review.chapter', envelope, question: questionFromIntent(request, 'authoring.advance'), signal })
-  }),
-  // 叙事意图（spec §9）：真实 NarrativeKernel 执行链——
-  // buildNarrativeKernel（消费与左栏/composer 同一份共享现场投影）
-  // → 资料索引 + 工具注册表 → orchestrator（BeatPlan 规划隔离、只读资料工具、正文 transcript）。
-  // provider 缺失时优雅降级为 typed 错误。
-  narrative: createNarrativeSceneWorkflow({
-    runTurn: (input) => getAuthoringNarrativeRun().runTurn(input)
-  }),
-  auxiliary: createAuthoringAuxiliaryWorkflow({
-    nextActions: async ({ request, envelope, signal }) => {
-      const step = await runAuthoringModelStep({ taskId: 'authoring.next-actions', envelope, question: questionFromIntent(request, 'authoring.next-actions'), signal })
-      return { options: parseOptionsFromAdvice(step.advice).map((label) => ({ label })) }
-    },
-    dialogueOptions: async ({ request, envelope, signal }) => {
-      const step = await runAuthoringModelStep({ taskId: 'authoring.dialogue-options', envelope, question: questionFromIntent(request, 'authoring.dialogue-options'), signal })
-      return { options: parseOptionsFromAdvice(step.advice).map((label) => ({ label })) }
-    },
-    emergence: async ({ request, envelope, signal }) => {
-      const step = await runAuthoringModelStep({ taskId: 'authoring.emergence', envelope, question: questionFromIntent(request, 'authoring.emergence'), signal })
-      let candidate = null
-      try {
-        candidate = JSON.parse(String(step.advice || '').replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim())
-      } catch { /* 降级为纯文本候选 */ }
-      return {
-        candidates: [candidate && typeof candidate === 'object'
-          ? candidate
-          : { title: String(step.advice || '').slice(0, 24), content: String(step.advice || '') }]
-      }
-    },
-    compactContext: async ({ request: _request, envelope, signal }) => {
-      const step = await runAuthoringModelStep({ taskId: 'authoring.context.compact', envelope, question: '压缩当前场景记忆为简短摘要。', signal })
-      return { summary: step.text, newHistory: [] }
-    },
-    summarizeAsset: async ({ request: _request, envelope, signal }) => {
-      const step = await runAuthoringModelStep({ taskId: 'authoring.asset.summarize', envelope, question: '总结选中素材。', signal })
-      return { assets: [{ kind: 'inspiration', title: '素材摘要', content: step.text }] }
-    }
-  })
-}
-let authoringRuntime = null
-let authoringRuntimeProjectId = ''
-function getAuthoringRuntime() {
-  const projectId = selectedBookId.value || ''
-  if (!authoringRuntime || authoringRuntimeProjectId !== projectId) {
-    authoringRuntimeProjectId = projectId
-    authoringRuntime = createAuthoringCommandRuntime({
-      projectId,
-      projectRevision: `project:${projectId}`,
-      facade: getAuthoringFacade(),
-      workflows: authoringWorkflows,
-      resolveContext: (input) => getAuthoringNarrativeRun().resolveContext(input),
-      resolveTarget: () => ({
-        type: wt3ActiveDoc.value ? 'exploration' : 'chapter',
-        id: wt3ActiveDoc.value?.id || selectedChapterId.value || '',
-        revision: currentDocumentRevision()
-      }),
-      liveRevision: () => currentDocumentRevision(),
-      applyActions: async ({ actions }) => ({ applied: actions.length })
-    })
-  }
-  return authoringRuntime
-}
-// 最近一次真实 resolveAgentContext ledger：AI 辅助只展示它，不用字数猜测拼装。
-const lastExecutionLedger = shallowRef(null)
-const lastCompiledContextManifest = shallowRef(null)
-const lastContextReceipt = shallowRef(null)
-const contextRunPinnedIds = ref([])
-const contextRunExcludedIds = ref([])
-const authoringRunReferenceSelections = ref([])
-const authoringRunReferenceTargetKey = ref('')
-const authoringRunReferenceQuery = ref('')
-const authoringRunReferenceNotice = ref('')
-const authoringRunReferenceCatalogEpoch = ref(0)
-const authoringRunReferenceCatalog = computed(() => {
-  // epoch 由素材写入/手动刷新推进；computed 仍以当前项目和探索文档为作用域。
-  void authoringRunReferenceCatalogEpoch.value
-  return buildAuthoringRunReferenceCatalog({
-    projectId: selectedBookId.value,
-    explorations: wt3ExplorationDocs.value,
-    assets: listNarrativeAssets({ status: null, projectId: selectedBookId.value || '__no_current_book__' })
-  })
-})
-const reconciledAuthoringRunReferences = computed(() => reconcileAuthoringRunReferenceSelections(
-  authoringRunReferenceSelections.value,
-  authoringRunReferenceCatalog.value,
-  selectedBookId.value
-))
-function addAuthoringRunReference(item) {
-  const referenceTarget = blockComposer.target || resolveBlockComposerTarget(notebookSelection.value || {})
-  const targetKey = authoringRunReferenceScopeKey(referenceTarget)
-  if (authoringRunReferenceTargetKey.value && authoringRunReferenceTargetKey.value !== targetKey) {
-    clearAuthoringRunReferences()
-  }
-  const result = addAuthoringRunReferenceSelection(authoringRunReferenceSelections.value, item)
-  if (!result.ok) {
-    authoringRunReferenceNotice.value = result.reason === 'limit'
-      ? tr('本次最多选择三条参考')
-      : result.reason === 'duplicate' ? tr('这条参考已经选过') : tr('这条参考当前不可用')
-    return false
-  }
-  authoringRunReferenceSelections.value = result.selections
-  authoringRunReferenceTargetKey.value = targetKey
-  authoringRunReferenceNotice.value = ''
-  return true
-}
-function removeAuthoringRunReference(id) {
-  authoringRunReferenceSelections.value = removeAuthoringRunReferenceSelection(authoringRunReferenceSelections.value, id)
-  authoringRunReferenceNotice.value = ''
-}
-function refreshAuthoringRunReference(id) {
-  authoringRunReferenceCatalogEpoch.value += 1
-  authoringRunReferenceSelections.value = refreshAuthoringRunReferenceSelection(
-    authoringRunReferenceSelections.value,
-    id,
-    authoringRunReferenceCatalog.value
-  )
-  authoringRunReferenceNotice.value = tr('已确认使用来源的最新版本')
-}
-function clearAuthoringRunReferences() {
-  authoringRunReferenceSelections.value = []
-  authoringRunReferenceTargetKey.value = ''
-  authoringRunReferenceQuery.value = ''
-  authoringRunReferenceNotice.value = ''
-
-}
-const blockWorkflow = useAuthoringBlockWorkflow({
-  selectedBookId,
-  selectedChapterId,
-  sceneProjection,
-  activeDocumentSourceRef: () => activeDocumentSourceRef(),
-  isEmptyDocument: () => isEmptyChapter.value,
-  getTargetContext: () => ({
-    projectId: selectedBookId.value || '',
-    documentId: wt3ActiveDoc.value?.id || selectedChapterId.value || '',
-    documentRole: wt3ActiveDoc.value ? 'exploration' : 'manuscript',
-    chapterId: wt3ActiveDoc.value ? '' : selectedChapterId.value || '',
-    document: writingDocument.value,
-    documentTextLength: currentChapterDocumentText().length,
-    documentRevision: currentDocumentRevision(),
-    selection: readLiveWritingSelectionSnapshot(),
-    selectionBookmark: notebookEditorRef.value?.captureSelectionBookmark?.() || null
-  }),
-  defaultTarget: () => notebookSelection.value,
-  targetScopeKey: (target) => authoringRunReferenceScopeKey(target),
-  referenceTargetKey: () => authoringRunReferenceTargetKey.value,
-  setReferenceTargetKey: (key) => { authoringRunReferenceTargetKey.value = key },
-  preserveSceneIntents: (target) => {
-    authoringSceneRunIntents.value = readAuthoringSceneRunIntentsForTarget(authoringSceneRunIntents.value, target)
-  },
-  clearRunReferences: () => clearAuthoringRunReferences(),
-  clearSceneIntents: () => clearAuthoringSceneRunIntents(),
-  clearPendingDraft: () => {
-    pendingWritingGhost.value = null
-    rehearsalDraftSource.value = null
-  },
-  cancelCopilot: () => writingAgentHost.cancelForToolTakeover(),
-  closeIntervention: () => {
-    if (interventionComposer.open) closeInterventionComposer({ restoreSelection: false })
-  },
-  closeCharacterIf: () => {
-    if (characterIfActive.value) closeSceneLaboratory({ restoreSelection: false })
-  },
-  cancelTask: () => authoringTask.cancel(),
-  getTurnContext: () => ({
-    worldbookStatus: bookWorldbookStatus.value.status,
-    worldbookReady: boundWorldbookSyncReady(),
-    actorId: sceneActiveActorId.value,
-    targetId: sceneDialogueTargetId.value,
-    viewpointCharacterId: sceneProjection.value.viewpointCharacter?.id || '',
-    sourceRefs: composerSourceRefs.value
-  }),
-  runTask: (taskId, request) => authoringTask.run(taskId, request),
-  dispatchObservers: async ({ outcome, turn }) => {
-    const observerTarget = currentAuthoringObserverTarget(outcome.insertedUnitId)
-    const observerReceipt = await commitDirectAuthoringObservation({
-      text: outcome.text,
-      sourceRefs: [...new Set([
-        ...turn.sourceRefs,
-        ...(observerTarget.unitId ? [`unit:${observerTarget.unitId}`] : [])
-      ])],
-      ...observerTarget
-    })
-    if (!observerReceipt) throw new Error('observer-schedule-failed')
-  },
-  onObserverFailure: () => {
-    authoringObserverWarning.value = normalizeAuthoringFailure({
-      phase: 'observer',
-      code: 'AUTHORING_OBSERVER_REFRESH_FAILED',
-      message: tr('正文已保存，现场状态将在稍后刷新'),
-      retryable: true
-    })
-    refreshAuthoringObserverState()
-  },
-  restoreSelection: (bookmark) => restoreBlockSelection(bookmark),
-  blurEditor: () => notebookEditorRef.value?.blur?.(),
-  focusInstruction: () => nextTick(() => blockComposerRef.value?.focusInstruction?.()),
-  hasPendingAdoption: () => Boolean(pendingGhostAdoption.value),
-  performAdoption: () => performBlockPreviewAdoption(),
-  retryTaskPersist: () => authoringTask.retryPersist(),
-  afterRetryPersist: async (outcome) => {
-    if (outcome.text) {
-      const observerTarget = currentAuthoringObserverTarget(outcome.insertedUnitId)
-      const observerReceipt = await commitDirectAuthoringObservation({
-        text: outcome.text,
-        sourceRefs: [...new Set([
-          activeDocumentSourceRef(),
-          ...(observerTarget.unitId ? [`unit:${observerTarget.unitId}`] : [])
-        ])],
-        ...observerTarget
-      })
-      if (!observerReceipt) throw new Error('observer-schedule-failed')
-    }
-    refreshAuthoringObserverState()
-  },
-  shouldCompleteFirstRun: () => firstRunStripVisible.value || Boolean(firstRunPanelHint.value),
-  completeFirstRun: () => completeFirstRun(),
-  getExplorationContext: () => {
-    const experiment = characterIfExperiment.active.value
-    const manifest = blockPreview.value?.candidate?.runSession?.manifest
-    return {
-      ifExperiment: experiment,
-      note: [
-        experiment ? tr('人物 IF · {value0} 条件：{value1}（作者假设）', { value0: characterIfActiveBranch.value, value1: experiment.branches[characterIfActiveBranch.value].belief }) : '',
-        manifest ? tr('来源版本：{value0}', { value0: JSON.stringify(manifest.dependencies || {}) }) : ''
-      ].filter(Boolean).join('\n')
-    }
-  },
-  refreshExplorations: (projectId) => wt3RefreshDocs(projectId),
-  onIfExplorationSaved: (experiment) => {
-    if (characterIfExperiment.active.value !== experiment) return
-    ifBranchDrafts.value = { ...ifBranchDrafts.value, [characterIfActiveBranch.value]: null }
-    pendingWritingGhost.value = null
-    switchIfDraft(characterIfActiveBranch.value === 'A' ? 'B' : 'A')
-  },
-  notify: (message) => authoringTask.notify(message)
-})
-const {
-  preview: blockPreview,
-  draftText: blockDraftText,
-  originalText: blockDraftOriginalText,
-  previousText: previousBlockDraftText,
-  composer: blockComposer,
-  failure: composerFailure,
-  adoptionBusy: blockAdoptionBusy,
-  people: composerPeople,
-  sourceRefs: composerSourceRefs,
-  resolveTarget: resolveBlockComposerTarget,
-  beginRequest: beginBlockRequest,
-  invalidateRequest: invalidateBlockRequest,
-  resetScope: resetBlockWorkflowScope,
-  open: openBlockComposer,
-  abandon: abandonBlockComposerWorkflow,
-  close: closeBlockComposer,
-  dismiss: dismissBlockPreview,
-  restoreDraft: restoreBlockDraft,
-  run: runAuthoringTurn,
-  submit: submitBlockTurn,
-  accept: acceptBlockPreview,
-  retryPersist: handleRetryAuthoringPersist,
-  saveAsExploration: saveBlockDraftAsExploration
-} = blockWorkflow
-watch([selectedBookId, selectedChapterId, wt3ActiveDocId], () => {
-  clearAuthoringRunReferences()
-  contextRunPinnedIds.value = []
-  contextRunExcludedIds.value = []
-  lastCompiledContextManifest.value = null
-  lastContextReceipt.value = null
-  // 上一次执行的 ledger 描述的是旧作用域的上下文账目，不清会让 AI 面板
-  // 在新章节继续展示旧章的 sourceRefs/字数（右栏读错当前对象）。
-  lastExecutionLedger.value = null
-  // 世界书面板的高亮条目同样绑定旧作用域。
-  inspectorWorldbookEntryId.value = ''
-  pendingWritingGhost.value = null
-  resetBlockWorkflowScope()
-  characterIfWorkflow.reset()
-  invalidateNotebookAtomicHistory()
-  notebookCopilotCanUndo.value = false
-})
-const authoringTask = useAuthoringTask({
-  replaceSelectionTaskIds: ['authoring.rewrite'],
-  resolveTarget: (commandId, invocationTarget = null) => {
-    if (!selectedBookId.value || (!selectedChapterId.value && !wt3ActiveDoc.value)) return null
-    const selection = invocationTarget
-      ? {
-          start: Number(invocationTarget.markdownFrom ?? invocationTarget.caret ?? 0),
-          end: Number(invocationTarget.markdownTo ?? invocationTarget.caret ?? 0),
-          text: '',
-          hasSelection: false,
-          unitId: invocationTarget.unitId || null,
-          unitRevision: Number(invocationTarget.unitRevision || 0),
-          nodeId: invocationTarget.nodeId || null,
-          nodeRevision: Number(invocationTarget.nodeRevision || 0)
-        }
-      : readLiveWritingSelectionSnapshot()
-    const text = currentChapterDocumentText()
-    // 冻结目标单元（worldbook scene closure Task 3）：请求发起时锁定插入位置。
-    // 选区带有效单元 ID 时用之；否则显式回退文档最后一个单元（targetSource 记录来源）。
-    const documentUnits = Array.isArray(writingDocument.value?.content) ? writingDocument.value.content : []
-    const tailUnit = documentUnits.at(-1)
-    const targetUnitId = invocationTarget?.unitId || selection.unitId || tailUnit?.attrs?.unitId || null
-    const targetUnitRevision = selection.unitId
-      ? Number(selection.unitRevision || 0)
-      : Number(tailUnit?.attrs?.unitRevision || 0)
-    return {
-      document: {
-        text: invocationTarget?.documentText ?? text,
-        revision: invocationTarget?.documentRevision || currentDocumentRevision()
-      },
-      caret: Number.isFinite(invocationTarget?.caret)
-        ? Number(invocationTarget.caret)
-        : Number.isFinite(selection.end) ? selection.end : text.length,
-      selection,
-      targetUnitId,
-      targetUnitRevision,
-      targetNodeId: selection.nodeId || null,
-      targetNodeRevision: Number(selection.nodeRevision || 0),
-      targetSource: selection.unitId ? 'selection' : (tailUnit ? 'document-tail-fallback' : 'empty-document'),
-      request: {
-        context: buildWritingTaskContext({}, selection),
-        invocationTarget,
-        documentRole: wt3ActiveDoc.value ? 'exploration' : 'manuscript',
-        question: AUTHORING_COMMAND_QUESTIONS[commandId] || AUTHORING_COMMAND_QUESTIONS['authoring.insert'],
-        hasSelection: selection.hasSelection,
-        selectedText: selection.text || ''
-      }
-    }
-  },
-  execute: async ({ taskId, request, signal, onDraftUpdate }) => {
-    const runtime = getAuthoringRuntime()
-    if (!getAuthoringFacade()) throw Object.assign(new Error(tr('请先选择章节')), { code: 'AGENT_NO_TARGET' })
-    const intent = {
-      instruction: request.question,
-      hasSelection: Boolean(request.hasSelection),
-      selectedText: String(request.selectedText || '').slice(0, 400),
-      caret: request.caret ?? null,
-      invocationTarget: request.invocationTarget || null
-    }
-    if (request.turn) {
-      intent.turn = request.turn
-    }
-    if (request.authoringRunSession) {
-      // F1-5 scene laboratory reuses the exact frozen C1 session that produced
-      // the chosen direction; normal composer turns continue to prepare once.
-      intent.authoringRunSession = request.authoringRunSession
-    }
-    const outcome = await runtime.execute({
-      taskId,
-      intent,
-      signal,
-      onDraftUpdate
-    })
-    if (outcome.status === 'stale') {
-      const generatedAction = (outcome.result?.actions || [])
-        .find((action) => action?.type === 'text-insert' || action?.type === 'text-patch')
-      const dependencyIssues = outcome.result?.dependencyIssues?.length
-        ? outcome.result.dependencyIssues
-        : [{
-            dependency: `document:${String(outcome.request?.target?.id || 'current')}`,
-            reason: outcome.staleReason || 'revision-changed',
-            expected: String(outcome.request?.target?.revision || ''),
-            actual: currentDocumentRevision()
-          }]
-      const contextReceipt = attachDependencyIssuesToReceipt(
-        outcome.result?.contextReceipt || null,
-        dependencyIssues
-      )
-      throw Object.assign(new Error(tr('文档已更新，本次结果未写入；可重新执行该命令')), {
-        code: 'AGENT_RESULT_STALE',
-        adoptable: false,
-        generatedText: String(generatedAction?.content || ''),
-        contextManifest: outcome.result?.contextManifest || null,
-        contextReceipt,
-        contextCallReceipts: Array.isArray(outcome.result?.contextCallReceipts)
-          ? outcome.result.contextCallReceipts
-          : [],
-        contextOutcome: {
-          ...(outcome.result?.contextOutcome || {}),
-          status: 'stale',
-          dependencyIssues
-        },
-        dependencyIssues
-      })
-    }
-    const actions = outcome.result?.actions || []
-    const textAction = actions.find((action) => action.type === 'text-insert' || action.type === 'text-patch')
-    if (textAction) {
-      const payload = { text: String(textAction.content || '') }
-      if (request.turn) {
-        // 回合结果带请求来源：一次生成 = 一个带完整来源的 writingUnit。
-        payload.originRefs = [buildAuthoringTurnOriginRef({
-          requestId: `turn:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 8)}`,
-          turnKind: request.turn.kind,
-          taskId,
-          documentRevision: String(request.target?.revision || '')
-        })]
-      }
-      payload.contextManifest = outcome.result?.contextManifest || null
-      payload.contextOutcome = outcome.result?.contextOutcome || null
-      payload.contextReceipt = outcome.result?.contextReceipt || null
-      payload.contextCallReceipts = Array.isArray(outcome.result?.contextCallReceipts)
-        ? outcome.result.contextCallReceipts
-        : []
-      payload.authoringRunSession = outcome.result?.authoringRunSession || null
-      payload.executionLedger = outcome.ledger || null
-      payload.sceneDelta = outcome.result?.sceneDelta || null
-      payload.outlineDelta = outcome.result?.outlineDelta || null
-      payload.boundaryHints = Array.isArray(outcome.result?.boundaryHints) ? outcome.result.boundaryHints : []
-      payload.boundaryHintSource = outcome.result?.boundaryHintSource || ''
-      payload.selectedDirectionReceipt = outcome.result?.selectedDirectionReceipt || null
-      return payload
-    }
-    if (outcome.result?.suggestions?.length) return {
-      suggestions: outcome.result.suggestions,
-      executionLedger: outcome.ledger || null,
-      contextReceipt: outcome.result?.contextReceipt || null
-    }
-    if (outcome.result?.candidates?.length) return {
-      candidates: outcome.result.candidates,
-      executionLedger: outcome.ledger || null,
-      contextReceipt: outcome.result?.contextReceipt || null
-    }
-    return { text: '', executionLedger: outcome.ledger || null, contextReceipt: outcome.result?.contextReceipt || null }
-  },
-  applyWritingUnit: ({ text, originRefs, afterUnitId, afterNodeId, expectedUnitRevision }) => {
-    const editor = notebookEditorRef.value
-    if (!editor || !notebookEditorActive.value) return { ok: false, reason: 'editor-inactive' }
-    if (typeof editor.insertAsNewWritingUnit !== 'function') return { ok: false, reason: 'editor-unsupported' }
-    const outcome = editor.insertAsNewWritingUnit({ text, originRefs, afterUnitId, afterNodeId, expectedUnitRevision })
-    if (outcome?.ok) clearNotebookAtomicRedoHistory()
-    return outcome
-  },
-  stageWritingUnit: ({
-    text,
-    originRefs,
-    afterUnitId,
-    afterNodeId,
-    expectedUnitRevision,
-    expectedNodeRevision,
-    contextManifest,
-    contextOutcome,
-    contextReceipt,
-    contextCallReceipts,
-    authoringRunSession,
-    sceneDelta,
-    outlineDelta,
-    boundaryHints = [],
-    boundaryHintSource = '',
-    selectedDirectionReceipt = null,
-    operation = 'next-passage'
-  }) => {
-    writingAgentHost.cancelForToolTakeover()
-    const next = createWritingGhostCandidate({
-      kind: operation === 'rewrite-unit' ? 'rewrite' : 'narrative',
-      text,
-      target: currentGhostTarget({
-        unitId: afterUnitId,
-        nodeId: afterNodeId,
-        unitRevision: expectedUnitRevision,
-        nodeRevision: expectedNodeRevision
-      }),
-      manifest: contextManifest || lastCompiledContextManifest.value,
-      runOutcome: contextOutcome || { status: 'completed' },
-      runSession: authoringRunSession,
-      contextCallReceipts,
-      originRefs,
-      sceneDelta,
-      outlineDelta
-    })
-    pendingWritingGhost.value = claimWritingGhostCandidate(pendingWritingGhost.value, next).pending
-    if (!pendingWritingGhost.value) return false
-    if (blockDraftText.value?.trim()) previousBlockDraftText.value = blockDraftText.value
-    blockDraftOriginalText.value = String(text || '').trim()
-    blockDraftText.value = blockDraftOriginalText.value
-    blockComposer.failure = null
-    blockComposer.staleResult = null
-    blockPreview.value = Object.freeze({
-      text, originRefs, afterUnitId, afterNodeId, expectedUnitRevision, expectedNodeRevision,
-      operation: operation === 'rewrite-unit' ? 'rewrite-unit' : 'next-passage',
-      candidateId: pendingWritingGhost.value.id,
-      candidate: pendingWritingGhost.value,
-      hasDerivedEffects: Boolean(
-        pendingWritingGhost.value.sceneDelta
-        || pendingWritingGhost.value.outlineDelta
-        || collectAuthoringSceneRunIntentEffects(pendingWritingGhost.value.runSession, {
-          receipts: [contextReceipt, ...pendingWritingGhost.value.contextCallReceipts].filter(Boolean)
-        }).intentIds.length
-      ),
-      contextReceipt,
-      contextCallReceipts: pendingWritingGhost.value.contextCallReceipts,
-      boundaryHints: Object.freeze(boundaryHints.map((hint) => Object.freeze({ ...hint }))),
-      boundaryHintSource,
-      selectedDirectionReceipt
-    })
-    return true
-  },
-  applyPatchToEditor: (patch) => {
-    const editor = notebookEditorRef.value
-    if (!editor || !notebookEditorActive.value) return false
-    clearNotebookAtomicRedoHistory()
-    if (patch.from !== patch.to && typeof editor.replaceTextRange === 'function') {
-      return Boolean(editor.replaceTextRange(patch.from, patch.to, patch.text, { origin: 'writing-agent' }))
-    }
-    if (typeof editor.insertPlainText === 'function') return Boolean(editor.insertPlainText(patch.text, { origin: 'writing-agent' }))
-    return false
-  },
-  restoreFullText: (text) => {
-    markdownContent.value = String(text ?? '')
-    syncMarkdownToEditor()
-  },
-  persist: () => {
-    return wt3ActiveDoc.value ? wt3PersistActiveDoc()?.ok === true : saveCurrentChapter()
-  },
-  getLiveRevision: () => currentDocumentRevision(),
-  onResultAccepted: (result) => {
-    lastExecutionLedger.value = result?.executionLedger || null
-    lastCompiledContextManifest.value = result?.contextManifest || null
-    lastContextReceipt.value = result?.contextReceipt || null
-  },
-  // 作用域真源：迟到结果与撤销回执只对发起时的书/章/构思文档有效。
-  getScopeKey: () => `${selectedBookId.value}|${wt3ActiveDocId.value || ''}|${selectedChapterId.value || ''}`
-})
-const authoringTaskBusy = authoringTask.busy
-const authoringTaskNotice = authoringTask.notice
-onBeforeUnmount(() => {
-  authoringTask.cancel()
-  sceneLaboratoryWorkflow.cancelRequest()
-})
-// —— 块间输入区：composer 发标准 turn request，页面负责契约校验与执行链。 ——
-const characterIfWorkflow = useAuthoringCharacterIfWorkflow({
-  projectId: selectedBookId,
-  sceneLaboratory,
-  draft: {
-    preview: blockPreview,
-    pendingGhost: pendingWritingGhost,
-    text: blockDraftText,
-    originalText: blockDraftOriginalText,
-    previousText: previousBlockDraftText,
-    composer: blockComposer,
-    openEntry: () => {
-      ifEntryOpen.value = true
-      openInspectorTool('rehearsal')
-    }
-  },
-  isAuthoringTaskBusy: () => authoringTaskBusy.value,
-  isAdoptionBusy: () => Boolean(pendingGhostAdoption.value || blockAdoptionBusy.value),
-  getSettings: () => getResolvedApiSettings(),
-  collectLiveDependencies: (session) => getAuthoringRunSessionAdapter().collectLiveDependencies(session),
-  getComposerSourceRefs: () => composerSourceRefs.value,
-  generateDraft: (payload) => runAuthoringTurn(payload, beginBlockRequest()),
-  closeOverlay: () => closeRehearsalOverlay()
-})
-const {
-  experiment: characterIfExperiment,
-  active: characterIfActive,
-  branches: characterIfBranches,
-  activeBranch: characterIfActiveBranch,
-  branchDrafts: ifBranchDrafts,
-  busy: ifBusy,
-  baselineRun: ifBaselineRun,
-  settings: ifSettings,
-  plans: ifPlans,
-  planBranch: planIfBranch,
-  selectDirection: selectIfDirection,
-  switchDraft: switchIfDraft,
-  retryDraft: retryIfDraft,
-  writeBranchDraft: writeIfBranchDraft,
-  start: startCharacterIfExperiment
-} = characterIfWorkflow
-const {
-  composer: interventionComposer,
-  ghostTeleportReady: interventionGhostTeleportReady,
-  lastUmbrellaReceipt: lastInterventionUmbrellaReceipt,
-  impactGroups: interventionImpactGroups,
-  candidateGroups: interventionCandidateGroups,
-  candidateReviewPendingCount: interventionCandidateReviewPendingCount,
-  rehearsalScopeResult: interventionRehearsalScopeResult,
-  rehearsalDirections: interventionRehearsalDirections,
-  ghosts: interventionGhosts,
-  batchGhosts: interventionBatchGhosts,
-  ghostInDual: interventionGhostInDual,
-  displayTarget: interventionDisplayTarget,
-  clearRehearsalResult: clearInterventionRehearsalResult
-} = useAuthoringInterventionState({ selectedChapterId })
-// Keep the original composers and their drafts alive; only their display host
-// moves. The manuscript keeps its anchor and the existing adoption owner.
-async function revealRehearsalComposer() {
-  openInspectorTool('rehearsal')
-  await nextTick()
-  if (window.matchMedia('(max-width: 1180px)').matches) writingInspectorRef.value?.scrollIntoView({ block: 'start', behavior: 'instant' })
-}
-watch([() => blockComposer.open, () => interventionComposer.open], ([blockOpen, interventionOpen], previous = []) => {
-  if ((blockOpen && !previous[0]) || (interventionOpen && !previous[1])) void revealRehearsalComposer()
-})
-watch([inspectorOpen, activeInspectorTool], ([open, tool], previous = []) => {
-  if (open && tool === 'rehearsal' && selectedBookId.value && !blockComposer.target && !rehearsal.run.value && !sceneLaboratory.open && !interventionComposer.open) openBlockComposer()
-  const [wasOpen, previousTool] = previous
-  if (!wasOpen || previousTool !== 'rehearsal' || (open && tool === 'rehearsal')) return
-  // 收起面板保留当前输入和请求；放弃草稿、切换作品才结束任务。
-  if (interventionComposer.open && interventionComposer.phase !== 'ghosts') {
-    closeInterventionComposer({ restoreSelection: false })
-  }
-})
-let authoringInterventionRunner = null
-let authoringInterventionRehearsalRunner = null
-const historyInteractionLocked = computed(() => blockAdoptionBusy.value || Boolean(pendingGhostAdoption.value) || atomicHistoryBusy.value)
-const activeWritingMutationLocked = computed(() => (
-  historyInteractionLocked.value && (activeWritingPane.value === 'main' || dualSharesMainDocument())
-))
-const isEmptyChapter = computed(() => !String(markdownContent.value || '').trim())
 const firstRunCharacterCount = computed(() => (
   (boundWorldbook.value?.entries || []).filter((entry) => entry?.type === 'character').length
 ))
@@ -5582,6 +2905,87 @@ const firstRunGuideVisible = computed(() => Boolean(
   && selectedChapterId.value
   && !wt3ActiveDoc.value
 ))
+
+const intervention = useAuthoringInterventionAndGhost({
+  project: {
+    gameStore, books, currentBook, selectedBookId, chapters, selectedChapterId,
+    currentChapterTitle, boundWorldbook, boundWorldbookSyncReady, bookWorldbookStatus,
+    selectedBookWorldbookId, chapterOutlineItems
+  },
+  manuscript: {
+    writingDocument, markdownContent, editorMode, editorContent, notebookEditorActive,
+    notebookEditorRef, notebookSelection, copilotCursorPos, selectedText,
+    currentChapterDocumentText, activeDocumentSourceRef, currentDocumentRevision,
+    currentDocumentBodyRevision, documentStateRevision, documentBodyStateRevision,
+    getWritingNodeText, getWritingNodeById, readLiveWritingSelectionSnapshot,
+    getWritingSelectionSnapshot, getWritingParagraphSnapshot, syncMarkdownToEditor,
+    isEmptyChapter
+  },
+  explorations,
+  panes,
+  history: {
+    fenceNotebookHistory, authoringHistory, writingSnapshots, writingBlockHistory,
+    markRewriteCandidatesStale, activeEditorAnnotations, activeAnnotationScopeKey,
+    reconcileActiveEditorAnnotations, chapterAnnotations, scheduleAnnotationLayout
+  },
+  scenes,
+  sources: {
+    buildCurrentAuthoringSearchIndex, readCurrentCopilotReference,
+    knowledgeAssistantRevisionSignal, knowledgeAssistant,
+    buildCopilotAssetContext: asset => buildCopilotAssetContext(asset),
+    selectedCopilotReferenceAssets: () => selectedCopilotReferenceAssets()
+  },
+  persistence: {
+    cancelContentSave: () => cancelContentSave(),
+    cancelTitleSave: () => cancelTitleSave(), saveCurrentChapter,
+    acceptPageBooks: next => acceptPageBooks(next), reloadMainChapterAfterSearchReplace
+  },
+  firstRun: { firstRunStripVisible, firstRunPanelHint, completeFirstRun },
+  forwardEditorHistoryKey: (event, commands) => workspaceNavigationController.forwardEditorHistoryKey(event, commands),
+  sceneAnchors, lastSceneAnchorUndoReceipt, blockComposerRef, writingInspectorRef,
+  inspectorWorldbookEntryId, cloneAuthoringRunValue,
+  cancelCopilot: () => writingAgentHost.cancelForToolTakeover(),
+  notifyHistory: action => writingAgentHost.notifyHistory(action)
+})
+const {
+  pendingWritingGhost, pendingGhostAdoption, adoptionImpact, clearAdoptionImpact,
+  atomicHistoryBusy, currentGhostTarget, hasGhostAdoptionUndoBoundary,
+  hasGhostAdoptionRedoBoundary, hasStructureUndoBoundary, hasStructureRedoBoundary,
+  invalidateNotebookAtomicHistory, clearNotebookAtomicRedoHistory, getAuthoringNarrativeRun,
+  lastCompiledContextManifest, contextRunPinnedIds, contextRunExcludedIds,
+  authoringRunReferenceQuery, authoringRunReferenceNotice, authoringRunReferenceCatalog,
+  reconciledAuthoringRunReferences, addAuthoringRunReference, removeAuthoringRunReference,
+  refreshAuthoringRunReference, blockWorkflow, blockPreview, blockDraftText,
+  blockDraftOriginalText, previousBlockDraftText, blockComposer, composerFailure,
+  blockAdoptionBusy, composerPeople, resolveBlockComposerTarget, openBlockComposer,
+  closeBlockComposer, dismissBlockPreview, restoreBlockDraft, submitBlockTurn,
+  acceptBlockPreview, handleRetryAuthoringPersist, saveBlockDraftAsExploration, authoringTask,
+  authoringTaskBusy, authoringTaskNotice, characterIfExperiment, characterIfActive,
+  characterIfBranches, characterIfActiveBranch, ifBusy, ifPlans, planIfBranch,
+  selectIfDirection, switchIfDraft, retryIfDraft, writeIfBranchDraft,
+  startCharacterIfExperiment, interventionComposer, interventionGhostTeleportReady,
+  lastInterventionUmbrellaReceipt, interventionImpactGroups, interventionCandidateGroups,
+  interventionCandidateReviewPendingCount, interventionRehearsalScopeResult,
+  interventionRehearsalDirections, interventionGhosts, interventionBatchGhosts,
+  interventionGhostInDual, interventionDisplayTarget, historyInteractionLocked,
+  activeWritingMutationLocked, authoringCollaborationEnabled, RehearsalReviewSurface,
+  authoringRehearsalState, authoringRehearsalBusy, authoringRehearsalError,
+  authoringRehearsalActive, openAuthoringRehearsalInspector,
+  closeAuthoringCollaborationInspector, startAuthoringRehearsalRoom,
+  proposeAuthoringRehearsalDirection, voteAuthoringRehearsalProposal,
+  generateAuthoringRehearsalProposal, promoteAuthoringRehearsalBranch,
+  copyAuthoringRehearsalInvite, leaveAuthoringRehearsalRoom, prepareAuthoringIntervention,
+  reviewInterventionCandidate, selectInterventionRehearsal, runInterventionRehearsal,
+  updateInterventionGhost, retryInterventionGhost, discardInterventionGhost,
+  openInterventionComposer, closeInterventionComposer, selectInterventionGhost,
+  persistPendingInterventionAdoption, adoptInterventionGhost, adoptAllInterventionGhosts,
+  abandonBlockComposer, cancelAuthoringTask, handleNotebookHistoryCommand, undoAuthoringTask,
+  handleEditorHistoryKeyForward, buildWritingTaskContext, buildLiveContextDependencyRevisions,
+  rejectLockedNotebookMutation, rejectActiveWritingMutation, undoNotebookEdit,
+  redoNotebookEdit, onNotebookDocumentUpdate, onNotebookUnitTransition, blockDraftRef,
+  isApplyingAtomicNotebookHistory
+} = intervention
+
 function clearFirstRunGuideQuery() {
   if (String(route.query.guide || '') !== 'first-run') return
   const query = { ...route.query }
@@ -5626,872 +3030,60 @@ function advanceFirstRunGuide(stage) {
 watch([selectedBookId, () => String(route.query.guide || '')], ([bookIdValue, guide]) => {
   if (bookIdValue && guide === 'first-run') activateFirstRun(bookIdValue)
 }, { immediate: true })
-watch(blockDraftText, () => {
-  if (!blockPreview.value || pendingGhostAdoption.value) return
-  blockComposer.failure = null
-  blockComposer.staleResult = null
-})
-function authoringRunReferenceScopeKey(target = {}) {
-  return [target.projectId, target.documentRole, target.documentId, target.unitId, target.nodeId]
-    .map((value) => String(value || ''))
-    .join(':')
-}
-function buildInterventionPositionIndex() {
-  const index = buildCurrentAuthoringSearchIndex()
-  if (!index?.ok) return null
-  return buildWritingAuthoringPositionIndex({
-    projectId: selectedBookId.value,
-    chapterOrderRevision: index.chapterOrderRevision,
-    documents: index.documents.map((source, order) => ({
-      projectId: selectedBookId.value,
-      documentId: source.documentId || source.sourceId,
-      documentRole: source.sourceKind === 'exploration' ? 'exploration' : 'manuscript',
-      chapterId: source.chapterId || '',
-      title: source.title,
-      order,
-      documentRevision: source.sourceRevision,
-      documentSchemaRevision: source.document?.revision,
-      document: source.document
-    }))
-  })
-}
-function getAuthoringInterventionRunner() {
-  if (authoringInterventionRunner) return authoringInterventionRunner
-  const evidenceReader = createAuthoringKnowledgeQuerySession()
-  authoringInterventionRunner = createAuthoringInterventionSession({
-    prepareEvidence: (input) => evidenceReader.prepare({
-      ...input,
-      liveSource: captureMainDocumentSource(),
-      sceneProjection: sceneProjection.value
-    }),
-    collectEvidenceRevisions: (session) => evidenceReader.collectCurrentRevisions(session, {
-      liveSource: captureMainDocumentSource(),
-      sceneProjection: sceneProjection.value
-    }),
-    readPositionIndex: () => buildInterventionPositionIndex(),
-    readTypedLinks: ({ projectId, target, positionIndex }) => readAuthoringOutlineCausalLinks({
-      projectId,
-      target,
-      positionIndex,
-      outlineNodes: wt3OutlineNodes.value,
-      outlineEdges: wt3OutlineEdges.value
-    })
-  })
-  return authoringInterventionRunner
-}
-function getAuthoringInterventionRehearsalRunner() {
-  if (authoringInterventionRehearsalRunner) return authoringInterventionRehearsalRunner
-  authoringInterventionRehearsalRunner = createAuthoringInterventionRehearsalRun({
-    reconcileSession: (session, options) => getAuthoringInterventionRunner().reconcile(session, options),
-    generateDrafts: generateAuthoringInterventionRehearsalDrafts
-  })
-  return authoringInterventionRehearsalRunner
-}
-function readCurrentRehearsalTarget(locator = {}) {
-  const position = buildInterventionPositionIndex()?.entries?.find((entry) => (
-    String(entry.documentId || '') === String(locator.documentId || '')
-    && String(entry.unitId || '') === String(locator.unitId || '')
-    && String(entry.nodeId || '') === String(locator.nodeId || '')
-  ))
-  if (!position) return null
-  return {
-    ...locator,
-    documentRevision: position.documentRevision,
-    unitRevision: position.unitRevision,
-    nodeRevision: position.nodeRevision
-  }
-}
-const collaborationWorkflow = useAuthoringCollaborationWorkflow({
-  enabled: import.meta.env.VITE_COLLABORATION_V2_ENABLED === 'true',
-  canStart: () => interventionComposer.phase === 'ready' && Boolean(interventionComposer.session) && Boolean(interventionRehearsalScopeResult.value?.ok),
-  session: () => interventionComposer.session,
-  scope: () => interventionRehearsalScopeResult.value,
-  runRehearsal: () => getAuthoringInterventionRehearsalRunner(),
-  readTarget: readCurrentRehearsalTarget,
-  sourceRef: sourceRefForAuthoringEvidenceLocator,
-  reconcileEvidence: (session) => getAuthoringInterventionRunner().reconcile(session),
-  openInspector: () => openInspectorTool('collaboration', { pinned: true }),
-  isInspectorActive: () => activeInspectorTool.value === 'collaboration',
-  closeInspector: () => closeWritingInspector(),
-  leaveInspector: () => {
-    closeWritingInspector({ restoreSurface: false })
-    activeInspectorTool.value = 'annotations'
-  },
-  notify: (message) => authoringTask.notify(message),
-  applyPromotion: async (prepared) => {
-    interventionComposer.open = true
-    interventionComposer.target = prepared.session.target
-    interventionComposer.originalText = prepared.session.intervention?.before || ''
-    interventionComposer.session = prepared.session
-    interventionComposer.rehearsalSelection = prepared.selection
-    interventionComposer.rehearsalResult = prepared.result
-    interventionComposer.phase = 'ghosts'
-    interventionComposer.activeGhostId = prepared.ghostIds?.[0] || ''
-    if (interventionComposer.activeGhostId) await selectInterventionGhost(interventionComposer.activeGhostId)
-  }
-})
-const {
-  enabled: authoringCollaborationEnabled,
-  ReviewSurface: RehearsalReviewSurface,
-  state: authoringRehearsalState,
-  busy: authoringRehearsalBusy,
-  error: authoringRehearsalError,
-  active: authoringRehearsalActive,
-  open: openAuthoringRehearsalInspector,
-  closeInspector: closeAuthoringCollaborationInspector,
-  start: startAuthoringRehearsalRoom,
-  propose: proposeAuthoringRehearsalDirection,
-  vote: voteAuthoringRehearsalProposal,
-  generate: generateAuthoringRehearsalProposal,
-  promote: promoteAuthoringRehearsalBranch,
-  queueAdoptionReceipt: queueAuthoringRehearsalAdoptionReceipt,
-  copyInvite: copyAuthoringRehearsalInvite,
-  leave: leaveAuthoringRehearsalRoom,
-  dispose: disposeAuthoringRehearsalController
-} = collaborationWorkflow
-const interventionWorkflow = useAuthoringInterventionWorkflow({
-  state: interventionComposer,
-  scopeResult: interventionRehearsalScopeResult,
-  ghosts: interventionGhosts,
-  clearResult: clearInterventionRehearsalResult,
-  isAuthoringTaskBusy: () => authoringTaskBusy.value,
-  getSessionRunner: () => getAuthoringInterventionRunner(),
-  getRehearsalRunner: () => getAuthoringInterventionRehearsalRunner(),
-  selectGhost: (ghostId) => selectInterventionGhost(ghostId),
-  close: (options) => closeInterventionComposer(options)
-})
-const {
-  prepare: prepareAuthoringIntervention,
-  reviewCandidate: reviewInterventionCandidate,
-  selectDirection: selectInterventionRehearsal,
-  rehearse: runInterventionRehearsal,
-  updateGhost: updateInterventionGhost,
-  retryGhost: retryInterventionGhost,
-  discardGhost: discardInterventionGhost
-} = interventionWorkflow
-function openInterventionComposer(target = notebookSelection.value) {
-  if (authoringTaskBusy.value || wt3ActiveDoc.value) return false
-  const frozenTarget = resolveBlockComposerTarget(target || {})
-  const node = getWritingNodeById(frozenTarget.nodeId)
-  const originalText = getWritingNodeText(node).trim()
-  if (!frozenTarget.unitId || !frozenTarget.nodeId || !originalText) return false
-  if (sceneLaboratory.open) closeSceneLaboratory({ restoreSelection: false })
-  if (blockComposer.open) abandonBlockComposer({ restoreSelection: false })
-  writingAgentHost.cancelForToolTakeover()
-  interventionWorkflow.cancel()
-  interventionComposer.open = true
-  interventionComposer.phase = 'draft'
-  interventionComposer.target = frozenTarget
-  interventionComposer.originalText = originalText
-  interventionComposer.session = null
-  interventionComposer.notice = ''
-  interventionComposer.evidenceCount = 0
-  interventionComposer.candidateReviews = {}
-  interventionComposer.rehearsalSelection = null
-  clearInterventionRehearsalResult()
-  notebookEditorRef.value?.blur?.()
-  return true
-}
-function closeInterventionComposer({ restoreSelection = true } = {}) {
-  if (!interventionComposer.open) return false
-  if (interventionComposer.pendingAdoption) {
-    interventionComposer.persistError = interventionComposer.persistError || tr('正文修改尚未保存，请先重试保存。')
-    return false
-  }
-  const bookmark = interventionComposer.target?.selectionBookmark
-  interventionWorkflow.cancel()
-  interventionComposer.open = false
-  interventionComposer.phase = 'draft'
-  interventionComposer.target = null
-  interventionComposer.originalText = ''
-  interventionComposer.session = null
-  interventionComposer.notice = ''
-  interventionComposer.evidenceCount = 0
-  interventionComposer.candidateReviews = {}
-  interventionComposer.rehearsalSelection = null
-  clearInterventionRehearsalResult()
-  if (restoreSelection) nextTick(() => restoreBlockSelection(bookmark))
-  return true
-}
-async function selectInterventionGhost(ghostId = '') {
-  if (interventionComposer.pendingAdoption && interventionComposer.pendingAdoption.ghostId !== ghostId) return false
-  const ghost = interventionGhosts.value.find((item) => item.id === ghostId)
-  if (!ghost) return false
-  const documentId = String(ghost.target?.documentId || '')
-  interventionGhostTeleportReady.value = false
-  interventionComposer.activeGhostId = ghost.id
-  if (documentId && documentId !== String(selectedChapterId.value || '')) {
-    if (!openChapterInDual(documentId)) return false
-    for (let attempt = 0; attempt < 4; attempt += 1) {
-      await nextTick()
-      if (typeof document !== 'undefined' && document.getElementById('authoring-dual-block-gap')) break
-      await new Promise((resolve) => requestAnimationFrame(resolve))
-    }
-    interventionGhostTeleportReady.value = Boolean(
-      typeof document !== 'undefined' && document.getElementById('authoring-dual-block-gap')
-    )
-    await nextTick()
-    dualPaneRef.value?.focusWritingUnit?.(ghost.target?.unitId)
-    document.getElementById('authoring-dual-block-gap')?.scrollIntoView?.({ block: 'center' })
-  }
-  await nextTick()
-  if (!interventionGhostInDual.value) {
-    notebookEditorRef.value?.focusWritingUnit?.(ghost.target?.unitId)
-    document.getElementById('authoring-block-gap')?.scrollIntoView?.({ block: 'center' })
-  }
-  return true
-}
-function readMainInterventionTarget(expected = {}) {
-  if (String(expected.documentId || '') !== String(selectedChapterId.value || '')) return null
-  const unit = (writingDocument.value?.content || []).find((item) => (
-    String(item?.attrs?.unitId || '') === String(expected.unitId || '')
-  ))
-  const node = (unit?.content || []).find((item) => (
-    String(item?.attrs?.nodeId || '') === String(expected.nodeId || '')
-  ))
-  if (!unit || !node) return null
-  return {
-    projectId: String(selectedBookId.value || ''),
-    documentId: String(selectedChapterId.value || ''),
-    documentRole: 'manuscript',
-    chapterId: String(selectedChapterId.value || ''),
-    unitId: String(unit.attrs.unitId || ''),
-    nodeId: String(node.attrs.nodeId || ''),
-    documentRevision: currentDocumentRevision(),
-    unitRevision: String(unit.attrs.unitRevision ?? ''),
-    nodeRevision: String(node.attrs.nodeRevision ?? ''),
-    nodeText: getWritingNodeText(node),
-    document: cloneAuthoringRunValue(writingDocument.value),
-    markdown: String(markdownContent.value || ''),
-    title: String(currentChapterTitle.value || '')
-  }
-}
-function readLiveInterventionAdoptionTarget(ghost) {
-  const expected = ghost?.target || {}
-  const surface = String(expected.documentId || '') === String(selectedChapterId.value || '')
-    ? readMainInterventionTarget(expected)
-    : dualPaneRef.value?.readLiveInterventionTarget?.(expected) || null
-  if (!surface) return null
-  // F3 session 的 documentRevision 来自全书 position index；主/副编辑器各自
-  // 的 surface revision 只用于窗口恢复。采用核对必须回到同一 canonical 口径。
-  const position = buildInterventionPositionIndex()?.entries?.find((entry) => (
-    String(entry.documentId || '') === String(expected.documentId || '')
-    && String(entry.unitId || '') === String(expected.unitId || '')
-    && String(entry.nodeId || '') === String(expected.nodeId || '')
-  ))
-  if (!position) return null
-  return {
-    ...surface,
-    documentRevision: position.documentRevision,
-    unitRevision: position.unitRevision,
-    nodeRevision: position.nodeRevision,
-    nodeText: position.text
-  }
-}
-async function persistPendingInterventionAdoption() {
-  const pending = interventionComposer.pendingAdoption
-  if (!pending || interventionComposer.adoptingGhostId) return false
-  interventionComposer.adoptingGhostId = pending.ghostId
-  interventionComposer.persistError = ''
-  const inMain = String(pending.adoption.target.documentId) === String(selectedChapterId.value || '')
-  let persisted = false
-  try {
-    persisted = inMain
-      ? saveCurrentChapter({ automaticHistory: false })
-      : dualPaneRef.value?.persistInterventionAdoption?.() === true
-  } catch {
-    persisted = false
-  }
-  if (!persisted) {
-    interventionComposer.adoptingGhostId = ''
-    interventionComposer.persistError = tr('保存失败，草稿与正文修改仍保留；不会再次生成。')
-    return false
-  }
-  await nextTick()
-  const live = readLiveInterventionAdoptionTarget(pending.ghost)
-  const finalized = markAuthoringInterventionAdoptionPersisted(pending.adoption, live)
-  if (!finalized.ok) {
-    interventionComposer.adoptingGhostId = ''
-    interventionComposer.persistError = tr('保存后无法核对目标修订，请保留当前页面并重试核对。')
-    return false
-  }
-  lastInterventionUmbrellaReceipt.value = createAuthoringInterventionSingleReceipt(finalized.receipt)
-  try {
-    const observerReceipt = await commitDirectAuthoringObservation({
-      text: pending.adoption.afterText,
-      sourceRefs: pending.adoption.sourceRefs,
-      memoryProjectId: selectedBookId.value,
-      documentId: pending.adoption.target.documentId,
-      chapterId: pending.adoption.target.chapterId,
-      unitId: pending.adoption.target.unitId,
-      unitRevision: Number(live?.unitRevision || 0),
-      sourceDocumentRevision: live?.documentRevision || ''
-    })
-    if (!observerReceipt) throw new Error('observer-schedule-failed')
-  } catch {
-    authoringObserverWarning.value = normalizeAuthoringFailure({
-      phase: 'observer',
-      code: 'AUTHORING_INTERVENTION_OBSERVER_FAILED',
-      message: tr('正文已保存，相关记忆将在稍后刷新'),
-      retryable: true
-    })
-  }
-  queueAuthoringRehearsalAdoptionReceipt(1)
-  const discarded = discardAuthoringInterventionGhost(interventionComposer.rehearsalResult, pending.ghostId)
-  interventionComposer.pendingAdoption = null
-  interventionComposer.adoptingGhostId = ''
-  interventionComposer.persistError = ''
-  if (!discarded.ok || !discarded.result.drafts.length) {
-    closeInterventionComposer({ restoreSelection: false })
-  } else {
-    interventionComposer.rehearsalResult = discarded.result
-    await selectInterventionGhost(discarded.result.drafts[0].id)
-  }
-  authoringTask.notify(tr('这一处已采用并保存；其他排演草稿未改变'), { canUndo: true })
-  return true
-}
-async function adoptInterventionGhost(ghostId = '') {
-  if (interventionComposer.phase !== 'ghosts' || interventionComposer.pendingAdoption || interventionComposer.adoptingGhostId) return false
-  const ghost = interventionGhosts.value.find((item) => item.id === ghostId)
-  if (!ghost || ghost.status !== 'fresh') return false
-  interventionComposer.adoptingGhostId = ghost.id
-  interventionComposer.persistError = ''
-  const reconciled = await getAuthoringInterventionRunner().reconcile(interventionComposer.session)
-  if (!reconciled?.ok || reconciled.stale) {
-    interventionComposer.adoptingGhostId = ''
-    interventionComposer.notice = tr('原文或依据已经变化；已有草稿可查看，但不能采用。')
-    interventionComposer.rehearsalResult = Object.freeze({
-      ...interventionComposer.rehearsalResult,
-      status: 'stale',
-      adoptable: false,
-      drafts: Object.freeze(interventionGhosts.value.map((draft) => Object.freeze({ ...draft, status: 'stale' })))
-    })
-    return false
-  }
-  const live = readLiveInterventionAdoptionTarget(ghost)
-  const prepared = prepareAuthoringInterventionAdoption({
-    session: interventionComposer.session,
-    result: interventionComposer.rehearsalResult,
-    ghost,
-    liveTarget: live
-  })
-  if (!prepared.ok) {
-    interventionComposer.adoptingGhostId = ''
-    interventionComposer.notice = tr('目标正文已经变化，请重新核对后再排演。')
-    interventionComposer.persistError = tr('目标正文已经变化，请重新核对后再排演。')
-    return false
-  }
-  const protection = authoringHistory.recordProtection({
-    chapterId: prepared.adoption.target.chapterId,
-    chapterTitle: live.title,
-    reason: 'before-adoption',
-    document: live.document,
-    markdown: live.markdown,
-    annotations: prepared.adoption.target.documentId === String(selectedChapterId.value || '') ? chapterAnnotations.value : [],
-    operation: 'intervention-single-group',
-    transactionId: prepared.adoption.id
-  })
-  if (!protection.ok) {
-    interventionComposer.adoptingGhostId = ''
-    interventionComposer.persistError = tr('无法保存采用前版本，正文没有变化。')
-    return false
-  }
-  if (prepared.adoption.target.documentId === String(selectedChapterId.value || '')) {
-    writingSnapshots.value = authoringHistory.refreshSnapshots(prepared.adoption.target.chapterId)
-  }
-  const changed = prepared.adoption.target.documentId === String(selectedChapterId.value || '')
-    ? notebookEditorRef.value?.replaceNodeRanges?.([prepared.adoption.patch], { origin: 'writing-agent' }) === true
-    : dualPaneRef.value?.applyInterventionAdoption?.(prepared.adoption.patch) === true
-  if (!changed) {
-    interventionComposer.adoptingGhostId = ''
-    interventionComposer.persistError = tr('编辑器没有接受这次修改，正文未变化。')
-    return false
-  }
-  cancelContentSave()
-  interventionComposer.pendingAdoption = Object.freeze({ ghostId: ghost.id, ghost, adoption: prepared.adoption })
-  interventionComposer.adoptingGhostId = ''
-  return persistPendingInterventionAdoption()
-}
-function protectInterventionUmbrella(receipt, book) {
-  const chapterIds = [...new Set((receipt?.groups || []).map((group) => group.target?.chapterId).filter(Boolean))]
-  for (const chapterId of chapterIds) {
-    const chapter = (book?.chapters || []).find((item) => String(item?.id || '') === String(chapterId))
-    if (!chapter?.editorDocument) return false
-    const protection = authoringHistory.recordProtection({
-      chapterId: chapter.id,
-      chapterTitle: chapter.title,
-      reason: 'before-adoption',
-      document: chapter.editorDocument,
-      markdown: chapter.content || getWritingDocumentMarkdown(chapter.editorDocument),
-      annotations: chapter.annotations || [],
-      operation: 'intervention-umbrella',
-      transactionId: receipt.id
-    })
-    if (!protection.ok) return false
-  }
-  return true
-}
-function reloadInterventionBookSurfaces(nextBooks) {
-  acceptPageBooks(nextBooks)
-  const nextBook = books.value.find((book) => String(book.id) === String(selectedBookId.value))
-  chapters.value = nextBook?.chapters || []
-  if (!wt3ActiveDoc.value) {
-    reloadMainChapterAfterSearchReplace(chapters.value.find((chapter) => (
-      String(chapter.id) === String(selectedChapterId.value)
-    )))
-  }
-  const dualSource = dualPaneRef.value?.getActiveSource?.()
-  if (dualSource?.kind === 'chapter') {
-    const dualChapter = chapters.value.find((chapter) => String(chapter.id) === String(dualSource.id))
-    if (dualChapter?.editorDocument) {
-      dualPaneRef.value?.reloadSearchSource?.({
-        sourceKind: 'chapter',
-        sourceId: dualChapter.id,
-        title: dualChapter.title,
-        document: dualChapter.editorDocument,
-        markdown: dualChapter.content
-      })
-    }
-  }
-  writingBlockHistory.value = selectedChapterId.value ? authoringHistory.refreshBlockHistory(selectedChapterId.value) : []
-  writingSnapshots.value = selectedChapterId.value ? authoringHistory.refreshSnapshots(selectedChapterId.value) : []
-}
-function recordInterventionBlockHistory(beforeBook, afterBook, receipt, source) {
-  for (const chapterId of [...new Set((receipt?.groups || []).map((group) => group.target?.chapterId).filter(Boolean))]) {
-    const before = (beforeBook?.chapters || []).find((chapter) => String(chapter.id) === String(chapterId))
-    const after = (afterBook?.chapters || []).find((chapter) => String(chapter.id) === String(chapterId))
-    if (!before?.editorDocument || !after?.editorDocument) continue
-    const entries = buildWritingBlockHistoryEntries({
-      chapterId,
-      chapterTitle: after.title,
-      previousDocument: before.editorDocument,
-      nextDocument: after.editorDocument,
-      source
-    })
-    if (entries.length) authoringHistory.appendBlockEntries(entries)
-  }
-}
-async function adoptAllInterventionGhosts() {
-  const ghosts = interventionBatchGhosts.value
-  if (interventionComposer.phase !== 'ghosts' || ghosts.length < 2
-    || interventionComposer.pendingAdoption || interventionComposer.adoptingGhostId) return false
-  interventionComposer.adoptingGhostId = 'all'
-  interventionComposer.persistError = ''
-  if (!saveCurrentChapter({ automaticHistory: false }) || dualPaneRef.value?.prepareClose?.() === false) {
-    interventionComposer.adoptingGhostId = ''
-    interventionComposer.persistError = tr('当前正文无法保存，批量采用尚未执行。')
-    return false
-  }
-  const reconciled = await getAuthoringInterventionRunner().reconcile(interventionComposer.session)
-  if (!reconciled?.ok || reconciled.stale) {
-    interventionComposer.adoptingGhostId = ''
-    interventionComposer.notice = tr('原文或依据已经变化；已有草稿可查看，但不能批量采用。')
-    interventionComposer.rehearsalResult = Object.freeze({
-      ...interventionComposer.rehearsalResult,
-      status: 'stale',
-      adoptable: false,
-      drafts: Object.freeze(interventionGhosts.value.map((draft) => Object.freeze({ ...draft, status: 'stale' })))
-    })
-    return false
-  }
-  const latestBooks = loadWritingBooks()
-  const latestBook = latestBooks.find((book) => String(book.id) === String(selectedBookId.value))
-  const prepared = prepareAuthoringInterventionUmbrella({
-    session: interventionComposer.session,
-    result: interventionComposer.rehearsalResult,
-    ghosts,
-    positionIndex: buildInterventionPositionIndex(),
-    book: latestBook
-  })
-  if (!prepared.ok) {
-    interventionComposer.adoptingGhostId = ''
-    interventionComposer.persistError = prepared.reason === 'intervention-umbrella-target-conflict'
-      ? tr('多个草稿指向同一位置，请逐一选择后采用。')
-      : tr('部分目标已经变化，批量采用没有写入正文。')
-    return false
-  }
-  if (!protectInterventionUmbrella(prepared.receipt, latestBook)) {
-    interventionComposer.adoptingGhostId = ''
-    interventionComposer.persistError = tr('无法保存采用前版本，批量采用没有写入正文。')
-    return false
-  }
-  const nextBooks = latestBooks.map((book) => (
-    String(book.id) === String(prepared.receipt.projectId) ? prepared.nextBook : book
-  ))
-  if (!saveWritingBooksDurable(nextBooks).ok) {
-    interventionComposer.adoptingGhostId = ''
-    interventionComposer.persistError = tr('保存失败，批量采用没有写入正文；草稿仍已保留。')
-    return false
-  }
-  recordInterventionBlockHistory(latestBook, prepared.nextBook, prepared.receipt, 'intervention-umbrella')
-  reloadInterventionBookSurfaces(nextBooks)
-  invalidateNotebookAtomicHistory()
-  authoringTask.invalidateReceipt()
-  try {
-    const first = prepared.receipt.groups[0]
-    const observerReceipt = await commitDirectAuthoringObservation({
-      text: prepared.receipt.groups.map((group) => group.afterText).join('\n\n'),
-      sourceRefs: [...new Set(prepared.receipt.groups.flatMap((group) => group.sourceRefs || []))],
-      memoryProjectId: selectedBookId.value,
-      documentId: first.target.documentId,
-      chapterId: first.target.chapterId,
-      unitId: first.target.unitId,
-      unitRevision: Number(first.afterUnitRevision || 0),
-      sourceDocumentRevision: String(first.afterDocumentRevision || '')
-    })
-    if (!observerReceipt) throw new Error('observer-schedule-failed')
-  } catch {
-    authoringObserverWarning.value = normalizeAuthoringFailure({
-      phase: 'observer', code: 'AUTHORING_INTERVENTION_OBSERVER_FAILED',
-      message: tr('正文已保存，相关记忆将在稍后刷新'), retryable: true
-    })
-  }
-  queueAuthoringRehearsalAdoptionReceipt(prepared.receipt.groupCount)
-  lastInterventionUmbrellaReceipt.value = prepared.receipt
-  const changedCount = prepared.receipt.groupCount
-  const chapterCount = prepared.receipt.chapterCount
-  closeInterventionComposer({ restoreSelection: false })
-  authoringTask.notify(tr('已采用 {value0} 处 · {value1} 章；未修改现场、大纲或世界事实', { value0: changedCount, value1: chapterCount }), { canUndo: true })
-  return true
-}
-async function undoInterventionUmbrella() {
-  const receipt = lastInterventionUmbrellaReceipt.value
-  if (!receipt || String(receipt.projectId) !== String(selectedBookId.value)) return false
-  if (!saveCurrentChapter({ automaticHistory: false }) || dualPaneRef.value?.prepareClose?.() === false) {
-    authoringTask.notify(tr('当前正文保存失败，尚未撤销这次介入'))
-    return false
-  }
-  const latestBooks = loadWritingBooks()
-  const latestBook = latestBooks.find((book) => String(book.id) === String(receipt.projectId))
-  const undo = prepareAuthoringInterventionUmbrellaUndo({ receipt, book: latestBook })
-  if (!undo.ok) {
-    lastInterventionUmbrellaReceipt.value = null
-    authoringTask.notify(tr('采用后的目标又被修改，不能越过新修改撤销'))
-    return false
-  }
-  const nextBooks = latestBooks.map((book) => (
-    String(book.id) === String(receipt.projectId) ? undo.nextBook : book
-  ))
-  if (!saveWritingBooksDurable(nextBooks).ok) {
-    authoringTask.notify(tr('撤销保存失败，正文仍保持采用后的状态'))
-    return false
-  }
-  const undoneReceipt = { ...receipt, groups: undo.undoneGroups }
-  recordInterventionBlockHistory(latestBook, undo.nextBook, undoneReceipt, 'intervention-umbrella-undo')
-  reloadInterventionBookSurfaces(nextBooks)
-  lastInterventionUmbrellaReceipt.value = null
-  try {
-    await gameStore.handleAuthoringProseUndo({
-      sourceRefs: [...new Set(undo.undoneGroups.flatMap((group) => group.sourceRefs || []))],
-      revision: currentDocumentRevision(),
-      reason: 'intervention-umbrella-undo'
-    })
-  } catch {
-    authoringObserverWarning.value = normalizeAuthoringFailure({
-      phase: 'observer', code: 'AUTHORING_INTERVENTION_UNDO_OBSERVER_FAILED',
-      message: tr('正文已撤销，记忆状态将在稍后刷新'), retryable: true
-    })
-  }
-  authoringTask.notify(undo.unsafeGroups.length
-    ? tr('已撤销 {value0} 处；{value1} 处有后续修改，未覆盖', { value0: undo.undoneGroups.length, value1: undo.unsafeGroups.length })
-    : tr('已撤销本次介入的 {value0} 处正文修改', { value0: undo.undoneGroups.length }))
-  return true
-}
-watch(() => currentDocumentRevision(), (revision) => {
-  if (!interventionComposer.open || !interventionComposer.session) return
-  if (interventionComposer.pendingAdoption || interventionComposer.adoptingGhostId) return
-  if (String(interventionComposer.target?.documentRevision || '') === String(revision || '')) return
-  interventionWorkflow.markDocumentStale()
-})
-watch(knowledgeAssistantRevisionSignal, () => interventionWorkflow.reconcileKnowledgeChange())
-onBeforeUnmount(() => {
-  interventionWorkflow.cancel()
-  disposeAuthoringRehearsalController()
-})
-function restoreBlockSelection(bookmark) {
-  notebookEditorRef.value?.restoreSelectionBookmark?.(bookmark)
-}
-function abandonBlockComposer({ restoreSelection = false } = {}) {
-  return abandonBlockComposerWorkflow({ shouldRestoreSelection: restoreSelection, preserveRecovery: true })
-}
-const { perform: performBlockPreviewAdoption } = useAuthoringGhostAdoptionWorkflow({
-  preview: blockPreview,
-  draftText: blockDraftText,
-  originalText: blockDraftOriginalText,
-  pendingAdoption: pendingGhostAdoption,
-  composer: blockComposer,
-  rehearsalDraftSource,
-  composerSourceRefs,
-  rehearsalDraftSourceIsCurrent: (source) => rehearsal.draftSourceIsCurrent(source),
-  collectLiveDependencies: (session) => getAuthoringRunSessionAdapter().collectLiveDependencies(session),
-  buildLiveDependencyRevisions: () => buildLiveContextDependencyRevisions(),
-  currentGhostTarget: (target) => currentGhostTarget(target),
-  cancelPendingSaves: () => {
-    cancelContentSave()
-    cancelTitleSave()
-  },
-  cancelContentSave: () => cancelContentSave(),
-  persistProtectionBase: () => saveCurrentChapter({ automaticHistory: false }),
-  recordProtection: ({ reason, operation, transactionId }) => authoringHistory.recordProtection({
-    chapterId: selectedChapterId.value,
-    chapterTitle: currentChapterTitle.value,
-    reason,
-    document: writingDocument.value,
-    markdown: markdownContent.value,
-    annotations: chapterAnnotations.value,
-    operation,
-    transactionId
-  }),
-  refreshSnapshots: () => {
-    writingSnapshots.value = authoringHistory.refreshSnapshots(selectedChapterId.value)
-  },
-  currentBodyRevision: () => currentDocumentBodyRevision(),
-  currentDocumentRevision: () => currentDocumentRevision(),
-  readSceneBeatDraft: () => blockDraftRef.value?.getSceneBeatDraft?.(),
-  applyToEditor: ({ preview, candidate, adoptedText, beatDraft, proposedUnits }) => {
-    const sceneId = String(candidate.runSession?.sceneProjection?.sceneId
-      || `scene-beat-${String(beatDraft?.fingerprint || candidate.id).slice(0, 24)}`)
-    return preview.operation === 'rewrite-unit'
-      ? notebookEditorRef.value?.replaceWritingUnit?.({
-          text: adoptedText,
-          originRefs: preview.originRefs,
-          unitId: preview.afterUnitId,
-          expectedUnitRevision: preview.expectedUnitRevision
-        })
-      : notebookEditorRef.value?.insertWritingUnitBatch?.({
-          units: proposedUnits,
-          originRefs: preview.originRefs,
-          sceneId,
-          beatFingerprint: beatDraft?.fingerprint || candidate.id,
-          afterUnitId: preview.afterUnitId,
-          expectedUnitRevision: preview.expectedUnitRevision
-        })
-  },
-  readProjectState: () => ({
-    worldbookId: selectedBookWorldbookId.value,
-    sceneAnchors: sceneAnchors.value,
-    outlineNodes: wt3OutlineNodes.value,
-    outlineEdges: wt3OutlineEdges.value
-  }),
-  rollbackEditorWrite: () => {
-    applyingAtomicNotebookHistory = true
-    try {
-      notebookEditorRef.value?.undo?.()
-    } finally {
-      applyingAtomicNotebookHistory = false
-    }
-    fenceNotebookHistory()
-  },
-  invalidatePreviousReceipts: () => {
-    clearNotebookAtomicRedoHistory()
-    authoringTask.invalidateReceipt()
-  },
-  applyProjectDeltas: (deltas) => {
-    sceneAnchors.value = deltas.sceneAnchors
-    wt3OutlineNodes.value = deltas.outlineNodes
-    const book = books.value.find((item) => String(item.id) === String(selectedBookId.value))
-    if (book) book.outlineNodes = deltas.outlineNodes
-  },
-  readInsertedUnit: (unitId) => cloneAuthoringRunValue(
-    (writingDocument.value?.content || []).find((unit) => unit?.attrs?.unitId === unitId)
-  ),
-  persistAdoption: (exploration) => (
-    exploration ? wt3PersistActiveDoc()?.ok === true : saveCurrentChapter({ preservePageOutline: true })
-  ),
-  verifyPersistedAdoption: (adoption) => {
-    const book = loadWritingBooks().find(item => String(item.id) === String(selectedBookId.value))
-    const stored = adoption.documentRole === 'exploration'
-      ? book?.explorationDocuments?.find(item => String(item.id) === String(wt3ActiveDocId.value))
-      : book?.chapters?.find(item => String(item.id) === String(selectedChapterId.value))
-    if (!stored) return false
-    const units = stored.editorDocument?.content || []
-    if (adoption.documentRole !== 'exploration' && !adoption.insertedUnitIds.every(id => units.some(unit => unit.attrs?.unitId === id))) return false
-    const normalize = text => String(text || '').replace(/\s+/g, '')
-    const text = normalize(adoption.documentRole === 'exploration' ? stored.content : getChapterMarkdown(stored))
-    return String(adoption.adoptedText).split(/\n\s*\n/).filter(part => part.trim()).every(part => text.includes(normalize(part)))
-  },
-  observeAdoption: async (adoption) => {
-    const unitId = adoption.insertedUnitIds?.at(-1) || adoption.insertedUnitId
-    const unit = (writingDocument.value?.content || []).find((item) => item?.attrs?.unitId === unitId)
-    const receipt = await commitDirectAuthoringObservation({
-      text: adoption.adoptedText,
-      sourceRefs: adoption.sourceRefs,
-      memoryProjectId: selectedBookId.value,
-      documentId: selectedChapterId.value,
-      chapterId: selectedChapterId.value,
-      unitId,
-      unitRevision: Number(unit?.attrs?.unitRevision || 0),
-      sourceDocumentRevision: currentDocumentRevision()
-    })
-    if (!receipt) throw new Error('observer-schedule-failed')
-  },
-  reportObserverFailure: () => {
-    authoringObserverWarning.value = normalizeAuthoringFailure({
-      phase: 'observer', code: 'AUTHORING_OBSERVER_REFRESH_FAILED',
-      message: tr('正文已保存，现场状态将在稍后刷新'), retryable: true
-    })
-  },
-  consumeCharacterIfBranch: () => {
-    const otherBranch = characterIfActive.value ? (characterIfActiveBranch.value === 'A' ? 'B' : 'A') : null
-    if (!otherBranch) return null
-    ifBranchDrafts.value = { ...ifBranchDrafts.value, [characterIfActiveBranch.value]: null }
-    characterIfExperiment.stale('adopted-other-branch')
-    sceneLaboratory.notice = tr('正文已变化。另一支仅保留供阅读或留作构思，重新对照需重新核对现场。')
-    return otherBranch
-  },
-  clearAdoptedDraft: () => {
-    blockPreview.value = null
-    rehearsalDraftSource.value = null
-    blockDraftText.value = ''
-    blockDraftOriginalText.value = ''
-    pendingWritingGhost.value = null
-    pendingGhostAdoption.value = null
-    clearAuthoringSceneRunIntents()
-  },
-  captureRehearsalAdoption: ({ committedReceipt, draftSource }) => {
-    rehearsalMemoryWorkflow.capture({
-      adoptionReceipt: committedReceipt,
-      draftSource,
-      formalLocator: {
-        bookId: selectedBookId.value,
-        chapterId: selectedChapterId.value,
-        writingUnitId: committedReceipt.insertedUnitIds?.at(-1) || committedReceipt.insertedUnitId,
-        revision: committedReceipt.afterDocumentRevision,
-        text: committedReceipt.adoptedText
-      }
-    })
-  },
-  commitUndoReceipt: (receipt) => pushNotebookAtomicUndoReceipt({ kind: 'ghost-adoption', ...receipt }),
-  fenceEditorHistory: () => fenceNotebookHistory(),
-  finishComposer: () => {
-    blockComposer.open = false
-    blockComposer.target = null
-    blockComposer.failure = null
-    blockComposer.staleResult = null
-    blockComposer.initialInstruction = ''
-    clearAuthoringRunReferences()
-  },
-  showImpact: (impact, focus) => showAdoptionImpact(impact, focus),
-  notifySuccess: ({ adoption, exploration }) => {
-    authoringTask.notify(exploration
-      ? (adoption.operation === 'rewrite-unit' ? tr('当前探索文本块已替换') : tr('推演已纳入探索稿'))
-      : (adoption.operation === 'rewrite-unit' ? tr('当前文本块已替换') : tr('推演已纳入正文')), { canUndo: true })
-  },
-  restoreOtherIfBranch: (branch) => {
-    if (!blockAdoptionBusy.value && ifBranchDrafts.value[branch]) switchIfDraft(branch)
-  }
-})
-// 复验修复 3：行动者/对象优先从共享投影解析（世界书角色的名字不依赖旧 encountered 列表）。
-// Task 9：现场人物名单（投影在场 + 视角），供 Composer 行动者/对象选择。
-// 本次 AI 参考：低敏感度 ledger，只描述采用/截断，不含任何原文。
-const contextLedger = computed(() => {
-  const ledger = lastExecutionLedger.value
-  if (ledger?.parts?.length) return ledger
-  const parts = []
-  const chapter = books.value
-    .find((item) => item.id === selectedBookId.value)
-    ?.chapters?.find((item) => item.id === selectedChapterId.value)
-  if (chapter) {
-    parts.push({
-      kind: 'prose',
-      status: 'included',
-      chars: Number(chapter.wordCount || 0),
-      sourceRefs: [`chapter:${chapter.id}`]
-    })
-  }
-  return { parts }
-})
-// 派生观察器 UI 状态：常规观察保持安静，只有 typed exception 需要用户裁决。
-const authoringExceptions = ref([])
-// 观察器刷新失败警告：出现在现场条/检查器状态里，绝不要求用户重新生成正文。
-const authoringObserverWarning = shallowRef(null)
-function refreshAuthoringObserverState() {
-  const derived = gameStore.getAuthoringDerivedState?.() || []
-  // 保留观察的正文摘要、来源与 revision 证据（Task 5 Step 5）：
-  // 调度事件只是诊断账本；现场必须读取真正完成的 derived-state，并只收
-  // 当前书/章。关系提取器产出姓名时，在绑定世界书中解析为稳定角色 ID。
-  authoringObservations.value = derived
-    .filter((observation) => (
-      String(observation?.projectId || '') === selectedBookId.value
-      && String(observation?.chapterId || '') === String(selectedChapterId.value || '')
-    ))
-    .map((observation) => ({
-      id: String(observation.id || ''),
-      kind: String(observation.kind || ''),
-      text: String(observation.text || observation.summary || ''),
-      subjectId: String(observation.subjectId || resolveObserverCharacterId(observation.subject) || ''),
-      objectId: String(observation.objectId || resolveObserverCharacterId(observation.object) || ''),
-      relation: String(observation.relation || ''),
-      unitId: String(observation.unitId || ''),
-      unitRevision: Number(observation.unitRevision || 0),
-      documentRevision: String(observation.documentRevision || ''),
-      sourceRefs: Array.isArray(observation.sourceRefs) ? observation.sourceRefs : [],
-      status: String(observation.status || 'applied')
-    }))
-  // typed exception（locked-conflict / identity-ambiguity / destructive-retcon）进入审阅队列。
-  const knownIds = new Set(authoringExceptions.value.map((item) => item.id))
-  const pending = (gameStore.getAuthoringObserverExceptions?.() || [])
-    .filter((exception) => !knownIds.has(exception.id))
-    .map((exception) => ({
-      id: exception.id,
-      reason: exception.reason,
-      summary: exception.summary || exception.text || ''
-    }))
-  if (pending.length) authoringExceptions.value.push(...pending)
-}
-function resolveObserverCharacterId(value) {
-  const label = String(value || '').trim()
-  if (!label) return ''
-  const entry = (boundWorldbook.value?.entries || []).find((candidate) => (
-    candidate?.type === 'character'
-    && [candidate.name, ...(Array.isArray(candidate.keys) ? candidate.keys : [])]
-      .some((name) => String(name || '').trim() === label)
-  ))
-  return String(entry?.id || '')
-}
-function currentAuthoringObserverTarget(unitId = activeWritingUnitId.value) {
-  const unit = (writingDocument.value?.content || [])
-    .find((candidate) => String(candidate?.attrs?.unitId || '') === String(unitId || ''))
-  return {
-    memoryProjectId: selectedBookId.value,
-    documentId: wt3ActiveDoc.value?.id || selectedChapterId.value,
-    chapterId: selectedChapterId.value,
-    unitId: String(unit?.attrs?.unitId || unitId || ''),
-    unitRevision: Number(unit?.attrs?.unitRevision || 0),
-    sourceDocumentRevision: currentDocumentRevision()
-  }
-}
-let stopAuthoringObserverResultSubscription = null
-onMounted(() => {
-  stopAuthoringObserverResultSubscription = gameStore.subscribeAuthoringObserverResults?.(() => {
-    refreshAuthoringObserverState()
-  }) || null
-})
-onBeforeUnmount(() => {
-  stopAuthoringObserverResultSubscription?.()
-  stopAuthoringObserverResultSubscription = null
-})
-const {
-  visibleExceptions: authoringVisibleExceptions,
-  resolveException: resolveAuthoringException
-} = useAuthoringObservers({
-  observations: authoringObservations,
-  exceptions: authoringExceptions,
-  onResolve: (exceptionId) => {
-    authoringExceptions.value = authoringExceptions.value.filter((item) => item.id !== exceptionId)
-  }
-})
-function cancelAuthoringTask() {
-  invalidateBlockRequest()
-  authoringTask.cancel()
-}
 // —— 受控记忆投影：普通候选静默提示，异常才进审阅面板 ——
-const authoringMemoryNotice = ref(null)
-const memoryReviewOpen = ref(false)
-const authoringMemoryCandidates = ref([])
-let memoryNoticeTimer = null
-// 行内写作助手的页面编排 owner:光标/组合态/触发调度/互斥仲裁收口在
-// host;agent(composable)只保留请求身份、timer 与候选内核。
+const {
+  authoringMemoryNotice,
+  memoryReviewOpen,
+  authoringMemoryCandidates,
+  rememberSelectionFromMenu,
+  confirmAuthoringMemoryCandidate,
+  rejectAuthoringMemoryCandidate,
+  pinAuthoringMemoryCandidate,
+  demoteAuthoringMemoryCandidate,
+  supersedeAuthoringMemoryCandidate,
+  mergeAuthoringMemoryCandidate,
+  canJumpToMemorySource,
+  jumpToMemorySource,
+  openAuthoringKnowledgeEvidence,
+  closeMemoryReview
+} = useAuthoringMemoryReview({
+  router,
+  gameStore,
+  books,
+  selectedBookId,
+  selectedChapterId,
+  boundWorldbook,
+  writingDocument,
+  notebookEditorRef,
+  notebookSelection,
+  selectionActionsVisible,
+  activeWritingPane,
+  inspectorOpen,
+  activeInspectorTool,
+  inspectorOutlineNodeId,
+  wt3OutlineNodes,
+  directoryHost,
+  authoringTask,
+  knowledgeAssistant,
+  activeDocumentSourceRef,
+  currentDocumentRevision,
+  findChapterAcrossBooks,
+  openBook: bookId => openBook(bookId),
+  openBookAtChapter,
+  selectChapter,
+  openExplorationDoc,
+  openProjectSettingsSurface,
+  openWorldbookMentionDetail,
+  selectInspectorTool,
+  clearInspectorReturnSurface,
+  closeWritingInspector,
+  clearAdoptionImpact,
+  onBookChanged: () => {
+    lastInterventionUmbrellaReceipt.value = null
+    quickWordEnabledIds.value = []
+    showQuickWords.value = false
+  }
+})
 const writingAgentHost = useInlineWritingAgentHost({
   cursorRef: copilotCursorPos,
   compositionRef: writingCompositionActive,
@@ -6529,586 +3121,11 @@ const writingAgentHost = useInlineWritingAgentHost({
   })
 })
 const writingInteractionOwner = writingAgentHost.interactionOwner
-function showMemoryNotice(text, count = 0, reviewable = false) {
-  authoringMemoryNotice.value = { text, count, reviewable }
-  if (memoryNoticeTimer) clearTimeout(memoryNoticeTimer)
-  memoryNoticeTimer = setTimeout(() => {
-    authoringMemoryNotice.value = null
-    memoryNoticeTimer = null
-  }, 4000)
-}
-function refreshAuthoringMemoryCandidates() {
-  const currentProjectId = String(selectedBookId.value || '')
-  const belongsToCurrentProject = (item) => (
-    item.scope === 'project' && String(item.scopeId || '') === currentProjectId
-  )
-  const pending = (listMemoryCandidates({ status: 'pending' }) || []).filter(belongsToCurrentProject)
-  const staleSources = listMemoryCandidates({ status: 'stale' }).filter((item) => (
-    belongsToCurrentProject(item)
-    && (
-      item.metadata?.staleReason === 'source-revision-changed'
-      && !item.metadata?.supersededBy
-    )
-  ))
-  const exceptions = [...pending, ...staleSources]
-  // 默认只显示异常：冲突、来源失效、身份歧义。
-  authoringMemoryCandidates.value = exceptions.filter((item) => (
-    item.status === 'stale'
-    || (Array.isArray(item.conflictsWith) && item.conflictsWith.length)
-    || item.metadata?.staleReason
-    || item.metadata?.migrationWarning === 'identity-ambiguity'
-  ))
-}
-async function rememberSelectionFromMenu() {
-  selectionActionsVisible.value = false
-  const selectionText = window.getSelection?.()?.toString?.() || ''
-  if (!selectionText.trim()) return
-  try {
-    const documentSourceRef = activeDocumentSourceRef()
-    const unitSourceRef = notebookSelection.value?.unitId
-      ? `unit:${notebookSelection.value.unitId}`
-      : ''
-    const result = await gameStore.rememberAuthoringSelection({
-      content: selectionText,
-      // 与召回同口径：显式记住挂在当前书，而不是 active worldbook。
-      projectId: selectedBookId.value || '',
-      sourceRefs: [documentSourceRef, unitSourceRef].filter(Boolean),
-      sourceRevision: currentDocumentRevision()
-    })
-    showMemoryNotice(result?.candidate ? tr('已加入待确认事实') : tr('没有可提取的事实'), result?.candidate ? 0 : 0)
-    refreshAuthoringMemoryCandidates()
-  } catch {
-    showMemoryNotice(tr('记忆保存失败，请重试'))
-  }
-}
-async function confirmAuthoringMemoryCandidate(candidateId) {
-  // 确认 = 显式升级为 accepted 权威；缺来源 revision 的 derived 记录会被拒绝。
-  const confirmed = confirmMemoryCandidate(candidateId)
-  if (!confirmed) {
-    showMemoryNotice(tr('该候选缺少来源引用或来源版本，无法确认为记忆'))
-  }
-  refreshAuthoringMemoryCandidates()
-  if (!authoringMemoryCandidates.value.length) memoryReviewOpen.value = false
-}
-async function rejectAuthoringMemoryCandidate(candidateId) {
-  rejectMemoryCandidate(candidateId)
-  refreshAuthoringMemoryCandidates()
-  if (!authoringMemoryCandidates.value.length) memoryReviewOpen.value = false
-}
-function pinAuthoringMemoryCandidate(candidateId) {
-  updateMemoryCandidate(candidateId, { importanceOverride: 1 })
-}
-function demoteAuthoringMemoryCandidate(candidateId) {
-  updateMemoryCandidate(candidateId, { importanceOverride: 0.25 })
-}
-// append-only 替换：新 revision 带 supersedes[]，旧条目统一 stale。
-function supersedeAuthoringMemoryCandidate(candidateId) {
-  const result = replaceMemoryCandidateConflicts(candidateId)
-  if (!result?.success) {
-    showMemoryNotice(tr('没有可替换的冲突记忆'))
-  }
-  refreshAuthoringMemoryCandidates()
-  if (!authoringMemoryCandidates.value.length) memoryReviewOpen.value = false
-  return result
-}
-// append-only 合并：合并内容成为新 revision，旧条目统一 stale。
-function mergeAuthoringMemoryCandidate(candidateId) {
-  const result = mergeMemoryCandidateConflicts(candidateId)
-  if (!result?.success) {
-    showMemoryNotice(result?.reason === 'no-conflicts' ? tr('没有可合并的冲突记忆') : tr('合并失败'))
-  }
-  refreshAuthoringMemoryCandidates()
-  if (!authoringMemoryCandidates.value.length) memoryReviewOpen.value = false
-  return result
-}
-function parseMemorySourceRef(value) {
-  if (typeof value !== 'string') return { type: '', id: '' }
-  const separator = value.indexOf(':')
-  return separator > 0
-    ? { type: value.slice(0, separator), id: value.slice(separator + 1) }
-    : { type: '', id: '' }
-}
-function canJumpToMemorySource(value) {
-  return ['chapter', 'unit', 'exploration'].includes(parseMemorySourceRef(value).type)
-}
-function findMemoryUnitLocation(unitId) {
-  const currentUnit = (writingDocument.value?.content || []).find((unit) => (
-    String(unit?.attrs?.unitId || '') === String(unitId || '')
-  ))
-  if (currentUnit && selectedChapterId.value) {
-    return { bookId: selectedBookId.value, chapterId: selectedChapterId.value, unitId }
-  }
-  for (const book of books.value) {
-    for (const chapter of book.chapters || []) {
-      if ((chapter.editorDocument?.content || []).some((unit) => (
-        String(unit?.attrs?.unitId || '') === String(unitId || '')
-      ))) return { bookId: book.id, chapterId: chapter.id, unitId }
-    }
-  }
-  return null
-}
-function openMemoryChapterSource(chapterId) {
-  const found = findChapterAcrossBooks(chapterId)
-  if (!found) return false
-  if (String(found.book.id) !== String(selectedBookId.value)) {
-    return openBookAtChapter(found.book.id, chapterId)
-  }
-  if (String(selectedChapterId.value) !== String(chapterId)) return selectChapter(chapterId)
-  nextTick(() => notebookEditorRef.value?.focus?.())
-  return true
-}
-function jumpToMemorySource(item) {
-  const refs = (item?.sourceRefs || []).map(parseMemorySourceRef)
-  const source = ['unit', 'exploration', 'chapter']
-    .map((type) => refs.find((ref) => ref.type === type && ref.id))
-    .find(Boolean)
-  if (!source) return false
-  memoryReviewOpen.value = false
-  if (source.type === 'chapter') return openMemoryChapterSource(source.id)
-  if (source.type === 'exploration') {
-    const owner = books.value.find((book) => listExplorationDocuments(book.id)
-      .some((document) => String(document.id) === String(source.id)))
-    if (!owner) return false
-    if (String(owner.id) !== String(selectedBookId.value) && !openBook(owner.id)) return false
-    return Boolean(openExplorationDoc(source.id))
-  }
-  const location = findMemoryUnitLocation(source.id)
-  if (!location || !openMemoryChapterSource(location.chapterId)) return false
-  nextTick(() => nextTick(() => notebookEditorRef.value?.focusWritingUnit?.(location.unitId)))
-  return true
-}
-function openAuthoringKnowledgeEvidence(evidence) {
-  const locator = evidence?.locator
-  if (!locator || String(evidence?.projectId || '') !== String(selectedBookId.value || '')) {
-    authoringTask.notify(tr('这条依据不属于当前作品，未打开'))
-    return false
-  }
-  // 点击依据是作者主动改变阅读位置，不是临时 inspector 的焦点借用。
-  // 一旦开始导航就作废旧返回点，避免随后关闭助手把作者拉回点击前选区。
-  clearInspectorReturnSurface()
-  void knowledgeAssistant.refreshStaleness()
-  const closeNarrowAssistant = (
-    (locator.kind === 'manuscript' || locator.kind === 'scene')
-    && inspectorOpen.value
-    && activeInspectorTool.value === 'ai'
-    && typeof window !== 'undefined'
-    && window.matchMedia?.('(max-width: 720px)')?.matches
-  )
-  if (closeNarrowAssistant) {
-    closeWritingInspector({ restoreSurface: false })
-    nextTick(() => navigateAuthoringKnowledgeEvidence(evidence))
-    return true
-  }
-  return navigateAuthoringKnowledgeEvidence(evidence)
-}
-function navigateAuthoringKnowledgeEvidence(evidence) {
-  const locator = evidence?.locator
-  if (!locator) return false
-  if (locator.kind === 'manuscript' || locator.kind === 'scene') {
-    activeWritingPane.value = 'main'
-    const chapterId = String(locator.chapterId || '')
-    if (!chapterId || (chapterId !== String(selectedChapterId.value || '') && !selectChapter(chapterId))) {
-      authoringTask.notify(tr('原文章节已删除或暂时无法打开'))
-      return false
-    }
-    nextTick(() => nextTick(() => {
-      if (locator.nodeId && Number.isFinite(Number(locator.start))) {
-        notebookEditorRef.value?.selectNodeRange?.(
-          locator.nodeId,
-          Number(locator.start) || 0,
-          locator.nodeId,
-          Number(locator.end) || Number(locator.start) || 0
-        )
-      } else if (locator.nodeId) notebookEditorRef.value?.focusNode?.(locator.nodeId)
-      else if (locator.unitId) notebookEditorRef.value?.focusWritingUnit?.(locator.unitId)
-    }))
-    return true
-  }
-  if (locator.kind === 'source-document') {
-    const source = boundWorldbook.value?.sourceDocuments?.find(document => String(document.id) === locator.documentId)
-    if (!source || String(boundWorldbook.value?.id) !== locator.worldbookId || (locator.contentHash && locator.contentHash !== source.contentHash)) {
-      authoringTask.notify(tr('资料已变化，请重新检索。')); return false
-    }
-    void openProjectSettingsSurface('sources', { extraQuery: { sourceId: locator.documentId, contentHash: locator.contentHash,
-      chunkId: locator.chunkId, start: locator.start, end: locator.end } })
-    return true
-  }
-  if (locator.kind === 'worldbook-entry') {
-    if (String(locator.worldbookId || '') !== String(boundWorldbook.value?.id || '')) {
-      authoringTask.notify(tr('设定已删除或与当前作品解绑'))
-      return false
-    }
-    openWorldbookMentionDetail(locator.entryId)
-    return true
-  }
-  if (locator.kind === 'outline-node') {
-    const exists = wt3OutlineNodes.value.some((node) => String(node?.id || '') === String(locator.nodeId || ''))
-    if (!exists) {
-      authoringTask.notify(tr('大纲节点已删除'))
-      return false
-    }
-    inspectorOutlineNodeId.value = ''
-    selectInspectorTool('outline')
-    nextTick(() => { inspectorOutlineNodeId.value = String(locator.nodeId) })
-    return true
-  }
-  if (locator.kind === 'exploration') {
-    if (!openExplorationDoc(locator.documentId)) {
-      authoringTask.notify(tr('速记已删除或暂时无法打开'))
-      return false
-    }
-    return true
-  }
-  if (locator.kind === 'memory-source') {
-    const memory = listMemoryCandidates({ status: null }).find((item) => String(item?.id || '') === String(locator.memoryId || ''))
-    if (!memory || !jumpToMemorySource(memory)) {
-      authoringTask.notify(tr('记忆的原始来源已不可用'))
-      return false
-    }
-    return true
-  }
-  if (locator.kind === 'history') {
-    const historyNodeId = String(locator.historyNodeId || locator.historyId || '')
-    if (openProjectSettingsSurface('map', { historyNodeId })) return true
-    router.push({ name: 'settings-world-map', query: { historyNodeId } })
-    return true
-  }
-  return false
-}
-function closeMemoryReview() {
-  memoryReviewOpen.value = false
-}
-onMounted(() => {
-  window.addEventListener('memory-candidate-created', handleMemoryCandidateCreated)
-  refreshAuthoringMemoryCandidates()
-})
-onBeforeUnmount(() => {
-  window.removeEventListener('memory-candidate-created', handleMemoryCandidateCreated)
-  if (memoryNoticeTimer) clearTimeout(memoryNoticeTimer)
-  clearAdoptionImpact()
-})
-function handleMemoryCandidateCreated(event) {
-  const detail = event?.detail || {}
-  if (detail.scope !== 'project' || String(detail.scopeId || '') !== String(selectedBookId.value || '')) return
-  refreshAuthoringMemoryCandidates()
-  // 常规自动派生只更新安静的全局记忆入口；只有真实冲突/来源异常
-  // 才在当前书的 AI 检查器里给出一次可打开的聚合提示。
-  if (!detail.attention || !authoringMemoryCandidates.value.length) return
-  const count = authoringMemoryCandidates.value.length
-  showMemoryNotice(tr('有 {count} 条记忆冲突待确认', { count }), count, true)
-}
-watch(selectedBookId, () => {
-  lastInterventionUmbrellaReceipt.value = null
-  refreshAuthoringMemoryCandidates()
-  quickWordEnabledIds.value = []
-  showQuickWords.value = false
-  memoryReviewOpen.value = false
-  authoringMemoryNotice.value = null
-  if (memoryNoticeTimer) {
-    clearTimeout(memoryNoticeTimer)
-    memoryNoticeTimer = null
-  }
-})
-function applyGhostAdoptionDeltaState(receipt, direction) {
-  const redo = direction === 'redo'
-  sceneAnchors.value = normalizeSceneAnchors(redo ? receipt.appliedAnchors : receipt.previousAnchors)
-  wt3OutlineNodes.value = normalizeOutlineNodes(redo ? receipt.appliedOutlineNodes : receipt.previousOutlineNodes)
-  const book = books.value.find((item) => String(item.id) === String(selectedBookId.value))
-  if (book) book.outlineNodes = wt3OutlineNodes.value
-}
-function persistGhostAdoptionHistory(receipt) {
-  return receipt.documentRole === 'exploration'
-    ? wt3PersistActiveDoc()?.ok === true
-    : saveCurrentChapter({ preservePageOutline: true })
-}
-function ghostDocumentMatchesReceipt(receipt, direction) {
-  const redo = direction === 'redo'
-  if (receipt.operation === 'rewrite-unit') {
-    return currentDocumentContainsGhostUnit(receipt)
-  }
-  return currentDocumentBodyRevision() === (redo ? receipt.afterBodyRevision : receipt.beforeBodyRevision)
-    && (redo ? currentDocumentContainsGhostUnit(receipt) : currentDocumentContainsNoGhostUnits(receipt))
-}
-async function undoGhostAdoption() {
-  const receipt = lastGhostAdoptionReceipt.value
-  if (!hasGhostAdoptionUndoBoundary.value) return false
-  if (!canUndoGhostAdoption.value) {
-    authoringTask.notify(tr('当前场或大纲已变化，无法只撤正文；请先处理这些变更'))
-    return false
-  }
-  writingAgentHost.notifyHistory('historyUndo')
-  atomicHistoryBusy.value = true
-  applyingAtomicNotebookHistory = true
-  try {
-    const restored = receipt.operation === 'rewrite-unit'
-      ? notebookEditorRef.value?.restoreWritingUnitSnapshot?.({
-          unitId: receipt.insertedUnitId,
-          snapshot: receipt.beforeUnitSnapshot
-        })
-      : notebookEditorRef.value?.undo?.()
-    if (receipt.operation === 'rewrite-unit' ? !restored?.ok : !restored) {
-      authoringTask.notify(receipt.operation === 'rewrite-unit'
-        ? tr('无法恢复重写前文本块：{value0}', { value0: restored?.reason || 'editor-unavailable' })
-        : tr('当前编辑历史不可用，未执行撤销'))
-      return false
-    }
-    if (!ghostDocumentMatchesReceipt(receipt, 'undo')) {
-      if (receipt.operation === 'rewrite-unit') {
-        notebookEditorRef.value?.restoreWritingUnitSnapshot?.({ unitId: receipt.insertedUnitId, snapshot: receipt.afterUnitSnapshot })
-      } else notebookEditorRef.value?.redo?.()
-      fenceNotebookHistory()
-      authoringTask.notify(tr('撤销历史与推演事务不一致，已恢复正文并隔离旧历史'))
-      return false
-    }
-    applyGhostAdoptionDeltaState(receipt, 'undo')
-    if (!persistGhostAdoptionHistory(receipt)) {
-      if (receipt.operation === 'rewrite-unit') {
-        notebookEditorRef.value?.restoreWritingUnitSnapshot?.({ unitId: receipt.insertedUnitId, snapshot: receipt.afterUnitSnapshot })
-      } else notebookEditorRef.value?.redo?.()
-      applyGhostAdoptionDeltaState(receipt, 'redo')
-      authoringTask.notify(tr('撤销保存失败，正文与当前场已恢复到撤销前'))
-      return false
-    }
-    if (receipt.documentRole !== 'exploration') {
-      try {
-        await gameStore.handleAuthoringProseUndo({
-          sourceRefs: receipt.operation === 'rewrite-unit'
-            ? [receipt.observationSourceRef]
-            : (receipt.insertedUnitIds?.length ? receipt.insertedUnitIds : [receipt.insertedUnitId])
-                .map((unitId) => `unit:${unitId}`),
-          revision: currentDocumentRevision(),
-          reason: 'ghost-adoption-undo'
-        })
-      } catch {
-        authoringObserverWarning.value = normalizeAuthoringFailure({
-          phase: 'observer', code: 'AUTHORING_OBSERVER_REFRESH_FAILED',
-          message: tr('正文已撤销，记忆状态将在稍后刷新'), retryable: true
-        })
-      }
-    }
-    const historyReceipt = receipt.operation === 'rewrite-unit'
-      ? Object.freeze({
-          ...receipt,
-          beforeUnitSnapshot: cloneAuthoringRunValue((writingDocument.value?.content || [])
-            .find((unit) => unit?.attrs?.unitId === receipt.insertedUnitId))
-        })
-      : receipt
-    notebookAtomicUndoReceipts.value = notebookAtomicUndoReceipts.value.slice(0, -1)
-    notebookAtomicRedoReceipts.value = [...notebookAtomicRedoReceipts.value, historyReceipt]
-    if (receipt.operation === 'rewrite-unit') fenceNotebookHistory()
-    authoringTask.notify(receipt.operation === 'rewrite-unit'
-      ? tr('已恢复重写前的文本块')
-      : tr('已同时撤销推演正文、当前场与大纲变更'))
-    return true
-  } finally {
-    applyingAtomicNotebookHistory = false
-    atomicHistoryBusy.value = false
-  }
-}
-async function redoGhostAdoption() {
-  const receipt = lastGhostUndoReceipt.value
-  if (!hasGhostAdoptionRedoBoundary.value) return false
-  if (!canRedoGhostAdoption.value) {
-    authoringTask.notify(tr('当前场或大纲已变化，无法安全重做这次推演'))
-    return false
-  }
-  writingAgentHost.notifyHistory('historyRedo')
-  atomicHistoryBusy.value = true
-  applyingAtomicNotebookHistory = true
-  try {
-    const restored = receipt.operation === 'rewrite-unit'
-      ? notebookEditorRef.value?.restoreWritingUnitSnapshot?.({
-          unitId: receipt.insertedUnitId,
-          snapshot: receipt.afterUnitSnapshot
-        })
-      : notebookEditorRef.value?.redo?.()
-    if (receipt.operation === 'rewrite-unit' ? !restored?.ok : !restored) {
-      authoringTask.notify(receipt.operation === 'rewrite-unit'
-        ? tr('无法重新应用文本块重写：{value0}', { value0: restored?.reason || 'editor-unavailable' })
-        : tr('当前编辑历史不可用，未执行重做'))
-      return false
-    }
-    if (!ghostDocumentMatchesReceipt(receipt, 'redo')) {
-      if (receipt.operation === 'rewrite-unit') {
-        notebookEditorRef.value?.restoreWritingUnitSnapshot?.({ unitId: receipt.insertedUnitId, snapshot: receipt.beforeUnitSnapshot })
-      } else notebookEditorRef.value?.undo?.()
-      fenceNotebookHistory()
-      authoringTask.notify(tr('重做历史与推演事务不一致，已保持撤销状态并隔离旧历史'))
-      return false
-    }
-    applyGhostAdoptionDeltaState(receipt, 'redo')
-    if (!persistGhostAdoptionHistory(receipt)) {
-      if (receipt.operation === 'rewrite-unit') {
-        notebookEditorRef.value?.restoreWritingUnitSnapshot?.({ unitId: receipt.insertedUnitId, snapshot: receipt.beforeUnitSnapshot })
-      } else notebookEditorRef.value?.undo?.()
-      applyGhostAdoptionDeltaState(receipt, 'undo')
-      authoringTask.notify(tr('重做保存失败，正文与当前场仍保持撤销状态'))
-      return false
-    }
-    if (receipt.documentRole !== 'exploration') {
-      const observerUnitId = receipt.insertedUnitIds?.at(-1) || receipt.insertedUnitId
-      const insertedUnit = (writingDocument.value?.content || [])
-        .find((unit) => unit?.attrs?.unitId === observerUnitId)
-      const observerReceipt = await commitDirectAuthoringObservation({
-        text: receipt.adoptedText || '',
-        sourceRefs: [...new Set([
-          ...(receipt.sourceRefs || []),
-          ...(receipt.insertedUnitIds?.length ? receipt.insertedUnitIds : [receipt.insertedUnitId])
-            .map((unitId) => `unit:${unitId}`)
-        ])],
-        memoryProjectId: selectedBookId.value,
-        documentId: selectedChapterId.value,
-        chapterId: selectedChapterId.value,
-        unitId: observerUnitId,
-        unitRevision: Number(insertedUnit?.attrs?.unitRevision || 0),
-        sourceDocumentRevision: currentDocumentRevision()
-      })
-      if (!observerReceipt) {
-        authoringObserverWarning.value = normalizeAuthoringFailure({
-          phase: 'observer',
-          code: 'AUTHORING_OBSERVER_REFRESH_FAILED',
-          message: tr('正文已重做，现场状态将在稍后刷新'),
-          retryable: true
-        })
-      }
-    }
-    const historyReceipt = receipt.operation === 'rewrite-unit'
-      ? Object.freeze({
-          ...receipt,
-          afterUnitSnapshot: cloneAuthoringRunValue((writingDocument.value?.content || [])
-            .find((unit) => unit?.attrs?.unitId === receipt.insertedUnitId))
-        })
-      : receipt
-    notebookAtomicRedoReceipts.value = notebookAtomicRedoReceipts.value.slice(0, -1)
-    notebookAtomicUndoReceipts.value = [...notebookAtomicUndoReceipts.value, historyReceipt]
-    if (receipt.operation === 'rewrite-unit') fenceNotebookHistory()
-    authoringTask.notify(receipt.operation === 'rewrite-unit'
-      ? tr('已重新应用文本块重写')
-      : tr('已同时重做推演正文、当前场与大纲变更'), { canUndo: true })
-    return true
-  } finally {
-    applyingAtomicNotebookHistory = false
-    atomicHistoryBusy.value = false
-  }
-}
-function snapshotWritingAnnotationState(annotations = activeEditorAnnotations.value) {
-  return normalizeWritingAnnotations(annotations, activeAnnotationScopeKey()).map((annotation) => ({
-    ...annotation,
-    target: annotation.target ? { ...annotation.target } : null,
-    selector: annotation.selector ? { ...annotation.selector } : null
-  }))
-}
-function fingerprintWritingAnnotationState(annotations = activeEditorAnnotations.value) {
-  const stable = snapshotWritingAnnotationState(annotations)
-    .sort((left, right) => String(left.id || '').localeCompare(String(right.id || '')))
-  return buildDocumentRevision('annotations', JSON.stringify(stable))
-}
-function applyStructureSideState(receipt, direction) {
-  const redo = direction === 'redo'
-  sceneAnchors.value = normalizeSceneAnchors(redo ? receipt.afterSceneAnchors : receipt.beforeSceneAnchors)
-  const annotations = snapshotWritingAnnotationState(redo ? receipt.afterAnnotations : receipt.beforeAnnotations)
-  if (receipt.documentRole === 'exploration') wt3Annotations.value = annotations
-  else chapterAnnotations.value = annotations
-  lastSceneAnchorUndoReceipt.value = null
-  scheduleAnnotationLayout()
-}
-function structureDocumentMatchesReceipt(receipt, direction) {
-  const redo = direction === 'redo'
-  return currentDocumentBodyRevision() === (redo ? receipt.afterBodyRevision : receipt.beforeBodyRevision)
-}
-async function undoStructureTransition() {
-  const receipt = lastStructureUndoReceipt.value
-  if (!hasStructureUndoBoundary.value) return false
-  if (!canUndoStructureTransition.value) {
-    authoringTask.notify(tr('当前场或批注已变化，无法安全撤销这次文本块调整'))
-    return false
-  }
-  writingAgentHost.notifyHistory('historyUndo')
-  atomicHistoryBusy.value = true
-  applyingAtomicNotebookHistory = true
-  try {
-    if (!notebookEditorRef.value?.undo?.(receipt.beforeDocument)) return false
-    if (!structureDocumentMatchesReceipt(receipt, 'undo')) {
-      notebookEditorRef.value?.redo?.(receipt.afterDocument)
-      invalidateNotebookAtomicHistory()
-      fenceNotebookHistory()
-      authoringTask.notify(tr('文本块历史与正文不一致，已恢复并隔离旧历史'))
-      return false
-    }
-    applyStructureSideState(receipt, 'undo')
-    if (!persistGhostAdoptionHistory(receipt)) {
-      notebookEditorRef.value?.redo?.(receipt.afterDocument)
-      applyStructureSideState(receipt, 'redo')
-      authoringTask.notify(tr('文本块撤销保存失败，已恢复到撤销前'))
-      return false
-    }
-    notebookAtomicUndoReceipts.value = notebookAtomicUndoReceipts.value.slice(0, -1)
-    notebookAtomicRedoReceipts.value = [...notebookAtomicRedoReceipts.value, receipt]
-    authoringTask.notify(tr('已撤销文本块调整及其当前场、批注迁移'))
-    return true
-  } finally {
-    applyingAtomicNotebookHistory = false
-    atomicHistoryBusy.value = false
-  }
-}
-async function redoStructureTransition() {
-  const receipt = lastStructureRedoReceipt.value
-  if (!hasStructureRedoBoundary.value) return false
-  if (!canRedoStructureTransition.value) {
-    authoringTask.notify(tr('当前场或批注已变化，无法安全重做这次文本块调整'))
-    return false
-  }
-  writingAgentHost.notifyHistory('historyRedo')
-  atomicHistoryBusy.value = true
-  applyingAtomicNotebookHistory = true
-  try {
-    if (!notebookEditorRef.value?.redo?.(receipt.afterDocument)) return false
-    if (!structureDocumentMatchesReceipt(receipt, 'redo')) {
-      notebookEditorRef.value?.undo?.(receipt.beforeDocument)
-      invalidateNotebookAtomicHistory()
-      fenceNotebookHistory()
-      authoringTask.notify(tr('文本块重做历史与正文不一致，已保持撤销状态'))
-      return false
-    }
-    applyStructureSideState(receipt, 'redo')
-    if (!persistGhostAdoptionHistory(receipt)) {
-      notebookEditorRef.value?.undo?.(receipt.beforeDocument)
-      applyStructureSideState(receipt, 'undo')
-      authoringTask.notify(tr('文本块重做保存失败，仍保持撤销状态'))
-      return false
-    }
-    notebookAtomicRedoReceipts.value = notebookAtomicRedoReceipts.value.slice(0, -1)
-    notebookAtomicUndoReceipts.value = [...notebookAtomicUndoReceipts.value, receipt]
-    authoringTask.notify(tr('已重做文本块调整及其当前场、批注迁移'))
-    return true
-  } finally {
-    applyingAtomicNotebookHistory = false
-    atomicHistoryBusy.value = false
-  }
-}
-function handleNotebookHistoryCommand(direction) {
-  return direction === 'redo' ? redoNotebookEdit() : undoNotebookEdit()
-}
-function undoAuthoringTask() {
-  if (lastInterventionUmbrellaReceipt.value) return undoInterventionUmbrella()
-  if (hasStructureUndoBoundary.value) return undoStructureTransition()
-  if (hasGhostAdoptionUndoBoundary.value) return undoGhostAdoption()
-  const reverted = authoringTask.undoLastRequest()
-  if (reverted) {
-    // 撤销正文事务：使该事务来源派生的记忆 stale，不静默删除。
-    gameStore.handleAuthoringProseUndo({
-      sourceRefs: [activeDocumentSourceRef()],
-      revision: currentDocumentRevision(),
-      reason: 'prose-undo'
-    })
-  }
-}
 gameStore.setAuthoringMemoryAgentEnabled(canRunAgentTask())
 const chapterDrawerOpen = ref(false)
 const chapterShelfSheetMode = ref(false)
 const chapterDrawerTriggerRef = ref(null)
 const moreToolsTriggerRef = ref(null)
-const chapterShelfRef = ref(null)
 let chapterShelfViewportCleanup = null
 const {
   activeDocumentSaveScopeKey, runDocumentBoundary, persistPendingDocument,
@@ -7143,7 +3160,7 @@ const {
   writeRecoveryDraft: () => writeCurrentWritingRecoveryDraft(),
   clearRecoveryDraft: (key) => authoringHistory.clearRecovery(key),
   getActiveRecoveryKey: () => wt3ActiveDoc.value
-    ? authoringDocumentKey({ role: 'exploration', bookId: selectedBookId.value, documentId: wt3ActiveDoc.value.id })
+    ? explorationKey(selectedBookId.value, wt3ActiveDoc.value.id)
     : selectedChapterId.value,
   notify: (message) => authoringTask.notify(message),
   getEditorText,
@@ -7188,12 +3205,6 @@ const shouldLockPageScroll = computed(() => {
   return assetInboxOpen.value || showNewBookModal.value || showManuscriptImport.value || illustratorBlocking.value
 })
 useBodyScrollLock(shouldLockPageScroll)
-// U33：键盘 undo/redo 后 PM 事务副作用可能使编辑器丢失焦点（DOM 重渲染
-// 替换含 caret 的节点），导致后续 redo 键盘事件落在 BODY 上。当选区仍在
-// 编辑器内但焦点不在时，转发 undo/redo 到编辑器。
-function handleEditorHistoryKeyForward(event) {
-  workspaceNavigationController?.forwardEditorHistoryKey(event, { undo: undoNotebookEdit, redo: redoNotebookEdit })
-}
 onMounted(() => {
   document.addEventListener('keydown', handleEditorHistoryKeyForward)
   const syncChapterShelfMode = () => {
@@ -7271,21 +3282,9 @@ function handleWritingInspectorKeydown(event) {
     closeSceneDetail()
     return
   }
-  closeActiveWritingInspector()
+  closeWritingInspector()
 }
-const activeWritingBlock = computed(() => {
-  const selection = notebookSelection.value
-  if (notebookEditorActive.value && selection?.nodeId) {
-    return getWritingBlockAtPosition(copilotCursorPos.value, markdownContent.value)
-  }
-  return getWritingBlockAtPosition(copilotCursorPos.value, markdownContent.value)
-})
-const activeWritingUnit = computed(() => {
-  const unitId = notebookSelection.value?.unitId || activeWritingUnitId.value
-  if (unitId) return (writingDocument.value?.content || []).find((unit) => unit?.attrs?.unitId === unitId) || null
-  const nodeId = notebookSelection.value?.nodeId
-  return nodeId ? getWritingUnitByNodeId(nodeId) : null
-})
+const activeWritingBlock = computed(() => getWritingBlockAtPosition(copilotCursorPos.value, markdownContent.value))
 const charCount = computed(() => getEditorText().length)
 const wordCount = computed(() => countWritingText(getEditorText(), currentBook.value?.manuscriptLanguage))
 
@@ -7456,57 +3455,6 @@ function getWritingParagraphSnapshot(position = null) {
     hasParagraph: Boolean(paragraphText)
   }
 }
-function collectWritingContext() {
-  const selectedBook = books.value.find(b => b.id === selectedBookId.value)
-  const currentChapter = selectedBook?.chapters?.find(c => c.id === selectedChapterId.value)
-  const selection = getWritingSelectionSnapshot()
-  const paragraph = getWritingParagraphSnapshot(selection.start)
-  const contextWindow = extractWritingSuggestionWindow(markdownContent.value || '', selection.start, {
-    upstream: 520,
-    downstream: 240
-  })
-  return {
-    bookId: selectedBookId.value,
-    bookTitle: selectedBook?.title || '',
-    chapterId: selectedChapterId.value,
-    chapterTitle: currentChapterTitle.value || currentChapter?.title || '',
-    wordCount: countWritingText(editorContent.value, currentBook.value?.manuscriptLanguage),
-    selectedText: selection.text || selectedText.value || '',
-    selectionStart: selection.start,
-    selectionEnd: selection.end,
-    selectionHasText: selection.hasSelection,
-    paragraphRange: { start: paragraph.start, end: paragraph.end },
-    paragraphText: paragraph.text,
-    contextWindow,
-    sourceRefs: sourceRefsToEvidenceRefs(currentChapter?.sourceRefs || []),
-    editorMode: editorMode.value,
-    totalBooks: books.value.length,
-    totalChapters: selectedBook?.chapters?.length || 0
-  }
-}
-function buildWritingTaskContext(task = {}, selectionOverride = null) {
-  const selection = selectionOverride || getWritingSelectionSnapshot()
-  const paragraph = getWritingParagraphSnapshot(selection.start)
-  const contextWindow = extractWritingSuggestionWindow(markdownContent.value || '', selection.start, {
-    upstream: 520,
-    downstream: 240
-  })
-  return {
-    ...collectWritingContext(),
-    writingTask: {
-      scope: task.scope || 'chapter',
-      label: task.label || task.question || '',
-      question: task.question || '',
-      taskType: task.taskType || ''
-    },
-    selection,
-    paragraph,
-    projectWritingContext: readChapterWritingDirection(selectedBookId.value, boundWorldbook.value, wt3ActiveDoc.value ? '' : selectedChapterId.value, markdownContent.value, selection.end),
-    contextWindow,
-    chapterOutline: buildChapterOutlineContext(chapterOutlineItems.value),
-    referenceAsset: buildCopilotAssetContext(readCurrentCopilotReference())
-  }
-}
 function readCurrentEditorCursor(content) {
   if (notebookEditorActive.value && notebookSelection.value) {
     const snapshot = readLiveWritingSelectionSnapshot()
@@ -7517,23 +3465,81 @@ function readCurrentEditorCursor(content) {
   if (!Number.isFinite(start)) return String(content || '').length
   return Math.max(0, Math.min(String(content || '').length, start))
 }
-function openAssetInbox() {
-  assetInboxOpen.value = true
-  refreshAssetInbox()
-  nextTick(() => {
-    if (!assetInboxActiveId.value && inboxAssets.value.length) {
-      assetInboxActiveId.value = inboxAssets.value[0].id
-    }
-  })
-}
-function openInboxAssetFromInspector(asset) {
-  assetInboxActiveId.value = String(asset?.id || '')
-  openAssetInbox()
-}
-function openMaterialsPage() {
-  openAssetInbox()
-  return true
-}
+const {
+  activeInboxAsset,
+  openAssetInbox,
+  openInboxAssetFromInspector,
+  openMaterialsPage,
+  closeAssetInbox,
+  refreshAssetInbox,
+  toggleInboxAssetSelection,
+  selectAllInboxAssets,
+  clearInboxAssetSelection,
+  focusInboxAsset,
+  buildCopilotAssetContext,
+  selectedCopilotReferenceAssets,
+  clearCopilotReference,
+  useAssetAsCopilotContext,
+  syncChapterOutlineToCurrentChapter,
+  addAssetToChapterOutline,
+  addSelectedAssetsToChapterOutline,
+  removeChapterOutlineItemFromChapter,
+  addManualChapterOutlineItem,
+  updateProjectOutlineFromInspector,
+  updateChapterOutlineItem,
+  moveChapterOutlineItem,
+  insertChapterOutlineItem,
+  insertAssetIntoChapter,
+  saveAssetAsMaterial,
+  acceptWorldbookDraftAsset,
+  acceptSelectedWorldbookDraftAssets,
+  insertSelectedAssetsIntoChapter,
+  recordChapterAssetSources,
+  exportCurrentChapterManuscript,
+  exportCurrentBookManuscript,
+  exportChapterStoryboardDraft,
+  archiveAsset,
+  archiveSelectedAssets,
+  rejectAsset,
+  rejectSelectedAssets
+} = useAuthoringAssetInbox({
+  books,
+  chapters,
+  selectedBookId,
+  selectedChapterId,
+  currentChapterTitle,
+  boundWorldbook,
+  worldStore,
+  markdownContent,
+  wordCount,
+  chapterOutlineItems,
+  wt3OutlineNodes,
+  assetInboxOpen,
+  assetInboxScope,
+  assetInboxKind,
+  assetInboxActiveId,
+  inboxAssets,
+  selectedInboxAssetIds,
+  quickNoteStatus,
+  pendingGhostAdoption,
+  blockPreview,
+  blockComposer,
+  writingCompositionActive,
+  referenceSource,
+  writingAgentHost,
+  editorRef,
+  authoringTask,
+  readCurrentCopilotReference,
+  activeDocumentSaveScopeKey,
+  syncCursorAndSelection,
+  copilotEnabled,
+  copilotManualTrigger,
+  saveChapters,
+  saveCurrentChapter,
+  syncMarkdownToEditor,
+  onContentChange,
+  wt3RefreshDocs
+})
 // Compatibility for old material bookmarks: open the existing asset or the novel illustrator.
 watch([() => route.query.tool, () => route.query.legacyAssetId, selectedBookId, selectedChapterId], async () => {
   const { tool, legacyAssetId, bookId } = route.query
@@ -7556,75 +3562,6 @@ watch([() => route.query.tool, () => route.query.legacyAssetId, selectedBookId, 
   await router.replace({ name: 'authoring', query })
 }, { flush: 'post' })
 
-function closeAssetInbox() {
-  assetInboxOpen.value = false
-}
-function refreshAssetInbox() {
-  const filters = { status: 'inbox' }
-  if (assetInboxScope.value === 'current-book') {
-    filters.projectId = selectedBookId.value || '__no_current_book__'
-  } else if (assetInboxScope.value === 'unbound') {
-    filters.projectId = null
-  }
-  if (assetInboxKind.value) {
-    filters.kind = assetInboxKind.value
-  }
-  inboxAssets.value = listNarrativeAssets(filters)
-  const visibleIds = new Set(inboxAssets.value.map((asset) => asset.id))
-  selectedInboxAssetIds.value = selectedInboxAssetIds.value.filter((id) => visibleIds.has(id))
-  if (!visibleIds.has(assetInboxActiveId.value)) {
-    assetInboxActiveId.value = inboxAssets.value[0]?.id || ''
-  }
-}
-function toggleInboxAssetSelection(assetId) {
-  const nextIds = [...selectedInboxAssetIds.value]
-  const idx = nextIds.indexOf(assetId)
-  if (idx >= 0) nextIds.splice(idx, 1)
-  else nextIds.push(assetId)
-  selectedInboxAssetIds.value = nextIds
-}
-function selectAllInboxAssets() {
-  selectedInboxAssetIds.value = inboxAssets.value.map((asset) => asset.id)
-}
-function clearInboxAssetSelection() {
-  selectedInboxAssetIds.value = []
-}
-function focusInboxAsset(assetId) {
-  assetInboxActiveId.value = assetId
-}
-function getSelectedInboxAssets() {
-  const picked = new Set(selectedInboxAssetIds.value)
-  return inboxAssets.value.filter((asset) => picked.has(asset.id))
-}
-// 素材状态是独立持久域：只有真正写盘后才刷新收件箱。
-// 若正文/大纲/世界书事务已先完成，失败文案明示部分成功，不伪装原子跨域写入。
-function persistInboxAssetStatus(assetIds, status, completedAction = '') {
-  const result = setNarrativeAssetsStatusDurable(assetIds, status)
-  if (result.ok) return true
-  quickNoteStatus.value = completedAction
-    ? tr('{value0}，但素材状态未保存，请重试', { value0: completedAction })
-    : tr('素材状态未保存，请重试')
-  return false
-}
-function getSelectedWorldbookDraftAssets() {
-  return getSelectedInboxAssets().filter((asset) => canConvertAssetToWorldbookEntry(asset))
-}
-const activeInboxAsset = computed(() => {
-  if (!inboxAssets.value.length) return null
-  return inboxAssets.value.find((asset) => asset.id === assetInboxActiveId.value) || inboxAssets.value[0] || null
-})
-function buildCopilotAssetContext(asset) {
-  const content = String(asset?.content || '').trim()
-  if (!content) return ''
-  const parts = [
-    asset.title ? tr('标题：{value0}', { value0: asset.title }) : '',
-    `类型：${getAssetKindLabel(asset.kind)}`,
-    asset.source ? tr('来源：{value0}', { value0: getAssetSourceDetail(asset.source) }) : '',
-    '',
-    content
-  ]
-  return parts.filter((part) => part !== '').join('\n')
-}
 function getWritingAgentPageContext(invocationTarget = null) {
   const contextProjectId = String(invocationTarget?.projectId || selectedBookId.value || '')
   const contextChapterId = String(invocationTarget?.chapterId || selectedChapterId.value || '')
@@ -7727,430 +3664,6 @@ function getWritingAgentPageContext(invocationTarget = null) {
     contextDependencyRevisions
   }
 }
-function buildLiveContextDependencyRevisions() {
-  const selectedBook = books.value.find((book) => book.id === selectedBookId.value)
-  return {
-    ...readProjectWritingContext(selectedBookId.value, boundWorldbook.value).dependencyRevisions,
-    ...collectWritingContextDependencyRevisions({
-      book: selectedBook,
-      document: { ...writingDocument.value, chapterId: selectedChapterId.value || '' },
-      sceneProjection: sceneProjection.value,
-      outlineNodes: wt3OutlineNodes.value,
-      outlineEdges: wt3OutlineEdges.value,
-      worldbook: boundWorldbook.value,
-      explorationDocuments: wt3ExplorationDocs.value,
-      referenceAssets: selectedCopilotReferenceAssets()
-    }),
-    outline: fingerprintOutline(wt3OutlineNodes.value, wt3OutlineEdges.value)
-  }
-}
-function selectedCopilotReferenceAssets() {
-  const byId = new Map()
-  for (const asset of [
-    readCurrentCopilotReference(),
-    ...inboxAssets.value.filter((item) => selectedInboxAssetIds.value.includes(item.id))
-  ]) {
-    if (asset?.id) byId.set(String(asset.id), asset)
-  }
-  return [...byId.values()]
-}
-function clearCopilotReference(options = {}) {
-  const { silent = false } = options
-  if (!referenceSource.clear()) return
-  writingAgentHost.cancelForToolTakeover()
-  if (!silent) {
-    quickNoteStatus.value = '已清除续写参考'
-  }
-}
-function useAssetAsCopilotContext(asset) {
-  // 收件箱弹层本身令 interaction owner 变为 modal;“续写参考”是作者从
-  // 收件箱发起的显式意图,确认后弹层即关闭并交还所有权,不能被自己的
-  // 弹层挡下。此处只检查真正冲突的正文占用:Ghost 采纳、块试稿、块 composer。
-  if (pendingGhostAdoption.value || blockPreview.value || blockComposer.open || writingCompositionActive.value) {
-    quickNoteStatus.value = '请先处理当前草稿或输入法组合，再设置续写参考'
-    return false
-  }
-  const content = String(asset?.content || '').trim()
-  if (!content) {
-    quickNoteStatus.value = '素材内容为空'
-    return
-  }
-  referenceSource.select(asset, { scopeKey: activeDocumentSaveScopeKey() })
-  assetInboxOpen.value = false
-  quickNoteStatus.value = `已设为续写参考：${asset.title || '未命名素材'}`
-  nextTick(() => {
-    editorRef.value?.focus()
-    syncCursorAndSelection()
-    if (copilotEnabled.value) {
-      copilotManualTrigger()
-    }
-  })
-}
-function syncChapterOutlineToCurrentChapter() {
-  const chapter = chapters.value.find(c => c.id === selectedChapterId.value)
-  if (!chapter) return
-  chapter.outlineItems = normalizeChapterOutlineItems(chapterOutlineItems.value)
-  saveChapters()
-}
-function addInboxAssetsToChapterOutline(assets = []) {
-  if (!selectedChapterId.value) {
-    quickNoteStatus.value = '先选择章节'
-    return null
-  }
-  const result = addAssetsToChapterOutline(chapterOutlineItems.value, assets)
-  if (!result.addedItems.length) {
-    quickNoteStatus.value = result.skippedCount ? tr('所选素材已在纲要中或内容为空') : tr('先选择素材')
-    return result
-  }
-  chapterOutlineItems.value = result.items
-  const addedIds = new Set(result.addedItems.map((item) => item.assetId).filter(Boolean))
-  recordChapterAssetSources(assets.filter((asset) => addedIds.has(asset.id)))
-  syncChapterOutlineToCurrentChapter()
-  return result
-}
-function addAssetToChapterOutline(asset) {
-  const result = addInboxAssetsToChapterOutline([asset])
-  if (!result?.addedItems.length) return
-  if (!persistInboxAssetStatus([asset.id], 'accepted', '章节纲要已更新')) return
-  refreshAssetInbox()
-  quickNoteStatus.value = `已加入章节纲要：${result.addedItems[0].title}，会参与续写和章节分镜`
-}
-function addSelectedAssetsToChapterOutline() {
-  const selectedAssets = getSelectedInboxAssets()
-  if (!selectedAssets.length) {
-    quickNoteStatus.value = '先选择素材'
-    return
-  }
-  const result = addInboxAssetsToChapterOutline(selectedAssets)
-  if (!result?.addedItems.length) return
-  const acceptedIds = result.addedItems.map((item) => item.assetId).filter(Boolean)
-  if (!persistInboxAssetStatus(acceptedIds, 'accepted', '章节纲要已更新')) return
-  selectedInboxAssetIds.value = []
-  refreshAssetInbox()
-  quickNoteStatus.value = `已加入 ${result.addedItems.length} 条章节纲要，会参与续写和章节分镜`
-}
-function removeChapterOutlineItemFromChapter(itemId) {
-  chapterOutlineItems.value = removeChapterOutlineItem(chapterOutlineItems.value, itemId)
-  syncChapterOutlineToCurrentChapter()
-  quickNoteStatus.value = '已移出章节纲要'
-}
-function addManualChapterOutlineItem(payload = {}) {
-  const content = String(payload.content || '').trim()
-  if (!selectedChapterId.value || (!content && !String(payload.title || '').trim())) return
-  chapterOutlineItems.value = [...chapterOutlineItems.value, createChapterOutlineItem({
-    title: payload.title,
-    content,
-    source: { type: 'manual' }
-  })]
-  syncChapterOutlineToCurrentChapter()
-  quickNoteStatus.value = '已添加章纲节点'
-}
-function updateProjectOutlineFromInspector(nodeId, updates, scope = {}) {
-  if (scope.bookId && String(scope.bookId) !== String(selectedBookId.value)) return
-  const node = wt3OutlineNodes.value.find(item => String(item.id) === String(nodeId))
-  if (!node) return
-  const result = upsertProjectOutlineNode(selectedBookId.value, { ...node, ...updates })
-  if (!result.ok) { authoringTask.notify(tr('保存失败')); return }
-  wt3RefreshDocs()
-}
-function updateChapterOutlineItem(itemId, updates = {}, scope = {}) {
-  if ((scope.bookId && String(scope.bookId) !== String(selectedBookId.value)) || (scope.chapterId && String(scope.chapterId) !== String(selectedChapterId.value))) return
-  chapterOutlineItems.value = chapterOutlineItems.value.map((item) => (
-    item.id === itemId
-      ? createChapterOutlineItem({ ...item, ...updates, id: item.id, createdAt: item.createdAt, updatedAt: Date.now() })
-      : item
-  ))
-  syncChapterOutlineToCurrentChapter()
-  quickNoteStatus.value = '章纲已更新'
-}
-function moveChapterOutlineItem(index, direction) {
-  const target = index + direction
-  if (index < 0 || target < 0 || target >= chapterOutlineItems.value.length) return
-  const next = [...chapterOutlineItems.value]
-  const [item] = next.splice(index, 1)
-  next.splice(target, 0, item)
-  chapterOutlineItems.value = next
-  syncChapterOutlineToCurrentChapter()
-}
-function insertChapterOutlineItem(item) {
-  if (!insertAssetsIntoChapter([{ content: item?.content }])) return
-  quickNoteStatus.value = '已插入纲要内容'
-}
-function insertAssetsIntoChapter(assets = []) {
-  const usable = assets.filter((asset) => String(asset?.content || '').trim())
-  if (!usable.length) {
-    quickNoteStatus.value = '素材内容为空'
-    return false
-  }
-  const snippet = usable.map((asset) => asset.content.trim()).join('\n\n')
-  markdownContent.value = markdownContent.value
-    ? `${markdownContent.value.trimEnd()}\n\n${snippet}\n`
-    : snippet
-  recordChapterAssetSources(usable)
-  syncMarkdownToEditor()
-  onContentChange()
-  return true
-}
-function insertAssetIntoChapter(asset) {
-  if (!insertAssetsIntoChapter([asset])) return
-  if (!persistInboxAssetStatus([asset.id], 'accepted', '正文已插入')) return
-  refreshAssetInbox()
-  quickNoteStatus.value = '已插入章节'
-}
-function saveAssetAsMaterial(asset) {
-  const content = String(asset?.content || '').trim()
-  if (!content) {
-    quickNoteStatus.value = '素材内容为空'
-    return false
-  }
-  try {
-    const note = prependWritingNote({
-      ...createWritingNoteFromAsset(asset, { fallbackLabel: '素材' }),
-      wordCount: quickNoteWordCount(content)
-    })
-    if (!persistInboxAssetStatus([asset.id], 'accepted', '写作素材已创建')) return false
-    refreshAssetInbox()
-    quickNoteStatus.value = `已转成素材：${note.title}`
-    return true
-  } catch (error) {
-    quickNoteStatus.value = error?.message || '转成素材失败'
-    return false
-  }
-}
-async function ensureWorldbookTarget() {
-  // 有显式绑定时优先写入绑定世界书，不再隐式借用全局 active 世界书。
-  if (boundWorldbook.value?.id) return boundWorldbook.value
-  if (worldStore.activeWorldbook?.id) return worldStore.activeWorldbook
-  await worldStore.loadWorldbooksIndex()
-  if (worldStore.worldbooksIndex.length === 0) {
-    return worldStore.createWorldbook({
-      name: '写作素材世界书',
-      description: '从写作素材收件箱创建的世界书'
-    })
-  }
-  return worldStore.ensureActiveWorldbook()
-}
-async function acceptWorldbookDraftAsset(asset) {
-  if (!canConvertAssetToWorldbookEntry(asset)) {
-    quickNoteStatus.value = formatWorldbookStatus('仅支持将世界书草稿写入世界书。')
-    return
-  }
-  try {
-    const worldbook = await ensureWorldbookTarget()
-    if (!worldbook?.id) {
-      quickNoteStatus.value = formatWorldbookStatus('没有可写入的目标世界书。')
-      return
-    }
-    const entry = buildWorldbookEntryFromAsset(asset)
-    await worldStore.addEntry(worldbook.id, entry)
-    if (!persistInboxAssetStatus([asset.id], 'accepted', '世界书条目已写入')) return
-    refreshAssetInbox()
-    quickNoteStatus.value = formatWorldbookStatus(`写入成功：${entry.name}`)
-  } catch (error) {
-    quickNoteStatus.value = formatWorldbookStatus(`写入失败：${error?.message || '未知错误'}`)
-  }
-}
-async function acceptSelectedWorldbookDraftAssets() {
-  const selectedAssets = getSelectedWorldbookDraftAssets()
-  if (!selectedAssets.length) {
-    quickNoteStatus.value = formatWorldbookStatus('请先选择世界书草稿素材。')
-    return
-  }
-  try {
-    const worldbook = await ensureWorldbookTarget()
-    if (!worldbook?.id) {
-      quickNoteStatus.value = formatWorldbookStatus('没有可写入的目标世界书。')
-      return
-    }
-    const acceptedIds = []
-    for (const asset of selectedAssets) {
-      const entry = buildWorldbookEntryFromAsset(asset)
-      await worldStore.addEntry(worldbook.id, entry)
-      acceptedIds.push(asset.id)
-    }
-    if (!persistInboxAssetStatus(acceptedIds, 'accepted', '世界书条目已批量写入')) return
-    selectedInboxAssetIds.value = selectedInboxAssetIds.value.filter((id) => !acceptedIds.includes(id))
-    refreshAssetInbox()
-    quickNoteStatus.value = formatWorldbookStatus(`批量写入成功：${acceptedIds.length} 条条目。`)
-  } catch (error) {
-    quickNoteStatus.value = formatWorldbookStatus(`批量写入失败：${error?.message || '未知错误'}`)
-  }
-}
-function insertSelectedAssetsIntoChapter() {
-  const selectedAssets = getSelectedInboxAssets()
-  if (!selectedAssets.length) {
-    quickNoteStatus.value = '先选择素材'
-    return
-  }
-  if (!insertAssetsIntoChapter(selectedAssets)) return
-  if (!persistInboxAssetStatus(selectedAssets.map((asset) => asset.id), 'accepted', '正文已插入')) return
-  selectedInboxAssetIds.value = []
-  refreshAssetInbox()
-  quickNoteStatus.value = `已插入 ${selectedAssets.length} 条素材`
-}
-function buildChapterStoryboardExcerpt(shots = []) {
-  return shots
-    .slice(0, 4)
-    .map((shot) => String(shot.content || shot.sourceText || '').replace(/\s+/g, ' ').trim())
-    .filter(Boolean)
-    .join(' / ')
-    .slice(0, 240)
-}
-function recordChapterAssetSources(assets = [], chapter = null) {
-  const target = chapter || chapters.value.find((item) => item.id === selectedChapterId.value)
-  if (!target) return []
-  const refs = assets.flatMap((asset) => [
-    ...(Array.isArray(asset?.sourceRefs) ? asset.sourceRefs : []),
-    createNarrativeAssetSourceRef(asset)
-  ])
-  target.sourceRefs = mergeSourceRefs(target.sourceRefs, refs)
-  return target.sourceRefs
-}
-function exportCurrentChapterManuscript() {
-  if (!selectedChapterId.value) {
-    quickNoteStatus.value = '先选择章节'
-    return
-  }
-  if (!saveCurrentChapter()) {
-    quickNoteStatus.value = '当前章节保存失败，已取消导出'
-    return
-  }
-  const book = books.value.find((item) => item.id === selectedBookId.value)
-  const chapter = book?.chapters?.find((item) => item.id === selectedChapterId.value)
-  try {
-    const file = buildChapterManuscriptExport({ book, chapter })
-    downloadTextFile(file.content, file.filename, file.mimeType)
-    quickNoteStatus.value = `已导出《${chapter?.title || '当前章节'}》`
-  } catch (error) {
-    quickNoteStatus.value = error?.message || '章节导出失败'
-  }
-}
-function exportCurrentBookManuscript() {
-  if (!selectedBookId.value) {
-    quickNoteStatus.value = '先选择书籍'
-    return
-  }
-  if (selectedChapterId.value && !saveCurrentChapter()) {
-    quickNoteStatus.value = '当前章节保存失败，已取消导出'
-    return
-  }
-  const book = books.value.find((item) => item.id === selectedBookId.value)
-  try {
-    const file = buildBookManuscriptExport({ book })
-    downloadTextFile(file.content, file.filename, file.mimeType)
-    quickNoteStatus.value = `已导出《${book?.title || '当前书籍'}》`
-  } catch (error) {
-    quickNoteStatus.value = error?.message || '整书导出失败'
-  }
-}
-function exportChapterStoryboardDraft() {
-  if (!selectedChapterId.value) {
-    quickNoteStatus.value = '先选择章节'
-    return
-  }
-  if (!saveCurrentChapter()) {
-    quickNoteStatus.value = '当前章节保存失败，已取消导出'
-    return
-  }
-  const chapter = chapters.value.find(c => c.id === selectedChapterId.value)
-  const chapterTitle = currentChapterTitle.value || chapter?.title || '当前章节'
-  const shots = extractShotsFromChapter({
-    chapter,
-    chapterTitle,
-    outlineItems: chapterOutlineItems.value
-  })
-  if (!shots.length) {
-    quickNoteStatus.value = '当前章节没有可生成分镜的内容'
-    return
-  }
-  try {
-    const result = saveValidatedStoryboardVersion({
-      source: {
-        sourceType: 'chapter',
-        sourceId: selectedChapterId.value,
-        title: chapterTitle,
-        excerpt: buildChapterStoryboardExcerpt(shots)
-      },
-      projectId: selectedBookId.value || null,
-      sourceRefs: mergeSourceRefs(
-        chapter?.sourceRefs,
-        [normalizeContentRef({
-          refType: 'chapter',
-          refId: selectedChapterId.value,
-          projectId: selectedBookId.value || null,
-          excerpt: buildChapterStoryboardExcerpt(shots)
-        }, selectedBookId.value || null)]
-      ),
-      shots,
-      taskType: 'chapter.storyboard-draft',
-      parameters: {
-        bookId: selectedBookId.value || '',
-        chapterId: selectedChapterId.value,
-        outlineCount: chapterOutlineItems.value.length,
-        wordCount: wordCount.value
-      }
-    })
-    const markdown = toMarkdown(result.shots, {
-      title: '章节分镜草稿',
-      topic: chapterTitle
-    })
-    downloadTextFile(markdown, `chapter-storyboard-${Date.now()}.md`, 'text/markdown;charset=utf-8')
-    quickNoteStatus.value = `已生成章节分镜，版本 ${result.version.versionId.slice(-6)}`
-  } catch (error) {
-    quickNoteStatus.value = error?.validation?.errors?.[0] || error?.message || '分镜校验未通过'
-  }
-}
-function archiveAsset(asset) {
-  if (!persistInboxAssetStatus([asset.id], 'archived')) return
-  refreshAssetInbox()
-  quickNoteStatus.value = '已归档素材'
-}
-function archiveSelectedAssets() {
-  const selectedAssets = getSelectedInboxAssets()
-  if (!selectedAssets.length) {
-    quickNoteStatus.value = '先选择素材'
-    return
-  }
-  if (!persistInboxAssetStatus(selectedAssets.map((asset) => asset.id), 'archived')) return
-  selectedInboxAssetIds.value = []
-  refreshAssetInbox()
-  quickNoteStatus.value = `已归档 ${selectedAssets.length} 条素材`
-}
-function rejectAsset(asset) {
-  if (!persistInboxAssetStatus([asset.id], 'rejected')) return
-  refreshAssetInbox()
-  quickNoteStatus.value = '已拒绝素材'
-}
-function rejectSelectedAssets() {
-  const selectedAssets = getSelectedInboxAssets()
-  if (!selectedAssets.length) {
-    quickNoteStatus.value = '先选择素材'
-    return
-  }
-  if (!persistInboxAssetStatus(selectedAssets.map((asset) => asset.id), 'rejected')) return
-  selectedInboxAssetIds.value = []
-  refreshAssetInbox()
-  quickNoteStatus.value = `已拒绝 ${selectedAssets.length} 条素材`
-}
-watch(assetInboxOpen, (open) => {
-  if (open) {
-    refreshAssetInbox()
-    nextTick(() => {
-      if (!assetInboxActiveId.value && inboxAssets.value.length) {
-        assetInboxActiveId.value = inboxAssets.value[0].id
-      }
-    })
-    return
-  }
-  selectedInboxAssetIds.value = []
-})
-function quickNoteWordCount(text) {
-  const normalized = String(text || '').trim()
-  if (!normalized) return 0
-  const chineseChars = (normalized.match(/[一-龥]/g) || []).length
-  const englishWords = (normalized.match(/[a-zA-Z]+/g) || []).length
-  return chineseChars + englishWords
-}
 function recordDestructiveWritingProtection(payload = {}) {
   // Normal selection edits have editor undo. Reserve durable chapter snapshots
   // for replacing or clearing the whole draft so history quota cannot stop typing.
@@ -8161,7 +3674,7 @@ function recordDestructiveWritingProtection(payload = {}) {
   const document = payload.document
   if (!projectId || !documentId || !document) return false
   const snapshotKey = documentRole === 'exploration'
-    ? authoringDocumentKey({ role: 'exploration', bookId: projectId, documentId })
+    ? explorationKey(projectId, documentId)
     : documentId
   const chapter = documentRole === 'manuscript'
     ? chapters.value.find((item) => String(item?.id || '') === documentId)
@@ -8216,7 +3729,7 @@ function protectCurrentRewrite(candidate) {
   if (!persisted) return false
   const documentId = String(exploration?.id || selectedChapterId.value || '')
   const snapshotKey = exploration
-    ? authoringDocumentKey({ role: 'exploration', bookId: selectedBookId.value, documentId })
+    ? explorationKey(selectedBookId.value, documentId)
     : documentId
   const protection = authoringHistory.recordProtection({
     chapterId: snapshotKey,
@@ -8232,10 +3745,6 @@ function protectCurrentRewrite(candidate) {
   return protection.ok
 }
 // —— 书与世界书绑定（Task 2）——
-const bookWorldbookStatus = computed(() => resolveBookWorldbookStatus({
-  book: currentBook.value,
-  worldbooks: worldStore.worldbooksIndex
-}))
 const {
   loadBooks, acceptPageBooks, refreshChapterForSelection, persistDesktopAssistantEdit,
   saveBooks,
@@ -8291,7 +3800,6 @@ const {
   markSaved: () => { saveStatus.value = 'saved' },
   notify: (message) => authoringTask.notify(message)
 })
-const chapterCore = useChapterCore({ books, chapters, saveBooks })
 
 const manuscriptImport = useManuscriptImport({
   show: showManuscriptImport, target: manuscriptImportTarget, returnFocus: manuscriptImportReturnFocus,
@@ -8545,305 +4053,7 @@ function saveChapters() {
   }
   return false
 }
-function readDualProjectChapter(chapterId) {
-  if (String(chapterId) === String(selectedChapterId.value)) return chapters.value.find(chapter => String(chapter.id) === String(chapterId))
-  return refreshChapterForSelection(selectedBookId.value, chapterId)
-}
 
-function saveDualChapter({ chapterId = '', title = '', markdown = '', document = null, wordCount: nextWordCount = 0, automaticHistory = true } = {}) {
-  const chapter = chapters.value.find((item) => String(item?.id) === String(chapterId))
-  if (!chapter || !document) return false
-  const previous = {
-    revision: chapter.revision,
-    title: chapter.title,
-    content: chapter.content,
-    contentFormat: chapter.contentFormat,
-    editorDocument: chapter.editorDocument,
-    editorDocumentSchemaVersion: chapter.editorDocumentSchemaVersion,
-    wordCount: chapter.wordCount,
-    updatedAt: chapter.updatedAt
-  }
-  const expectedRevision = chapterCore.revisionOf(chapter)
-  chapter.revision = expectedRevision
-  const clonedDocument = JSON.parse(JSON.stringify(document))
-  chapter.title = String(title || chapter.title || '')
-  chapter.content = String(markdown || '')
-  chapter.contentFormat = 'md'
-  chapter.editorDocument = clonedDocument
-  chapter.editorDocumentSchemaVersion = Number(clonedDocument.schemaVersion || 3)
-  chapter.wordCount = Number(nextWordCount || 0)
-  chapter.updatedAt = new Date().toISOString()
-  if (!chapterCore.saveChapter({
-    bookId: selectedBookId.value,
-    chapter,
-    expectedRevision
-  })) {
-    Object.assign(chapter, previous)
-    return false
-  }
-  if (automaticHistory) recordAutomaticHistoryAfterPersist({
-    chapterId: chapter.id,
-    chapterTitle: chapter.title,
-    previousDocument: previous.editorDocument,
-    previousMarkdown: previous.content,
-    persistedDocument: clonedDocument,
-    persistedMarkdown: chapter.content,
-    annotations: chapter.annotations || []
-  })
-  // 作家助手桌面双栏允许同一章在两个位置同时打开。Pinax 仍只保留
-  // 一个 document handle：副栏编辑时把共享文档投影回主栏，而不是让
-  // 两个编辑器各自持久化一份互相覆盖的正文。
-  if (!wt3ActiveDoc.value && String(selectedChapterId.value) === String(chapterId)) {
-    currentChapterTitle.value = chapter.title
-    markdownContent.value = chapter.content
-    writingDocument.value = clonedDocument
-    editorContent.value = markdownToHtml(chapter.content)
-  }
-  return true
-}
-function saveDualExploration({ documentId = '', title = '', markdown = '', document = null } = {}) {
-  const target = wt3ExplorationDocs.value.find((doc) => String(doc?.id) === String(documentId))
-  if (!target || !document) return false
-  const result = saveExplorationDocument(selectedBookId.value, documentId, {
-    title: String(title || target.title || ''),
-    content: String(markdown || '')
-  })
-  if (!result?.ok) return false
-  wt3RefreshDocs()
-  if (String(wt3ActiveDocId.value) === String(documentId)) {
-    markdownContent.value = String(markdown || '')
-    writingDocument.value = JSON.parse(JSON.stringify(document))
-    editorContent.value = markdownToHtml(markdownContent.value)
-  }
-  return true
-}
-// 自动保存只负责落盘。语义观察器在章节/页面边界消费这段时间真正改过的
-// 稳定文本节点；同一节点连续修改只保留最后版本，避免每秒重扫整章。
-const pendingObserverNodesByChapter = new Map()
-function observerScheduleAcknowledged(receipt) {
-  const schedule = receipt?.observerSchedule
-  return Boolean(schedule?.accepted
-    || ['duplicate-pending', 'duplicate-executed'].includes(schedule?.reason))
-}
-// 直接观察与章节边界共享一份 changed-node backlog。这里只确认本次确实
-// 已进入观察器队列的 unit/revision；同章其他单元、以及等待期间又编辑出的
-// 同单元新 revision 必须继续留给 boundary，不能整章清空。
-function acknowledgePendingObserverUnit({ chapterId = '', unitId = '', unitRevision = 0 } = {}) {
-  const chapterKey = String(chapterId || '')
-  const unitKey = String(unitId || '')
-  if (!chapterKey || !unitKey) return 0
-  const pending = pendingObserverNodesByChapter.get(chapterKey)
-  if (!pending) return 0
-  let removed = 0
-  for (const [nodeId, item] of pending) {
-    if (
-      String(item?.unitId || '') === unitKey
-      && Number(item?.unitRevision || 0) <= Number(unitRevision || 0)
-    ) {
-      pending.delete(nodeId)
-      removed += 1
-    }
-  }
-  if (!pending.size) pendingObserverNodesByChapter.delete(chapterKey)
-  return removed
-}
-async function commitDirectAuthoringObservation(payload = {}) {
-  // 捕获调用时目标，避免 await provider/bridge 期间移动光标后确认错 unit。
-  const target = Object.freeze({
-    ...payload,
-    sourceRefs: Object.freeze([...(Array.isArray(payload.sourceRefs) ? payload.sourceRefs : [])])
-  })
-  const receipt = await gameStore.commitAuthoringProseResult(target)
-  if (
-    observerScheduleAcknowledged(receipt)
-    && String(target.documentId || '') === String(target.chapterId || '')
-  ) {
-    acknowledgePendingObserverUnit(target)
-  }
-  return receipt
-}
-function collectChangedWritingNodes(previousDocument, nextDocument) {
-  const previousById = new Map()
-  for (const unit of previousDocument?.content || []) {
-    for (const node of unit?.content || []) {
-      const nodeId = String(node?.attrs?.nodeId || '')
-      if (!nodeId) continue
-      previousById.set(nodeId, {
-        text: getWritingBlockText(node).trim(),
-        unitId: String(unit?.attrs?.unitId || '')
-      })
-    }
-  }
-  const changed = []
-  for (const unit of nextDocument?.content || []) {
-    for (const node of unit?.content || []) {
-      const nodeId = String(node?.attrs?.nodeId || '')
-      const text = getWritingBlockText(node).trim()
-      const unitId = String(unit?.attrs?.unitId || '')
-      const previous = previousById.get(nodeId)
-      if (!nodeId || !text || (previous?.text === text && previous?.unitId === unitId)) continue
-      changed.push({
-        nodeId,
-        text,
-        // NC04：携带改前文本，供 pending delta 裁剪出真实变更切片。
-        previousText: previous?.text || '',
-        unitId,
-        unitRevision: Number(unit?.attrs?.unitRevision || 0)
-      })
-    }
-  }
-  return changed
-}
-// 清空节点、删除节点/单元、或把节点迁到另一单元时都没有可供 observer
-// 重算的正文，但旧候选仍需按原 unit 失效。文本改写本身由调度器在重算前
-// 统一失效，避免这里与正常 derive 重复做两次。
-function collectInvalidatedWritingUnits(previousDocument, nextDocument) {
-  const nextById = new Map()
-  for (const unit of nextDocument?.content || []) {
-    for (const node of unit?.content || []) {
-      const nodeId = String(node?.attrs?.nodeId || '')
-      if (!nodeId) continue
-      nextById.set(nodeId, {
-        text: getWritingBlockText(node).trim(),
-        unitId: String(unit?.attrs?.unitId || '')
-      })
-    }
-  }
-  const invalidated = new Set()
-  for (const unit of previousDocument?.content || []) {
-    const previousUnitId = String(unit?.attrs?.unitId || '')
-    if (!previousUnitId) continue
-    for (const node of unit?.content || []) {
-      const nodeId = String(node?.attrs?.nodeId || '')
-      const previousText = getWritingBlockText(node).trim()
-      if (!nodeId || !previousText) continue
-      const next = nextById.get(nodeId)
-      if (!next?.text || next.unitId !== previousUnitId) invalidated.add(previousUnitId)
-    }
-  }
-  return [...invalidated]
-}
-// NC04：取前后文本的最长公共前后缀，中间切片即真实变更；
-// 全新内容（无改前文本）退化为整段 after。
-function trimToChangedSlice(before, after) {
-  const beforeText = String(before || '')
-  const afterText = String(after || '')
-  if (!beforeText) return afterText.trim()
-  if (beforeText === afterText) return ''
-  let prefix = 0
-  const maxPrefix = Math.min(beforeText.length, afterText.length)
-  while (prefix < maxPrefix && beforeText[prefix] === afterText[prefix]) prefix += 1
-  let suffix = 0
-  const maxSuffix = Math.min(beforeText.length - prefix, afterText.length - prefix)
-  while (suffix < maxSuffix && beforeText[beforeText.length - 1 - suffix] === afterText[afterText.length - 1 - suffix]) suffix += 1
-  const slice = afterText.slice(prefix, afterText.length - suffix)
-  return slice.trim()
-}
-
-function rememberPendingObserverNodes(chapterId, changedNodes) {
-  const key = String(chapterId || '')
-  if (!key || !changedNodes.length) return
-  const pending = pendingObserverNodesByChapter.get(key) || new Map()
-  for (const node of changedNodes) {
-    // delete + set 让最新改动排到末尾；后续预算优先保留最近编辑的节点。
-    pending.delete(node.nodeId)
-    pending.set(node.nodeId, node)
-  }
-  while (pending.size > 24) pending.delete(pending.keys().next().value)
-  pendingObserverNodesByChapter.set(key, pending)
-}
-function listPendingObserverDeltas(chapterId, maxCharsPerUnit = 5000) {
-  const pending = pendingObserverNodesByChapter.get(String(chapterId || ''))
-  if (!pending?.size) return []
-  const grouped = new Map()
-  for (const item of pending.values()) {
-    const unitId = String(item?.unitId || '')
-    if (!unitId || !String(item?.text || '').trim()) continue
-    const items = grouped.get(unitId) || []
-    items.push(item)
-    grouped.set(unitId, items)
-  }
-  return [...grouped.entries()].map(([unitId, items]) => {
-    // NC04：逐节点裁剪出真实变更切片。有改前文本的节点是真实编辑，
-    // 优先派生；新节点（无改前文本，段落拆分等）的整段文本只在没有
-    // 真实编辑切片时兜底，避免与本次改动无关的块开头被反复摘成“记忆”。
-    const editedSlices = []
-    const createdSlices = []
-    let used = 0
-    for (let index = items.length - 1; index >= 0; index -= 1) {
-      const item = items[index]
-      const afterText = String(item.text || '').trim()
-      const beforeText = String(item.previousText || '').trim()
-      const remaining = Math.max(0, maxCharsPerUnit - used)
-      if (!remaining) break
-      const slice = trimToChangedSlice(beforeText, afterText)
-      if (!slice) continue
-      const bounded = slice.length > remaining ? slice.slice(slice.length - remaining) : slice
-      if (beforeText) editedSlices.unshift(bounded)
-      else createdSlices.unshift(bounded)
-      used += Math.min(slice.length, remaining) + 2
-    }
-    const chosen = editedSlices.length ? editedSlices : createdSlices
-    return {
-      changedText: chosen.join('\n\n').trim(),
-      unitId,
-      unitRevision: Math.max(0, ...items.map((item) => Number(item?.unitRevision || 0))),
-      // 保存对象快照而不只保存 nodeId：等待异步 boundary 回执期间同一节点
-      // 可能再次编辑，确认旧快照时绝不能误删新 revision。
-      pendingNodes: Object.freeze([...items])
-    }
-  }).filter((delta) => delta.changedText)
-}
-function acknowledgePendingObserverNodes(chapterId, pendingNodes = []) {
-  const chapterKey = String(chapterId || '')
-  const pending = pendingObserverNodesByChapter.get(chapterKey)
-  if (!pending?.size) return 0
-  let removed = 0
-  for (const expected of pendingNodes) {
-    const nodeId = String(expected?.nodeId || '')
-    if (!nodeId || pending.get(nodeId) !== expected) continue
-    pending.delete(nodeId)
-    removed += 1
-  }
-  if (!pending.size) pendingObserverNodesByChapter.delete(chapterKey)
-  return removed
-}
-function dispatchChapterBoundary(payload) {
-  if (!payload) return null
-  const chapterId = String(payload.scopeKey || '').replace(/^chapter:/, '')
-  const deltas = listPendingObserverDeltas(chapterId)
-  if (!deltas.length) return null
-  const dispatches = deltas.map((delta) => Promise.resolve(gameStore.noteAuthoringBoundary({
-    ...payload,
-    scopeKey: `${payload.scopeKey}:unit:${delta.unitId}`,
-    changedText: delta.changedText,
-    unitId: delta.unitId,
-    unitRevision: delta.unitRevision,
-    chapterId,
-    sourceRefs: [...new Set([...(payload.sourceRefs || []), `unit:${delta.unitId}`])],
-    sourceDocumentRevision: payload.revision
-  })).then((result) => {
-    if (result?.derived) acknowledgePendingObserverNodes(chapterId, delta.pendingNodes)
-    return result
-  }).catch(() => {
-    authoringObserverWarning.value = normalizeAuthoringFailure({
-      phase: 'observer',
-      code: 'AUTHORING_OBSERVER_BOUNDARY_FAILED',
-      message: tr('章节已保存，部分记忆观察将在下次离开章节时重试'),
-      retryable: true
-    })
-    return null
-  }))
-  return Promise.allSettled(dispatches)
-}
-function buildCurrentChapterObserverBoundary() {
-  return buildChapterBoundaryPayload({
-    previousChapterId: selectedChapterId.value,
-    previousProjectId: selectedBookId.value,
-    text: currentChapterDocumentText(),
-    revision: currentDocumentRevision()
-  })
-}
 function saveCurrentChapter({ preservePageOutline = false, automaticHistory = true } = {}) {
   clearPendingDocumentSaveTimers()
   // Phase 1 防御：探索文档激活期间正文保存管线必须离场；
@@ -9282,41 +4492,6 @@ function adjustFontSize(delta) {
   writingTypography.adjustFontSize(delta)
   onContentChange()
 }
-function rejectLockedNotebookMutation() {
-  if (!historyInteractionLocked.value) return false
-  authoringTask.notify(pendingGhostAdoption.value
-    ? tr('推演正文正在提交或等待重试，暂不能改动稿面')
-    : tr('正在提交推演正文，请稍候'))
-  return true
-}
-function rejectActiveWritingMutation() {
-  if (!activeWritingMutationLocked.value) return false
-  authoringTask.notify(pendingGhostAdoption.value
-    ? tr('当前文档正在提交推演正文或等待重试，暂不能改动')
-    : tr('当前文档正在提交推演正文，请稍候'))
-  return true
-}
-function undoNotebookEdit() {
-  if (rejectActiveWritingMutation()) return false
-  if (activeWritingPane.value === 'dual') return Boolean(dualPaneRef.value?.runCommand?.('undo'))
-  writingAgentHost.notifyHistory('history')
-  let result = false
-  if (hasStructureUndoBoundary.value) result = undoStructureTransition()
-  else if (hasGhostAdoptionUndoBoundary.value) result = undoGhostAdoption()
-  else if (knowledgeAssistant.canUndoProposal.value) result = knowledgeAssistant.undoChapterProposal()
-  else result = Boolean(notebookEditorRef.value?.undo?.())
-  // U33：undo 后编辑器可能因事务副作用失去焦点，导致 redo 键盘无法到达。
-  if (result) nextTick(() => notebookEditorRef.value?.focus?.({ scrollIntoView: false }))
-  return result
-}
-function redoNotebookEdit() {
-  if (rejectActiveWritingMutation()) return false
-  if (activeWritingPane.value === 'dual') return Boolean(dualPaneRef.value?.runCommand?.('redo'))
-  writingAgentHost.notifyHistory('history')
-  if (hasStructureRedoBoundary.value) return redoStructureTransition()
-  if (hasGhostAdoptionRedoBoundary.value) return redoGhostAdoption()
-  return Boolean(notebookEditorRef.value?.redo?.())
-}
 function toggleNotebookMark(mark) {
   if (rejectActiveWritingMutation()) return
   if (activeWritingPane.value === 'dual') {
@@ -9519,6 +4694,7 @@ function openBookAtChapter(bookId, chapterId) {
 // Workspace navigation owns URL ↔ selection sync and volatile return state.
 // The page retains the actual book/chapter/editor actions passed into it.
 workspaceNavigationController = useAuthoringWorkspaceNavigation({
+  chapterTitleInput,
   readWorldbook: () => boundWorldbook.value, canInsertSettingName: () => !authoringTaskBusy.value && !writingCompositionActive.value && !knowledgeAssistant.busy.value && !knowledgeAssistant.agentState.value.adoptionBusy,
   router,
   route,
@@ -9632,23 +4808,6 @@ function tryApplyPendingInsertBack() {
     return
   }
   run()
-}
-function captureWritingScrollState() {
-  const scrollElement = notebookEditorRef.value?.getScrollElement?.()
-  return {
-    top: scrollElement?.scrollTop || 0,
-    left: scrollElement?.scrollLeft || 0
-  }
-}
-function restoreWritingScrollState(snapshot) {
-  if (!snapshot) return
-  nextTick(() => requestAnimationFrame(() => {
-    const scrollElement = notebookEditorRef.value?.getScrollElement?.()
-    if (scrollElement) {
-      scrollElement.scrollTop = snapshot.top
-      scrollElement.scrollLeft = snapshot.left
-    }
-  }))
 }
 function onWritingCompositionEnd() {
   writingAgentHost.notifyCompositionEnd()
@@ -9784,7 +4943,6 @@ function acceptWritingSuggestion(mode = 'all') {
         authoringTask.invalidateReceipt()
       },
       onAdopted: () => {
-        notebookCopilotCanUndo.value = true
       },
       afterSync: () => {
         syncCursorAndSelection()
@@ -9832,18 +4990,6 @@ function retryCopilotSuggestion() {
     if (notebookEditorActive.value) notebookEditorRef.value?.focus()
     else editorRef.value?.focus()
   })
-}
-function clipboardReadAvailable() {
-  return Boolean(globalThis.pinaxDesktop?.pasteIntoEditor || navigator.clipboard?.readText)
-}
-function refreshNotebookCommandAvailability() {
-  const resolved = notebookEditorRef.value?.getCommandAvailability?.() || {}
-  notebookCommandAvailability.value = {
-    ...emptyNotebookCommandAvailability,
-    ...resolved,
-    paste: resolved.paste !== false && clipboardReadAvailable()
-  }
-  return notebookCommandAvailability.value
 }
 function onNotebookReady() {
   scheduleAnnotationLayout()
@@ -9996,6 +5142,7 @@ async function ctxAction(action) {
     restoreEditorAfterContextMenu(snapshot)
     return false
   }
+  if (action === 'addForbiddenWord') { const word = forbiddenWordFromSelection(snapshot.selectedText); const saved = word && (await saveBookPersonalization(String(selectedBookId.value), { addWord: word })).ok; authoringTask.notify(tr(saved ? '已加入本书禁用词' : '禁用词未保存')); restoreEditorAfterContextMenu(snapshot); return saved }
   const availabilityKey = action === 'delete' ? 'deleteSelection' : action
   if (
     ['cut', 'copy', 'paste', 'delete'].includes(action)
@@ -10056,77 +5203,8 @@ function onNotebookMarkdown(markdown) {
   editorContent.value = markdownToHtml(markdownContent.value)
   onContentChange()
 }
-function onNotebookDocumentUpdate(document, transition = null) {
-  const previousDocument = writingDocument.value
-  previousNotebookDocument = previousDocument
-  previousNotebookAnnotations = snapshotWritingAnnotationState()
-  writingDocument.value = document
-  // 结构变更只能从原始批注快照做一次 typed reconcile；不能先按普通
-  // 文本编辑模糊重定位、再拿已改过的 offset 处理 split/merge。
-  reconcileActiveEditorAnnotations(document, previousDocument, transition)
-  markRewriteCandidatesStale()
-  scheduleAnnotationLayout()
-  nextTick(refreshNotebookCommandAvailability)
-}
-function onNotebookUnitTransition(transition) {
-  const structural = ['split', 'merge', 'join-paragraphs', 'move', 'delete', 'delete-range', 'clear', 'replace-all'].includes(String(transition?.type || ''))
-  const beforeDocument = previousNotebookDocument
-  const beforeAnnotations = previousNotebookAnnotations || snapshotWritingAnnotationState()
-  const beforeSceneAnchors = normalizeSceneAnchors(sceneAnchors.value)
-  // 场景锚点随单元转换迁移（Task 4）：split/merge/delete/move 各有确定性规则。
-  // 探索文档没有正文场景锚点，不能拿探索单元 ID 改写当前章节的锚点。
-  if (!wt3ActiveDoc.value && transition?.type) {
-    const result = reconcileSceneAnchorsForUnitTransition({
-      anchors: sceneAnchors.value,
-      transition
-    })
-    if (result.ok) {
-      sceneAnchors.value = result.anchors
-      // 结构编辑改变了手动锚点撤销所依赖的文档拓扑，旧回执不再安全。
-      lastSceneAnchorUndoReceipt.value = null
-    }
-  }
-  if (structural && beforeDocument) {
-    const afterAnnotations = snapshotWritingAnnotationState()
-    const afterSceneAnchors = normalizeSceneAnchors(sceneAnchors.value)
-    pushNotebookAtomicUndoReceipt({
-      kind: 'unit-transition',
-      transition: Object.freeze({ ...transition }),
-      projectId: selectedBookId.value || '',
-      documentId: wt3ActiveDoc.value?.id || selectedChapterId.value || '',
-      documentRole: wt3ActiveDoc.value ? 'exploration' : 'manuscript',
-      chapterId: wt3ActiveDoc.value ? '' : selectedChapterId.value || '',
-      beforeDocumentRevision: documentStateRevision(beforeDocument),
-      afterDocumentRevision: currentDocumentRevision(),
-      beforeDocument,
-      afterDocument: writingDocument.value,
-      beforeBodyRevision: documentBodyStateRevision(beforeDocument),
-      afterBodyRevision: currentDocumentBodyRevision(),
-      beforeSceneAnchors,
-      afterSceneAnchors,
-      beforeAnchorFingerprint: fingerprintSceneAnchors(beforeSceneAnchors),
-      afterAnchorFingerprint: fingerprintSceneAnchors(afterSceneAnchors),
-      beforeAnnotations,
-      afterAnnotations,
-      beforeAnnotationFingerprint: fingerprintWritingAnnotationState(beforeAnnotations),
-      afterAnnotationFingerprint: fingerprintWritingAnnotationState(afterAnnotations)
-    })
-    authoringTask.invalidateReceipt()
-    notebookCopilotCanUndo.value = false
-  }
-  previousNotebookDocument = null
-  previousNotebookAnnotations = null
-  markRewriteCandidatesStale()
-  scheduleAnnotationLayout()
-}
-// 文档单元顺序（投影锚点解析用）。
-function documentUnitOrder() {
-  return (Array.isArray(writingDocument.value?.content) ? writingDocument.value.content : [])
-    .map((unit) => unit?.attrs?.unitId)
-    .filter(Boolean)
-}
 function onNotebookSelectionChange(selection) {
-  const transactionOwned = writingAgentHost.isAdoptionInFlight() || applyingAtomicNotebookHistory
+  const transactionOwned = writingAgentHost.isAdoptionInFlight() || isApplyingAtomicNotebookHistory()
   notebookSelection.value = selection
   if (!transactionOwned && !blockAdoptionBusy.value) clearAdoptionImpact()
   if (!transactionOwned && !authoringTaskBusy.value && !sceneLaboratory.open && !interventionComposer.open) {
@@ -10863,10 +5941,9 @@ function handleAnnotationKeydown(event, annotation, index) {
 }
 function onNotebookInput(payload = {}) {
   // Ghost 采纳窗口内只同步光标，避免清候选/失效回执导致 Tab 采纳回滚。
-  if (applyingAtomicNotebookHistory || writingAgentHost.isAdoptionInFlight()) { syncCursorAndSelection(); return }
+  if (isApplyingAtomicNotebookHistory() || writingAgentHost.isAdoptionInFlight()) { syncCursorAndSelection(); return }
   syncCursorAndSelection()
   if (payload.inputType !== 'writing-agent') {
-    notebookCopilotCanUndo.value = false
     // 新的 forward 编辑丢弃 redo branch；普通 history undo/redo 保留 Ghost redo ledger。
     if (!['historyUndo', 'historyRedo'].includes(payload.inputType)) clearNotebookAtomicRedoHistory()
     authoringTask.invalidateReceipt()

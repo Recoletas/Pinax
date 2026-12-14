@@ -4,7 +4,8 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { tr } from '../../i18n/index.js'
 import { useWorldStore, readWorldbookSnapshot } from '../../stores/worldStore.js'
 import { ensureBookWorldbook, resolveBookSourceContext } from '../../services/worldbook/worldbookProjectSources.js'
-import { SETTING_TYPES } from '../../services/worldbook/settingWorkspaceModel.js'
+import { workspaceBinding } from '../../services/storage/workspaceBinding.js'
+import { KERNEL_SETTING_TYPES, SETTING_TYPES } from '../../services/worldbook/settingWorkspaceModel.js'
 import WorkbenchIcon from './WorkbenchIcon.vue'
 const ImportDialog = defineAsyncComponent(() => import('../worldbook/WorldbookSourceImportDialog.vue'))
 const props = defineProps({ request: { type: Object, required: true } })
@@ -12,8 +13,11 @@ const emit = defineEmits(['close', 'created'])
 const store = useWorldStore()
 const dialog = ref(null)
 const nameInput = ref(null)
-const name = ref('')
-const type = ref(props.request.initialType || 'general')
+const name = ref(props.request.initialName || '')
+const native = workspaceBinding().storage === 'data-kernel'
+const types = native ? KERNEL_SETTING_TYPES : SETTING_TYPES
+const initialType = props.request.initialType
+const type = ref(types.some(item => item.value === initialType) ? initialType : (native ? '' : 'general'))
 const busy = ref(false)
 const error = ref('')
 const duplicateName = ref('')
@@ -33,7 +37,7 @@ onMounted(async () => {
 onBeforeUnmount(() => { disposed = true; dialog.value?.close(); if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true }) })
 function close() { if (!busy.value) emit('close') }
 async function create() {
-  if (busy.value || !name.value.trim()) return
+  if (busy.value || !name.value.trim() || !type.value) return
   busy.value = true; error.value = ''
   try {
     const context = target.bookId
@@ -62,10 +66,10 @@ function imported(payload) {
       <form @submit.prevent="create">
         <header><h2 id="directory-create-title">{{ tr('新建设定') }}</h2><button type="button" :disabled="busy" :aria-label="tr('关闭')" @click="close"><WorkbenchIcon name="close" :size="18" /></button></header>
         <label>{{ tr('名称') }}<input ref="nameInput" v-model="name" :disabled="busy" maxlength="160" required autocomplete="off" /></label>
-        <label>{{ tr('类型') }}<select v-model="type" :aria-label="tr('类型')" :disabled="busy"><option v-for="item in SETTING_TYPES" :key="item.value" :value="item.value">{{ tr(item.label) }}</option></select></label>
+        <label>{{ tr('类型') }}<select v-model="type" :aria-label="tr('类型')" :disabled="busy" required><option v-if="native" value="" disabled>{{ tr('请选择类型') }}</option><option v-for="item in types" :key="item.value" :value="item.value">{{ tr(item.label) }}</option></select></label>
         <p class="directory-create-location">{{ tr('保存到') }}：{{ target.path || tr('设定') }}</p>
         <p v-if="error" role="alert">{{ error }}</p>
-        <footer><button type="button" class="control-secondary" :disabled="busy" @click="close">{{ tr('取消') }}</button><button type="submit" class="control-primary" :disabled="busy || !name.trim()">{{ busy ? tr('正在创建…') : duplicateName ? tr('同名新建') : tr('创建') }}</button></footer>
+        <footer><button type="button" class="control-secondary" :disabled="busy" @click="close">{{ tr('取消') }}</button><button type="submit" class="control-primary" :disabled="busy || !name.trim() || !type">{{ busy ? tr('正在创建…') : duplicateName ? tr('同名新建') : tr('创建') }}</button></footer>
       </form>
     </dialog>
   </Teleport>

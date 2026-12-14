@@ -1,6 +1,8 @@
+import { getWritingMarkdownPosition, getWritingDocumentMarkdown } from '../services/writing/writingDocumentSchema.js'
 import { tr } from '../i18n/index.js'
 import { freezeWritingLanguage, getBookLanguage } from '../services/writing/writingLanguagePolicy.js'
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
+import { getResolvedApiSettings } from '../services/api.js'
 import { requestAdvisorTask } from '../services/advisorTaskService.js'
 import { validateWritingSkillInvocation } from '../../shared/writingSkillMethodContract.js'
 import { loadAuthoringReviewRun, removeAuthoringReviewRun, saveAuthoringReviewRun } from '../services/agents/authoring/authoringReviewRunStore.js'
@@ -202,6 +204,16 @@ export function useAuthoringReviewWorkflow(host) {
       retryAvailable.value = false
       return
     }
+    if (options.localOnly) {
+      session.value = mergeAuthoringReviewFindings(initial, [])
+      status.value = tr('本地预检完成')
+      error.value = ''
+      retryAvailable.value = false
+      undoReceipt.value = null
+      completedBatches.value = 0
+      totalBatches.value = 0
+      return
+    }
     abortController?.abort()
     const controller = new AbortController()
     abortController = controller
@@ -238,6 +250,7 @@ export function useAuthoringReviewWorkflow(host) {
     let stale = false
     session.value = mergeProgress()
     try {
+      const settingsSnapshot = await getResolvedApiSettings('review')
       for (let index = 0; index < initial.windows.length; index += 1) {
         if (controller.signal.aborted) break
         const window = initial.windows[index]
@@ -257,7 +270,7 @@ export function useAuthoringReviewWorkflow(host) {
             requestedCoverage: { wholeBook: false }
           }) : null
           if (writingSkill && !writingSkill.valid) throw new Error(tr("审稿请求无效：{value0}", { value0: writingSkill.reason }))
-          const taskResult = await requestAdvisorTask({
+          const taskResult = await requestAdvisorTask({ settingsSnapshot,
             context: {
               chapterTitle: source.title,
               projectWritingContext: source.projectWritingContext,
@@ -295,7 +308,11 @@ export function useAuthoringReviewWorkflow(host) {
             kind: 'proofing', issueType: finding.type === 'verbatim-repeat' ? 'repetition' : 'grammar', source: 'local', severity: 'low', reason: finding.message,
             start: { nodeId: finding.nodeId, offset: finding.locator?.startOffset }, end: { nodeId: finding.nodeId, offset: finding.locator?.endOffset }, exact: finding.locator?.exact
           }))
-          completed.push({ windowId: window.id, findings: [...(taskResult.result?.findings || []), ...checks] })
+          completed.push({
+            windowId: window.id,
+            findings: [...(taskResult.result?.findings || []), ...checks],
+            discardedFindings: taskResult.result?.discardedFindings ?? 0
+          })
           if (initial.goal) saveAuthoringReviewRun({
             id: initial.sessionId, status: 'running', languagePolicy: frozenLanguage, ...initial.target, pane: source.pane,
             goal: initial.goal.text, skillId: initial.goal.skill?.skillId,
@@ -327,6 +344,12 @@ export function useAuthoringReviewWorkflow(host) {
       else if (controller.signal.aborted) status.value = count ? tr("已停止，保留 {value0} 条只读结果。", { value0: count }) : tr("校对已停止。")
       else if (failed || completed.length < initial.windows.length) error.value = tr("已完成 {value0}/{value1} 批，保留 {value2} 条结果。{value3}", { value0: completed.length, value1: initial.windows.length, value2: count, value3: error.value || '达到本次 8 批上限；未覆盖部分不作结论。' })
       else status.value = count ? tr("{value0}完成 · {value1} 条结果", { value0: tr(goalMode.value ? '审稿' : '校对'), value1: count }) : tr("{value0}完成，没有发现明确问题。", { value0: tr(goalMode.value ? '审稿' : '校对') })
+      const discarded = completed.reduce((total, batch) => total + (batch.discardedFindings ?? 0), 0)
+      if (discarded) {
+        const notice = tr("已略过 {count} 条未通过校验的模型意见。", { count: discarded })
+        if (error.value) error.value = [error.value, notice].join(' ')
+        else status.value = count || controller.signal.aborted ? [status.value, notice].join(' ') : notice
+      }
       if (!stale && !controller.signal.aborted && completed.length === initial.windows.length) removeAuthoringReviewRun(initial.sessionId)
     } finally {
       retryAvailable.value = !stale && completed.length < initial.windows.length
@@ -377,6 +400,16 @@ export function useAuthoringReviewWorkflow(host) {
   function discardResume() {
     if (resumeRecord.value) removeAuthoringReviewRun(resumeRecord.value.id)
     resumeRecord.value = null
+  }
+
+  function spotFixTarget(finding) {
+    const live = liveSource(), target = session.value?.target
+    if (live?.documentRole === 'manuscript' && target && sourceIdentity(live) === sourceIdentity({ ...target, pane: invocation.value.pane })) {
+      const offset = getWritingMarkdownPosition(live.document, finding.target.nodeId, finding.target.startOffset)
+      return { chapterId: live.chapterId, body: getWritingDocumentMarkdown(live.document), offset, quote: finding.target.exact, reason: finding.reason }
+    }
+    error.value = tr('原文已变，请重新核对')
+    return null
   }
 
   async function jump(finding) {
@@ -505,7 +538,7 @@ export function useAuthoringReviewWorkflow(host) {
   }, { flush: 'post' })
 
   return {
-    coverage, rewrite: host.rewrite, rewriteFinding, applyFindingRewrite,
+    coverage, spotFixTarget, rewrite: host.rewrite, rewriteFinding, applyFindingRewrite,
     languagePolicy, goalMode, retryAvailable, saveRetryAvailable, resumeRecord, loading, error, status, completedBatches, totalBatches, panelOpen, session,
     invocation, undoReceipt, documentTitle, findings, undoAvailable,
     freeze, open, close, run, resume, discardResume, retrySave, cancel, jump, applyOne, applySelected, ignore, undo, reconcile

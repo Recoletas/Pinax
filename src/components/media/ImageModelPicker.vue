@@ -226,7 +226,6 @@ useTransientLayer({
           <header class="image-model-dialog__header">
             <div>
               <strong>{{ editingIsBuiltin ? tr("内置 MiniMax") : (editingConfig.id ? tr("编辑模型配置") : tr("添加模型配置")) }}</strong>
-              <span>{{ tr("配置会供插画与漫画共用") }}</span>
             </div>
             <button type="button" class="image-model-icon-btn" :title="tr('关闭')" :aria-label="tr('关闭')" @click="closeConfig">×</button>
           </header>

@@ -38,9 +38,6 @@ const ROUTES = [
   { id: 'settings-structured', path: '/settings/structured', label: '结构化设定' },
   { id: 'settings-world-map', path: '/settings/world-map', label: '地图' },
   { id: 'authoring', path: '/authoring', label: '创作工作区' },
-  { id: 'materials', path: '/materials', label: '素材/速记' },
-  { id: 'prose-essay', path: '/prose-essay', label: '画布/散文' },
-  { id: 'comics', path: '/comics', label: '漫画' },
   { id: 'docs', path: '/docs/README', label: '文档' }
 ]
 const routeFilter = argOf('--routes', '')

@@ -1,6 +1,8 @@
 import { createInterface } from 'node:readline'
 import { codexToolProgress, codexTurnUsage } from './turnProgress.mjs'
 
+import { missingNativeSession } from './sessionHistory.mjs'
+
 export function codexSession(child, directory, model) {
   const pending = new Map()
   let sequence = 0
@@ -8,6 +10,7 @@ export function codexSession(child, directory, model) {
   let threadId
   let turn
   let totals = {}
+  let defaultModel
   let closed
   const lines = createInterface({ input: child.stdout })
   function send(message) {
@@ -76,22 +79,47 @@ export function codexSession(child, directory, model) {
   })
   return {
     close,
-    async start() {
+    get usage() { return totals },
+    async start(previousThreadId, { ephemeral = false, previousUsage } = {}) {
       await request('initialize', { clientInfo: { name: 'pinax', title: 'Pinax', version: '0.0.1' } })
       send({ method: 'initialized', params: {} })
-      const { thread } = await request('thread/start', { cwd: directory, ephemeral: true, sandbox: 'read-only',
+      const params = { cwd: directory, sandbox: 'read-only',
         approvalPolicy: 'never',
-        baseInstructions: '你是 Pinax 的小说写作助手。按作者的要求使用其语言回答，尊重原文和设定。需要作品依据时查阅 Pinax 提供的资料；保持文件原样。',
+        baseInstructions: '你是 Pinax 的小说写作助手。按作者的要求使用其语言回答，尊重原文和设定。需要作品依据时查阅 Pinax 提供的资料；按本轮授权使用 Pinax 专用工具提交修改。',
         config: { web_search: 'disabled', features: { apps: false, plugins: false, shell_tool: false, image_generation: false, multi_agent: false, goals: false } },
-        ...(model ? { model } : {}) })
+        ...(model ? { model } : {}) }
+      if (previousThreadId) {
+        try {
+          const { thread, model: resolvedModel } = await request('thread/resume', { ...params, threadId: previousThreadId })
+          totals = previousUsage || {}
+          defaultModel = resolvedModel
+          threadId = thread.id
+          return { resumed: true, nativeSessionId: threadId }
+        } catch (error) { if (!missingNativeSession(error)) throw error }
+      }
+      const { thread, model: resolvedModel } = await request('thread/start', { ...params, ephemeral })
+      defaultModel = resolvedModel
       threadId = thread.id
+      return { resumed: false, nativeSessionId: threadId }
     },
-    async prompt(text, progress) {
+    async cancelTurn() {
+      if (!turn) return
+      turn.cancelled = true
+      if (turn.id && !turn.interruptSent) {
+        turn.interruptSent = true
+        await request('turn/interrupt', { threadId, turnId: turn.id })
+      }
+    },
+    async prompt(text, progress, { model: turnModel } = {}) {
       const completed = new Promise((resolve, reject) => {
         turn = { text: '', baseline: totals, progress, resolve, reject }
       })
       try {
-        const [, answer] = await Promise.all([request('turn/start', { threadId, input: [{ type: 'text', text }] }), completed])
+        const [, answer] = await Promise.all([request('turn/start', { threadId, model: turnModel || defaultModel || model || null, input: [{ type: 'text', text }] }).then(async result => {
+          if (!result?.turn?.id) return
+          turn.id = result.turn.id
+          if (turn.cancelled && !turn.interruptSent) await request('turn/interrupt', { threadId, turnId: turn.id })
+        }), completed])
         return answer
       } finally { previousTurnId = turn.id; turn = null }
     }

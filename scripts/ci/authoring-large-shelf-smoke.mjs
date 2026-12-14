@@ -166,18 +166,16 @@ try {
     const changes = localStorage.getItem(deltaKey)
     // A separate commit advances only the delta after plan construction.
     // The main baseline is unchanged, so comparing only that key would miss it.
-    let intervened = false
+    const firstKey = 'fixture-before-shelf'
     const newer = JSON.parse(changes)
     newer[0][1].title = '另页新章名'
     const racedStorage = { getItem: k => localStorage.getItem(k), removeItem: k => localStorage.removeItem(k), setItem(k, v) {
       localStorage.setItem(k, v)
-      if (!intervened && String(v).startsWith('pending:')) {
-        intervened = true
-        localStorage.setItem(deltaKey, JSON.stringify(newer))
-      }
+      if (k === firstKey) localStorage.setItem(deltaKey, JSON.stringify(newer))
     } }
-    const raced = restoreBackup({ ...backup, keys: { [key]: '[]' } }, { storage: racedStorage, acceptRestoreRisk: true })
-    ensure(intervened && !raced.success && readStoredText(localStorage, key).includes('另页新章名'), 'restore missed concurrent chapter change')
+    const raced = restoreBackup({ ...backup, keys: { [firstKey]: '1', [key]: '[]' } }, { storage: racedStorage, acceptRestoreRisk: true })
+    ensure(!raced.success && raced.rolledBack && localStorage.getItem(firstKey) === null
+      && readStoredText(localStorage, key).includes('另页新章名'), 'restore missed concurrent chapter change')
     localStorage.setItem(deltaKey, changes)
     // Simulate a restore that fails after replacing the shelf.
     const proxy = { getItem: k => localStorage.getItem(k), removeItem: k => localStorage.removeItem(k), setItem(k, v) {

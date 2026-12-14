@@ -250,7 +250,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { tr, uiLocale } from '../../i18n/index.js'
-import { useWorldStore, worldbookEntryEditFingerprint } from '../../stores/worldStore'
+import { useWorldStore, entryWriteOptions } from '../../stores/worldStore'
 import { normalizeNarrativeVoiceProfile } from '../../services/narrativeVoiceProfile'
 import EntryProfileEditor from '../worldbook/EntryProfileEditor.vue'
 import { entryStatusOf, filterEntries } from '../../services/worldbook/entryBrowserModel.js'
@@ -427,7 +427,7 @@ function flash(message, isError = false) {
 async function persistNow(entry, updates) {
   const worldbookId = String(props.worldbook?.id || '')
   if (!worldbookId || !entry?.id || writePromise) return false
-  const options = { expectedFingerprint: worldbookEntryEditFingerprint(entry) }
+  const options = entryWriteOptions(entry)
   savingId.value = entry.id
   try {
     await worldStore.updateEntry(worldbookId, entry.id, updates, options)

@@ -49,7 +49,7 @@ const releaseDirectory = host.bindDirectorySurface({
     }
   }
 })
-const chapterIcons = { README: 'guide', '01-quickstart': 'writing', '05-writing': 'writing', '03-worldbook': 'worldbook', '04-materials': 'sources', '07-settings': 'settings', '08-faq': 'message-square', '02-experience': 'adventure', '06-storyboard': 'film', '09-comics': 'comics' }
+const chapterIcons = { README: 'guide', '01-quickstart': 'writing', '05-writing': 'writing', '03-worldbook': 'worldbook', '04-materials': 'sources', '07-settings': 'settings', '08-faq': 'message-square', '02-experience': 'adventure', '06-storyboard': 'film' }
 const chapterIndex = computed(() => manifest.value?.chapters.findIndex(ch => ch.id === currentChapter.value?.id) ?? -1)
 const previousChapter = computed(() => manifest.value?.chapters[chapterIndex.value - 1])
 const nextChapter = computed(() => chapterIndex.value < 0 ? null : manifest.value?.chapters[chapterIndex.value + 1])

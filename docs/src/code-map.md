@@ -28,8 +28,8 @@
 | 统一创作 | `src/pages/Authoring.vue`, `src/components/writing/WritingNotebookEditor.vue` | `src/components/authoring/`, `src/services/agents/authoring/`, `src/services/writing/` |
 | 进入世界 / 开始冒险 | `src/pages/Experience.vue`, `src/components/GamePanel.vue` | `src/composables/useAdvisor.js`, `src/services/generationService.js`, `src/services/memory/memorySync.js` |
 | 世界书 / 设定 | `src/pages/WorldBookQuickImport.vue`, `src/pages/WorldBookEditor.vue`, `src/pages/StructuredSettings.vue` | `src/stores/worldStore.js`, `src/services/worldbook/worldbookContextBuilder.js`, `src/services/worldbook/settingFieldGeneration.js`, `src/services/worldbook/settingPanelSchema.js` |
-| 素材收集 / 编辑 | `src/pages/Notes.vue` | `src/services/media/narrativeAssets.js`, `src/services/professionalInfoGenerator.js`, `src/services/media/imageProviderService.js` |
-| 关系画布 / 分镜 | `src/pages/ProseEssay.vue`, `src/components/canvas/CanvasTimeline.vue` | `src/services/canvas/relationCanvas.js`, `src/services/media/storyboardStore.js`, `src/services/media/shotExporter.js` |
+| 素材与媒体 | `src/components/workbench/WorkspaceMediaView.vue` | `src/composables/useAuthoringAssetInbox.js`, `src/services/media/narrativeAssets.js`, `src/services/media/imageProviderService.js` |
+| 视频 | `src/components/media/StoryboardVideoPanel.vue` | `src/services/media/videoJobService.js`, `src/services/media/storyboardVideoHistory.js` |
 
 `/writing` 已由 router 重定向到 `/authoring`，旧 `Writing.vue` wrapper 已删除；`/opening` 重定向到 `/experience`。`/experience` 保留兼容，不能因入口收敛直接删除其会话和运行时。实际注册入口以 `src/router/index.js` 为准。
 
@@ -57,8 +57,8 @@
 | 设定视图适配 | `src/components/workbench/WorkspaceSettingsView.vue` |
 | 正文提及与场景历史 | `src/components/worldbook/SettingUsagePanel.vue`、`src/components/worldbook/SettingContextPanel.vue` |
 | 资料视图适配 | `src/components/workbench/WorkspaceSourcesView.vue` |
-| 世界书文件绑定 | `src/services/worldbook/worldbookFileRepository.js` |
-
+| 设定对象 | `src/services/worldbook/kernelWorldbook.js`、`shared/worldObjectView.js` |
+| 作品绑定与资料 | `src/services/storage/workspaceBinding.js`、`src/services/writing/kernelBookMetadata.js`、`src/services/documents/kernelDocuments.js` |
 
 ### 地图引擎
 
@@ -91,9 +91,9 @@
 | 顾问 | `src/services/advisorTaskService.js`, `src/composables/useAdvisor.js` |
 | 通用生成 | `src/services/generationService.js`, `src/services/generationRetry.js` |
 
-Authoring的方向规划、上下文冻结、Ghost采用与因果排演归 `src/services/agents/authoring/`；行内补全由Notebook的ProseMirror实现承担，不再使用已退役的悬浮补全组件。
+写作页的构思、双栏、介入和观察分别由 `src/composables/useAuthoringExplorationDocs.js`、`src/composables/useAuthoringDualPane.js`、`src/composables/useAuthoringInterventionAndGhost.js`、`src/composables/useAuthoringObserverAndScene.js` 管理。编辑器的选区、剪贴板和写作块操作分别在 `useWritingEditorSelection`、`useWritingEditorClipboard`、`useWritingEditorUnits`。
 
-### 素材 / 画布 / 导出
+### 素材与媒体
 
 | 职责 | 关键文件 |
 | --- | --- |
@@ -101,8 +101,8 @@ Authoring的方向规划、上下文冻结、Ghost采用与因果排演归 `src/
 | 图片 Provider / 配置 | `src/services/media/imageProviderService.js`, `src/services/media/imageProviderConfigStore.js` |
 | 媒体资产 / Blob | `src/services/media/mediaAssetStore.js` |
 | 素材图片桥接 / 迁移 | `src/services/media/narrativeImageAssetBridge.js` |
-| 画布附件桥接 / 迁移 | `src/services/media/canvasImageAssetBridge.js` |
-| 关系画布 | `src/services/canvas/relationCanvas.js` |
+| 作品资产 | `server/services/dataKernel/dataKernel.mjs` |
+| 本地项目宿主 | `server/services/dataKernel/projectHost.mjs`、`server/services/dataKernel/projectAccess.mjs` |
 | 分镜状态 / 导出 | `src/services/media/storyboardStore.js`, `src/services/media/shotExporter.js` |
 
 ## 服务端

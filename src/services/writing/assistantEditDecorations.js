@@ -6,6 +6,7 @@ import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { ChangeSet } from '@tiptap/pm/changeset'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { getWritingDocumentMarkdown, getWritingMarkdownPosition } from './writingDocumentSchema.js'
+import { boundOffset } from './manuscriptSelection.js'
 import { pendingAssistantEdit } from '../agents/authoring/assistantEditReviewState.js'
 import { tr } from '../../i18n/index.js'
 import { assistantInlineChangeRanges, locateAssistantChapterEdit } from '../agents/authoring/assistantChangeDiff.js'
@@ -15,16 +16,6 @@ export const isInlineChapterChange = change => change.kind === 'chapter' && chan
 
 export function inlineChapterEdits(proposal) {
   return proposal.changes.filter(change => isInlineChapterChange(change) && pendingAssistantEdit(proposal, change))
-}
-
-function boundOffset(length, predicate) {
-  let low = 0, high = length
-  while (low < high) {
-    const middle = (low + high) >>> 1
-    if (predicate(middle)) high = middle
-    else low = middle + 1
-  }
-  return low
 }
 
 function mapReviewDecorations(decorations, transaction, previousDocument) {

@@ -1,6 +1,6 @@
 # 借鉴 InkOS 的 AI 工具流与世界玩法：计划（2026-12-01）
 
-> 状态：写作侧已接入作品创作方向、本章相关伏笔、检索记录和本机 MCP 章节证据。体验页已接入现场状态和按回合切换回复分支。各入口与进度见下文。
+> 状态：第一批（写作 P1 四项与体验 E2/E3 轻量版）已合入 `main`（`pinax0.0.2` / `@pinax/core v0.46.0`）；剩余项的细化落地方案与反防御性编程约束见 [inkos-remaining-roadmap-20261203.md](./inkos-remaining-roadmap-20261203.md)。
 > 调研对象：[Narcooo/inkos](https://github.com/Narcooo/inkos)，源码复核基于 `21bc2d2`。
 
 ## 0. 结论先行

@@ -13,7 +13,7 @@ const activeSection = ref('models')
 const modelKind = ref('text')
 const worldModelBookId = ref('')
 
-const VALID_SECTIONS = new Set(['writing', 'appearance', 'models', 'ai', 'media', 'storage', 'experience', 'memory', 'localproject'])
+const VALID_SECTIONS = new Set(['writing', 'appearance', 'models', 'ai', 'media', 'storage', 'experience', 'memory'])
 
 function open(section = 'models', kind = null) {
   worldModelBookId.value = ''

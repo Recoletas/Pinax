@@ -17,10 +17,7 @@ export function useAuthoringInspectorState({
   selectedChapterId,
   chapters,
   dualPaneRef,
-  dualTargetChapterId,
-  dualTargetExplorationId,
-  dualTargetOutlineNodeId,
-  dualTargetWorldbookEntryId,
+  dualTarget,
   clearDualQuickWordDocument,
   sceneDetailNotice,
   captureWritingSurface,
@@ -160,8 +157,8 @@ export function useAuthoringInspectorState({
       activeInspectorTool.value = 'dual'
       inspectorOpen.value = true
       inspectorPinned.value = true
-      if (!dualTargetChapterId.value && !dualTargetExplorationId.value && !dualTargetOutlineNodeId.value && !dualTargetWorldbookEntryId.value) {
-        dualTargetChapterId.value = String(selectedChapterId.value || chapters.value[0]?.id || '')
+      if (!dualTarget.value.id) {
+        dualTarget.value = { kind: 'chapter', id: String(selectedChapterId.value || chapters.value[0]?.id || '') }
       }
       return
     }

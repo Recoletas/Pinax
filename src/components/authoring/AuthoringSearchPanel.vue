@@ -136,18 +136,11 @@
             >
           </label>
 
-          <div v-if="validReplacePreview" class="authoring-search-panel__preview" role="status">
-            <p>将替换 {{ validReplacePreview.chapterCount }} 章 {{ validReplacePreview.matchCount }} 处</p>
-            <div>
-              <button type="button" :disabled="replaceBusy" @click="emit('cancel-replace-preview')">取消</button>
-              <button
-                class="is-primary"
-                type="button"
-                :disabled="replaceBusy"
-                @click="emit('confirm-replace', validReplacePreview)"
-              >{{ replaceBusy ? '替换中' : '确认替换' }}</button>
-            </div>
-          </div>
+          <AuthoringActionConfirmation v-if="validReplacePreview"
+            :title="validReplacePreview.replacement ? '将“' + validReplacePreview.query + '”改为“' + validReplacePreview.replacement + '”' : '删除命中的“' + validReplacePreview.query + '”'"
+            :scope="'将替换 ' + validReplacePreview.chapterCount + ' 章 ' + validReplacePreview.matchCount + ' 处'"
+            recovery="替换前的原文可在「批注 → 版本」恢复。" :confirm-label="replaceBusy ? '替换中' : '确认替换'" cancel-label="取消" :busy="replaceBusy"
+            @cancel="emit('cancel-replace-preview')" @confirm="emit('confirm-replace', validReplacePreview)" />
           <div v-else class="authoring-search-panel__replace-actions">
             <small v-if="scope === 'manuscript'">全书替换会先预览影响范围</small>
             <span v-else />
@@ -164,6 +157,7 @@
 </template>
 
 <script setup>
+import AuthoringActionConfirmation from './AuthoringActionConfirmation.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import WorkbenchIcon from '../workbench/WorkbenchIcon.vue'
 
@@ -215,8 +209,8 @@ const scopeLabel = computed(() => scopeOptions.find((option) => option.value ===
 const replaceAllowed = computed(() => ['current-chapter', 'manuscript'].includes(props.scope) && Boolean(normalizedQuery.value) && (!props.docked || replacementOpen.value))
 const validReplacePreview = computed(() => {
   const preview = props.replacePreview?.plan || props.replacePreview
-  if (!preview || props.scope !== 'manuscript') return null
-  if (preview.scope !== 'manuscript'
+  if (!preview) return null
+  if (preview.scope !== props.scope
     || String(preview.query || '') !== normalizedQuery.value
     || String(preview.replacement ?? '') !== props.replacement
     || Number(preview.chapterCount) < 1
@@ -266,8 +260,7 @@ function requestReplaceAll() {
     scope: props.scope,
     expectedTotal: props.total
   }
-  if (props.scope === 'manuscript') emit('preview-replace', payload)
-  else emit('replace-all', payload)
+  emit('preview-replace', payload)
 }
 
 watch(() => props.open, (open) => {
@@ -326,8 +319,7 @@ watch(() => props.open, (open) => {
 .authoring-search-panel__query label:focus-within { border-color: var(--accent-primary); color: var(--text-secondary); }
 .authoring-search-panel__query input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text-primary); }
 .authoring-search-panel__query > button,
-.authoring-search-panel__replace-actions button,
-.authoring-search-panel__preview button { min-height: 40px; padding: 0 14px; border: 1px solid var(--border-subtle); background: transparent; color: var(--text-primary); cursor: pointer; }
+.authoring-search-panel__replace-actions button { min-height: 40px; padding: 0 14px; border: 1px solid var(--border-subtle); background: transparent; color: var(--text-primary); cursor: pointer; }
 .authoring-search-panel__query > button { border-color: var(--accent-primary); color: var(--accent-primary); }
 
 .authoring-search-panel__scopes { display: flex; flex: 0 0 auto; gap: 2px; padding: 0 18px; border-bottom: 1px solid var(--border-subtle); }
@@ -364,12 +356,8 @@ watch(() => props.open, (open) => {
 .authoring-search-panel__replace-box > label span { color: var(--text-secondary); font-size: 12px; }
 .authoring-search-panel__replace-box > label input { min-width: 0; min-height: 38px; padding: 0 10px; border: 1px solid var(--border-subtle); outline: 0; background: var(--surface-primary); color: var(--text-primary); }
 .authoring-search-panel__replace-box > label input:focus { border-color: var(--accent-primary); }
-.authoring-search-panel__replace-actions,
-.authoring-search-panel__preview { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 9px; }
-.authoring-search-panel__replace-actions small,
-.authoring-search-panel__preview p { margin: 0; color: var(--text-secondary); font-size: 11px; }
-.authoring-search-panel__preview > div { display: flex; gap: 6px; }
-.authoring-search-panel__preview button.is-primary { border-color: var(--accent-primary); color: var(--accent-primary); }
+.authoring-search-panel__replace-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 9px; }
+.authoring-search-panel__replace-actions small { margin: 0; color: var(--text-secondary); font-size: 11px; }
 
 .authoring-search-panel button:focus-visible,
 .authoring-search-panel input:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent-primary) 72%, transparent); outline-offset: 2px; }
@@ -391,8 +379,7 @@ watch(() => props.open, (open) => {
   .authoring-search-panel__query > button,
   .authoring-search-panel__scopes button,
   .authoring-search-result__replace,
-  .authoring-search-panel__replace-actions button,
-  .authoring-search-panel__preview button { min-height: 44px; }
+  .authoring-search-panel__replace-actions button { min-height: 44px; }
   .authoring-search-panel__query { padding-inline: 12px; }
   .authoring-search-panel__query label { min-height: 44px; }
   .authoring-search-panel__scopes { padding-inline: 8px; }
@@ -422,5 +409,5 @@ watch(() => props.open, (open) => {
 .is-docked .authoring-search-result__excerpt { font: 12px/1.7 var(--font-interface); }
 .is-docked .authoring-search-panel__empty { padding: 20px 12px; }
 .is-docked .authoring-search-panel__replace-box { padding: 10px; }
-.is-docked .authoring-search-panel__replace-actions, .is-docked .authoring-search-panel__preview > div { flex-wrap: wrap; gap: 6px; }
+.is-docked .authoring-search-panel__replace-actions { flex-wrap: wrap; gap: 6px; }
 </style>

@@ -1,10 +1,11 @@
 import { nextTick } from 'vue'
+import { enterDesktopWorkspace, importDesktopBook, supportsDesktopProjects } from '../services/writing/desktopWorkspace.js'
 import { tr } from '../i18n/index.js'
 
 /**
  * 导入弹窗的状态与两个出口。
  *
- * - 建书（既有行为）：确认后新建一本书并绑定到当前浏览器存储。
+ * - 建书（既有行为）：确认后桌面端在空目录建书，网页端写入当前书架。
  * - 建章节（正文新建 → 导入章节…）：确认后把选中的作品/文件变成当前作品的新章节。
  *
  * 两条出口共用同一个导入弹窗与同一套选文件/拆章逻辑，区别只在「落到哪里」。
@@ -66,12 +67,30 @@ export function useManuscriptImport({
     })
   }
 
-  function confirmBook(book, respond = null) {
+  async function confirmDesktopBook(book, respond, materials) {
+    if (blocked()) {
+      respond?.(false, tr('请先选中一本书，并处理当前文稿'))
+      return false
+    }
+    try {
+      const active = await importDesktopBook(book, materials)
+      if (!active) { respond?.(false); return false }
+      respond?.(true)
+      enterDesktopWorkspace(active)
+      return true
+    } catch (error) {
+      respond?.(false, error.message)
+      return false
+    }
+  }
+
+  function confirmBook(book, respond = null, materials = null) {
     if (!book?.id || !Array.isArray(book.chapters) || !book.chapters.length) {
       notify(tr('书稿结构无效，未执行导入'))
       respond?.(false)
       return false
     }
+    if (supportsDesktopProjects()) return confirmDesktopBook(book, respond, materials)
     const previousBooks = books.value
     books.value = [...books.value, book]
     if (!saveBooks()) {

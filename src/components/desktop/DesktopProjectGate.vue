@@ -1,24 +1,42 @@
 <script setup>
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { closeWritingWorkspace, openWritingWorkspace } from '../../services/writing/kernelWritingBook.js'
+import { inject, nextTick, onMounted, ref, toRaw, watch } from 'vue'
 import { desktopManuscript } from '../../services/writing/desktopManuscript.js'
 import { loadWritingBooks, saveWritingBooksDurable } from '../../services/writing/writingBooksRepository.js'
 import { useDesktopProject } from '../../composables/useDesktopProject'
 
+const emit = defineEmits(['legacy-ready'])
 const primaryAction = ref(null)
 const migrationAction = ref(null)
 const migrationConfirmAction = ref(null)
 const project = useDesktopProject(window)
 const catalogError = ref('')
+const router = useRouter()
+const startup = inject('desktopProjectStartup', undefined)
 watch(project.activeProject, active => {
   catalogError.value = ''
-  if (!active) return
   try {
+    if (toRaw(active) !== startup?.active) openWritingWorkspace(active)
+    if (!active) return
+    if (active.storage === 'data-kernel') {
+      const route = router?.currentRoute.value
+      if (route?.query.bookId && route.query.bookId !== active.projectId) {
+        void router.replace({ name: 'authoring', query: { bookId: active.projectId } })
+      }
+      return
+    }
+    emit('legacy-ready')
     const projectBooks = desktopManuscript({ action: 'catalog' }) || []
     if (!projectBooks.length) return
     const current = loadWritingBooks()
     const missing = projectBooks.filter(book => !current.some(item => item.id === book.id))
-    if (missing.length && !saveWritingBooksDurable([...current, ...missing]).ok) throw new Error('无法保存本机作品索引')
+    if (missing.length) {
+      const result = saveWritingBooksDurable([...current, ...missing])
+      if (!result.ok) throw new Error(result.message || '无法保存本机作品索引')
+    }
   } catch (error) {
+    closeWritingWorkspace()
     catalogError.value = error.message
   }
 }, { flush: 'sync' })
@@ -36,7 +54,7 @@ watch(
 )
 
 onMounted(async () => {
-  await project.initialize()
+  await project.initialize(startup)
   if (!project.hasActiveProject.value) await focusPrimaryAction()
 })
 
@@ -60,8 +78,7 @@ function migrationIssues(report) {
 </script>
 
 <template>
-  <p v-if="catalogError" role="alert">{{ catalogError }}</p>
-  <slot v-else-if="!project.isDesktop || project.hasActiveProject.value" />
+  <slot v-if="!project.isDesktop || (project.hasActiveProject.value && !catalogError)" />
   <main
     v-else
     class="desktop-project-gate"
@@ -147,8 +164,8 @@ function migrationIssues(report) {
       </section>
 
       <p v-if="project.initializing.value" class="desktop-project-gate__status" role="status">正在检查本地项目…</p>
-      <div v-else-if="project.error.value" class="desktop-project-gate__repair" role="alert">
-        <p>{{ project.error.value.message }}</p>
+      <div v-else-if="catalogError || project.error.value" class="desktop-project-gate__repair" role="alert">
+        <p>{{ catalogError || project.error.value?.message }}</p>
         <p class="desktop-project-gate__path" v-if="project.lockedDirectory.value">{{ project.lockedDirectory.value }}</p>
         <button
           v-if="project.lockedDirectory.value"

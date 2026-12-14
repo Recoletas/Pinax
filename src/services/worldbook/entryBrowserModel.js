@@ -20,21 +20,7 @@
 
 import { buildWorldbookGraphFile } from '../../../shared/worldbookFileContract.js'
 
-/** type→cat 目录映射（镜像契约 §3.1；未知 type→设定） */
-const TYPE_TO_CAT = {
-  character: '人物',
-  location: '地理',
-  organization: '势力',
-  event: '编年',
-  rule: '设定',
-  style: '设定',
-  lore: '设定',
-  item: '设定',
-  quest: '设定',
-  general: '设定',
-  forbidden: '设定',
-  source: '资料'
-}
+import { entryCategory } from '../../../shared/worldObjectView.js'
 
 /** 分类树一级顺序（= 契约 CAT_ORDER：kit init dirs + Pinax 扩展 资料） */
 export const CAT_DIRS = ['设定', '人物', '势力', '地理', '编年', '资料']
@@ -88,7 +74,7 @@ export function entryStatusOf(entry) {
 /** type/kind → cat 目录名（镜像契约 catForEntry） */
 export function entryCatDirOf(entry) {
   const kind = String(entry?.kind ?? entry?.type ?? 'general').trim() || 'general'
-  return TYPE_TO_CAT[kind] || '设定'
+  return entryCategory(kind)
 }
 
 function str(value) {

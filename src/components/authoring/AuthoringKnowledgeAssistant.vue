@@ -17,8 +17,9 @@
         <AuthoringRunLogDrawer :show-compaction="Boolean(agentState.enabled || externalAssistant)" :project-id="projectId" :messages="messages" :compacted="!!unref(assistant?.contextCompacted)" :can-compact="!!unref(assistant?.canCompactContext)" :compacting="!!unref(assistant?.compacting)" @compact="runCompaction()" />
       </div>
     </header>
-    <AuthoringGoalReview v-if="reviewOpen" ref="goalReviewRef" :workflow="reviewWorkflow" @close="closeReview" />
+    <AuthoringGoalReview v-if="reviewOpen" ref="goalReviewRef" :workflow="reviewWorkflow" @spot-fix="requestSpotFix" @close="closeReview" />
     <template v-else>
+    <AssistantPersonalization v-if="projectId" :key="projectId" :project-id="projectId" :busy="busy" />
     <div v-if="searchOpen" class="authoring-knowledge__search">
       <WorkbenchIcon name="search" :size="15" />
       <input ref="searchInputRef" v-model="searchTerm" type="search" :placeholder="tr('搜索问题或回答')" :aria-label="tr('搜索问题或回答')" />
@@ -27,7 +28,7 @@
 
     <div v-if="historyOpen" class="authoring-knowledge__history" :aria-label="tr('作品对话')">
       <AssistantConversationList v-if="assistant" :assistant="assistant" :busy="busy || agentState.adoptionBusy" @select="selectConversation" @new="startConversation" @deleted="emit('active-question', '')" />
-    <ChapterReviewHistory v-if="desktopAssistantAvailable && chapterId" :book-id="projectId" :chapter-id="chapterId" />
+    <ChapterReviewHistory v-if="desktopAssistantAvailable && chapterId" :book-id="projectId" :chapter-id="chapterId" @spot-fix="requestSpotFix" />
     </div>
 
     <div class="authoring-knowledge__body">
@@ -44,7 +45,14 @@
             <textarea spellcheck="false" v-model="editedQuestion" class="authoring-knowledge__edit-input" rows="3" :aria-label="tr('编辑提问')" @input="fitEditedQuestion" @keydown.esc.stop.prevent="cancelQuestionEdit" />
             <div class="authoring-knowledge__message-actions"><button type="button" @click="cancelQuestionEdit">{{ tr('取消') }}</button><button type="button" :disabled="busy || agentState.adoptionBusy || !editedQuestion.trim()" @click="saveQuestionEdit(message)">{{ tr('保存并重新生成') }}</button></div>
           </template>
-          <p v-else>{{ message.question }}</p>
+          <template v-else>
+            <div v-if="message.request?.refs?.length" class="assistant-question-refs">
+              <span v-for="entry in message.request.refs" :key="entry.type + ':' + entry.id" :title="entry.type === 'selection' ? entry.text : entry.title">
+                <WorkbenchIcon :name="referenceIcon(entry)" :size="13" /><span>{{ entry.title }}</span>
+              </span>
+            </div>
+            <p>{{ message.request?.question ?? message.question }}</p>
+          </template>
           </div>
         </div>
         <article v-else-if="message.kind === 'agent'" class="authoring-knowledge__answer">
@@ -53,13 +61,27 @@
           <details v-if="message.thinking" class="authoring-knowledge__agent-detail"><summary><WorkbenchIcon name="chevron-down" :size="12" />{{ tr('思考过程') }}</summary><p>{{ message.thinking }}</p></details>
           <AssistantToolActivity :tools="message.tools || []" :status="message.status" />
           </div>
+          <AuthoringActionConfirmation v-if="message.proposal?.actionConfirmation && ['pending', 'partial'].includes(message.proposal.status)"
+            :title="tr(message.proposal.actionConfirmation.reason)" :scope="message.proposal.actionConfirmation.targets.join('、') + ' · ' + tr('{count} 处修改', { count: message.proposal.actionConfirmation.count })"
+            :recovery="[message.proposal.actionConfirmation.affectedLines && tr('涉及 {count} 行', { count: message.proposal.actionConfirmation.affectedLines }), tr('采纳后可撤销')].filter(Boolean).join(' · ')" :session-label="Object.keys(message.proposal.actionConfirmation.suggestedGrant || {}).length ? tr('允许本会话此类操作') : ''" @session="assistant.decideAction(message, 'session')" :confirm-label="tr('同意本次')" :cancel-label="tr('拒绝')" :busy="busy || agentState.adoptionBusy"
+            @confirm="assistant.decideAction(message, true)" @cancel="assistant.decideAction(message, false)" />
+          <p v-if="message.proposal?.scopeWarning && ['pending', 'partial'].includes(message.proposal.status)" role="status">{{ tr(message.proposal.scopeWarning.reason) }}</p>
+          <button v-if="message.readOnlyEditRequest && agentState.permission?.mode === 'read'" type="button" @click="assistant.setAgentPermission({ mode: 'review' })">{{ tr('切到审阅修改') }}</button>
           <AssistantUserInput v-if="message.questions?.length && !message.questionResponse && messages.at(-1)?.id === message.id" :key="message.id" :questions="message.questions" :busy="busy || agentState.adoptionBusy" @answer="assistant?.answerQuestions(message.id, $event)" />
-          <div v-else class="authoring-knowledge__answer-text authoring-knowledge__markdown" v-html="renderAssistantAnswer(visibleAgentText(message))" />
+          <details v-else-if="(message.outcome === 'edit_missing' || message.readOnlyEditRequest) && message.text" class="authoring-knowledge__agent-detail">
+            <summary>{{ tr(message.readOnlyEditRequest ? '本轮只读，原稿未变。查看回复' : '仅收到文字回复') }}</summary>
+            <div class="authoring-knowledge__answer-text authoring-knowledge__markdown" v-html="renderAssistantAnswer(visibleAgentText(message))" />
+          </details>
+          <div v-else-if="message.outcome !== 'proposal_recovered' || visibleAgentText(message)" class="authoring-knowledge__answer-text authoring-knowledge__markdown" v-html="renderAssistantAnswer(visibleAgentText(message))" />
           <AssistantSourceList :sources="message.references || []" @open="onEvidenceClick" />
           <p v-if="desktopEditStates.get(message.id)?.saved || desktopEditStates.get(message.id)?.pending" class="authoring-knowledge__edit-state" role="status">
             <span v-if="desktopEditStates.get(message.id).saved">{{ tr('已写回原稿 {count} 处', { count: desktopEditStates.get(message.id).saved }) }}</span>
             <span v-if="desktopEditStates.get(message.id).pending">{{ tr('{count} 处待采纳，尚未写入原稿', { count: desktopEditStates.get(message.id).pending }) }}</span>
           </p>
+          <div v-if="savedTargetNames(message).length" class="authoring-knowledge__message-actions">
+            <span>{{ savedTargetNames(message).join('、') }}</span>
+            <button type="button" :disabled="agentState.adoptionBusy" @click="assistant.undoAgentProposal(message.id)">{{ tr('撤销本轮') }}</button>
+          </div>
           <p v-if="message.outcome === 'desktop_edit_unverified' && message.failureReason !== error" class="authoring-knowledge__stale" role="status">{{ message.failureReason }}</p>
 
           <div v-if="chapterEditLinks.get(message.id)?.length" class="authoring-knowledge__message-actions">
@@ -107,6 +129,10 @@
           </section>
           <AssistantMessageActions v-if="message.status !== 'running'" :message="message" :messages="messages" :assistant="assistant" :busy="busy || agentState.adoptionBusy" :copied="copiedAnswerId === message.id" @copy="copyAnswer(message)" @continue="continueFromAnswer(message)" />
         </article>
+        <AuthoringActionConfirmation v-if="feedbackCards.has(message.id)"
+          :title="tr(feedbackCards.get(message.id).title)" :scope="feedbackCards.get(message.id).content"
+          :confirm-label="tr('确认')" :cancel-label="tr('忽略')" :busy="busy || agentState.adoptionBusy"
+          @confirm="applyFeedback(message.id, true)" @cancel="applyFeedback(message.id, false)" />
       </template>
 
       <p v-if="messages.length && !visibleMessages.length" class="authoring-knowledge__no-results">{{ tr('没有找到相关问答') }}</p>
@@ -120,6 +146,7 @@
       <div v-if="error" class="authoring-knowledge__error" role="alert">
         <span>{{ tr(assistantErrorText(error)) }}</span><button v-if="!assistant || unref(assistant.lastRequest)" type="button" :disabled="busy || agentState.adoptionBusy" @click="$emit('retry')">{{ tr('重试') }}</button><details v-if="isAssistantContextOverflow(error)"><summary>{{ tr('错误详情') }}</summary><p>{{ error }}</p></details>
       </div>
+      <p v-if="projectInfoError" class="authoring-knowledge__persistence-error" role="alert">{{ projectInfoError }}</p>
       <p v-if="persistenceError" class="authoring-knowledge__persistence-error" role="alert">{{ tr(persistenceError) }}</p>
     </div>
 
@@ -130,13 +157,16 @@
       <div v-if="documentTitle" class="assistant-document-context"><WorkbenchIcon name="chapter" :size="14" /><button type="button" :title="tr('返回当前文稿')" @click="$emit('direct-writing')">{{ documentTitle }}</button></div>
       <AuthoringAgentTools v-if="agentState.enabled && assistant && !externalAssistant" :assistant="assistant" :busy="busy" :project-id="projectId" />
       <div class="authoring-knowledge__input-row">
-        <div v-if="selectionQuotes.length" class="assistant-selection-quotes">
-          <div v-for="quote in selectionQuotes" :key="quote.id" class="assistant-selection-quote" :title="quote.title + '\n' + quote.text">
-            <WorkbenchIcon name="quote" :size="14" />
-            <span>{{ quote.text }}</span>
-            <button type="button" :aria-label="tr('移除参考 {title}', { title: quote.title })" @click="assistant.setAgentReferences(agentState.refs.filter(ref => ref.id !== quote.id))"><WorkbenchIcon name="close" :size="13" /></button>
+        <input ref="fileInput" type="file" hidden multiple :accept="FILE_TYPES" @change="attachFiles" />
+        <div v-if="references.length" class="assistant-selection-quotes">
+          <div v-for="entry in references" :key="entry.type + ':' + entry.id" class="assistant-selection-quote" :title="entry.type === 'selection' ? entry.title + '\n' + entry.text : entry.title">
+            <WorkbenchIcon :name="referenceIcon(entry)" :size="14" />
+            <span>{{ entry.type === 'selection' ? entry.text : entry.title }}{{ entry.unavailable ? tr('（请重新添加）') : '' }}</span>
+            <button type="button" :aria-label="tr('移除参考 {title}', { title: entry.title })" @click="removeReference(entry)"><WorkbenchIcon name="close" :size="13" /></button>
           </div>
         </div>
+        <span v-if="fileLoading" class="assistant-file-notice" role="status">{{ tr('正在读取附件…') }}</span>
+        <span v-if="fileError || (mention && catalogueError)" class="assistant-file-notice" role="alert">{{ fileError || catalogueError }}</span>
         <div v-if="commandOpen" class="authoring-knowledge__mentions assistant-command-menu" role="group" :aria-label="tr('助手指令')" @focusout="leaveCommand">
           <button type="button" :aria-disabled="!canCompact" :class="{ 'is-command-active': canCompact }" @pointerdown.prevent @click="runSlashCommand">
             <span><b>/compact</b> {{ tr('压缩上下文') }}</span>
@@ -144,29 +174,52 @@
           </button>
         </div>
         <div v-else-if="mentionCandidates.length" class="authoring-knowledge__mentions" role="listbox" :aria-label="tr('选择参考资料')">
-          <button v-for="(entry, index) in mentionCandidates" :key="entry.type + ':' + entry.id" type="button" role="option" :aria-selected="index === mentionIndex" @pointerdown.prevent="pickMention(entry)">{{ entry.title }}</button>
+          <template v-for="(entry, index) in mentionCandidates" :key="entry.type + ':' + entry.id">
+            <small v-if="entry.type === 'method' && mentionCandidates[index - 1]?.type !== 'method'">{{ tr('本轮技法') }}</small>
+            <button type="button" role="option" :aria-selected="index === mentionIndex" @pointerdown.prevent="pickMention(entry)">{{ entry.type === 'method' ? entry.title.slice(3) : entry.title }}</button>
+          </template>
         </div>
         <textarea spellcheck="false" ref="draftInputRef" :value="draft" rows="1" :placeholder="tr(inputCandidate || placeholder)" :class="{ 'has-input-candidate': inputCandidate }" :aria-label="tr('向助手提问')"
           @input="updateMentionDraft" @focus="commandFocused = true" @blur="leaveCommand" @click="updateMention($event.target)" @keyup="updateMentionCursor" @compositionstart="composing = true"
           @compositionend="composing = false; updateMention($event.target)" @keydown="draftKeydown"></textarea>
         <button v-if="inputCandidate" type="button" class="assistant-input-candidate" :aria-label="tr('采纳输入建议')" :title="tr('Tab 采纳输入建议')" @pointerdown.prevent @click="acceptInputCandidate"><kbd>Tab</kbd></button>
         <div class="authoring-knowledge__composer-actions">
-          <details v-if="!externalAssistant" ref="toolsRef" class="authoring-knowledge__tools" @toggle="placeMenu($event.currentTarget)" @keydown.esc.stop.prevent="closeMenu($event.currentTarget, true)" @focusout="leaveMenu">
+          <details ref="toolsRef" class="authoring-knowledge__tools" @toggle="toggleReferenceMenu($event.currentTarget)" @keydown.esc.stop.prevent="closeMenu($event.currentTarget, true)" @focusout="leaveMenu">
             <summary :aria-label="tr('添加参考')" v-workbench-tooltip="tr('添加文件或章节')" @keydown.down.prevent="focusFirstMenu($event.currentTarget.parentElement)"><WorkbenchIcon name="plus" :size="20" /></summary>
-            <div class="authoring-knowledge__tool-menu" :aria-label="tr('添加参考')">
-              <button type="button" :disabled="busy || !projectId" @click="openFileImport"><WorkbenchIcon name="sources" :size="18" /><span>{{ tr('添加文件') }}</span></button>
-              <button type="button" :disabled="busy || !agentState.enabled" @click="referencePicker = 'chapter'"><WorkbenchIcon name="book" :size="18" /><span>{{ tr('引用章节') }}</span></button>
-              <button type="button" :disabled="busy || !agentState.enabled" @click="referencePicker = 'source'"><WorkbenchIcon name="archive" :size="18" /><span>{{ tr('引用已有资料') }}</span></button>
-              <template v-if="referencePicker"><input v-model="referenceQuery" type="search" :placeholder="tr('搜索参考资料')" :aria-label="tr('搜索添加参考')" /><button v-for="entry in referenceCandidates" :key="entry.type + entry.id" type="button" :disabled="busy" :aria-pressed="referenceSelected(entry)" @click="toggleReference(entry)"><WorkbenchIcon :name="referenceSelected(entry) ? 'check' : 'document'" :size="15" /><span>{{ entry.title }}</span></button><p v-if="!referenceCandidates.length">{{ tr('当前没有匹配的参考') }}</p></template>
-              <button v-if="reviewWorkflow" type="button" :disabled="busy || emptyBook" @click="useTool('review')"><WorkbenchIcon name="guide" :size="18" /><span>{{ tr('检查文稿') }}</span></button>
-              <button type="button" @click="useTool('illustrator')"><WorkbenchIcon name="image" :size="18" /><span>{{ tr('生成插图') }}</span></button>
+            <div class="authoring-knowledge__tool-menu" :class="{ 'is-picking': referencePicker }" :aria-label="tr('添加参考')">
+              <template v-if="referencePicker">
+                <div class="assistant-reference-search">
+                  <button type="button" :aria-label="tr('返回')" @click="backToCategories"><WorkbenchIcon name="arrow-left" :size="16" /></button>
+                  <input ref="referenceSearch" v-model="referenceQuery" type="search" :placeholder="tr('搜索参考资料')" :aria-label="tr('搜索添加参考')" />
+                  <small>{{ references.length }}/{{ REFERENCE_LIMIT }}</small>
+                </div>
+                <p v-if="catalogueError" role="alert">{{ catalogueError }}</p>
+                <p v-else-if="!referenceCandidates.length">{{ tr('当前没有匹配的参考') }}</p>
+                <button v-for="entry in referenceCandidates" :key="entry.type + entry.id" type="button" :title="entry.title"
+                  :disabled="busy || (atLimit && !referenceSelected(entry))" :aria-pressed="referenceSelected(entry)" @click="toggleReference(entry)">
+                  <WorkbenchIcon :name="referenceSelected(entry) ? 'check' : referenceIcon(entry)" :size="15" /><span>{{ entry.title }}</span>
+                </button>
+              </template>
+              <template v-else>
+                <button type="button" :disabled="busy || !projectId || atLimit || fileLoading" @click="openFileImport"><WorkbenchIcon name="sources" :size="17" /><span>{{ tr('添加文件') }}</span></button>
+                <button v-for="category in referenceCategories" :key="category.id" type="button" :disabled="busy || !agentState.enabled" @click="selectCategory(category.id)">
+                  <WorkbenchIcon :name="category.icon" :size="17" /><span>{{ tr(category.title) }}</span><WorkbenchIcon name="chevron-right" :size="13" />
+                </button>
+                <button v-if="!externalAssistant && reviewWorkflow" type="button" :disabled="busy || emptyBook" @click="useTool('review')"><WorkbenchIcon name="guide" :size="18" /><span>{{ tr('检查文稿') }}</span></button>
+                <button v-if="!externalAssistant" type="button" @click="useTool('illustrator')"><WorkbenchIcon name="image" :size="18" /><span>{{ tr('生成插图') }}</span></button>
+              </template>
             </div>
           </details>
           <AuthoringAssistantModel v-if="desktopAssistantAvailable || agentState.enabled" />
-          <details v-if="!externalAssistant || selectedRuntime?.name === 'agy' && agentState.enabled" ref="purposeRef" class="authoring-knowledge__purpose" @toggle="placeMenu($event.currentTarget)" @keydown.esc.stop.prevent="closeMenu($event.currentTarget, true)" @focusout="leaveMenu">
+          <details v-if="!externalAssistant || agentState.enabled" ref="purposeRef" class="authoring-knowledge__purpose" @toggle="placeMenu($event.currentTarget)" @keydown.esc.stop.prevent="closeMenu($event.currentTarget, true)" @focusout="leaveMenu">
             <summary :aria-label="tr('助手权限')" :title="`${tr(permissionLabel)} · ${tr(permissionScopeLabel)}`" @keydown.down.prevent="focusFirstMenu($event.currentTarget.parentElement)"><WorkbenchIcon name="assistant" :size="15" /><span>{{ tr(permissionLabel) }}</span><WorkbenchIcon name="chevron-down" :size="12" /></summary>
             <div class="authoring-knowledge__tool-menu authoring-knowledge__purpose-menu" :aria-label="tr('助手权限')">
-              <AuthoringAssistantPermissions :chapter-only="selectedRuntime?.name === 'agy'" :assistant="assistant" :busy="agentState.adoptionBusy" @resize="placeMenu(purposeRef)" />
+              <label class="assistant-revision-mode" v-if="agentState.permission?.mode !== 'read' && assistant?.setRevisionMode">{{ tr('改稿方式') }}
+                <select :value="agentState.revisionMode" :disabled="busy" @change="assistant.setRevisionMode($event.target.value)">
+                  <option v-for="mode in REVISION_MODES" :key="mode.id" :value="mode.id">{{ tr(mode.title) }}</option>
+                </select>
+              </label>
+              <AuthoringAssistantPermissions :assistant="assistant" :busy="agentState.adoptionBusy" @resize="placeMenu(purposeRef)" />
             </div>
           </details>
           <div class="assistant-send-actions">
@@ -175,7 +228,7 @@
               <summary :aria-label="tr('运行中发送方式')" :title="tr(sendMode === 'steer' ? '补充到当前任务' : '本轮结束后发送')"><WorkbenchIcon name="chevron-down" :size="13" /></summary>
               <div class="authoring-knowledge__tool-menu"><button type="button" :aria-pressed="sendMode === 'followup'" @click="setSendMode('followup', $event)">{{ tr('本轮结束后发送') }}</button><button type="button" :aria-pressed="sendMode === 'steer'" @click="setSendMode('steer', $event)">{{ tr('补充到当前任务') }}</button></div>
             </details>
-            <button type="button" class="authoring-knowledge__send" :aria-label="tr(busy ? sendMode === 'steer' ? '补充到当前任务' : '排队发送' : '发送问题')" :title="tr(busy ? sendMode === 'steer' ? '补充到当前任务' : '排队发送' : '发送问题')" :disabled="!draft.trim()" @click="submit"><WorkbenchIcon name="arrow-up" :size="19" /></button>
+            <button type="button" class="authoring-knowledge__send" :aria-label="tr(busy ? sendMode === 'steer' ? '补充到当前任务' : '排队发送' : '发送问题')" :title="tr(busy ? sendMode === 'steer' ? '补充到当前任务' : '排队发送' : '发送问题')" :disabled="fileLoading || !draft.trim()" @click="submit"><WorkbenchIcon name="arrow-up" :size="19" /></button>
           </div>
         </div>
       </div>
@@ -194,7 +247,15 @@
 </template>
 
 <script setup>
-import { desktopAssistantAvailable, desktopEditAnswerText, externalAssistant, selectedRuntime } from '../../composables/useDesktopAssistantRuntime.js'
+import { useAssistantReferences } from '../../composables/useAssistantReferences.js'
+import { FILE_TYPES, REFERENCE_LIMIT } from '../../services/agents/authoring/assistantReferences.js'
+import { workspaceBinding } from '../../services/storage/workspaceBinding.js'
+import AssistantPersonalization from './AssistantPersonalization.vue'
+import { confirmMemoryCandidate, listMemoryCandidates, rejectMemoryCandidate } from '../../services/memory/memoryCandidates.js'
+import AuthoringActionConfirmation from './AuthoringActionConfirmation.vue'
+import { WRITING_SKILL_METHODS } from '../../../shared/writingSkillMethodContract.js'
+import { REVISION_MODES } from '../../../shared/revisionModeContract.js'
+import { desktopAssistantAvailable, desktopEditAnswerText, externalAssistant } from '../../composables/useDesktopAssistantRuntime.js'
 import ChapterReviewHistory from './ChapterReviewHistory.vue'
 import AuthoringAssistantModel from './AuthoringAssistantModel.vue'
 import AssistantMessageQueue from './AssistantMessageQueue.vue'
@@ -202,8 +263,8 @@ import { inlineChapterEdits, isInlineChapterChange } from '../../services/writin
 import AssistantChangesDiff from './AssistantChangesDiff.vue'
 import { assistantChangeGroup } from '../../services/agents/authoring/assistantChangeDiff.js'
 import { useProjectInfoPanel } from '../../composables/useProjectInfoPanel.js'
-import { loadWritingBooksSnapshot } from '../../services/writing/writingBooksRepository.js'
-import { getItem } from '../../composables/useStorage.js'
+import { loadWritingBookDetails } from '../../services/writing/writingBooksRepository.js'
+import { readAssistantEditReceipt } from '../../services/storage/kernelAssistantStorage.js'
 import { pendingAssistantEdit, assistantConversationWorkingSet, assistantEditActionGroups, resolveAssistantEditReview } from '../../services/agents/authoring/assistantEditReviewState.js'
 import AssistantToolActivity from './AssistantToolActivity.vue'
 import AssistantSourceList from './AssistantSourceList.vue'
@@ -258,10 +319,50 @@ const props = defineProps({
   notice: { type: Object, default: null }
 })
 const emit = defineEmits(['update:draft', 'select-intent', 'ask', 'cancel', 'retry', 'open-evidence', 'review-notice', 'open-illustrator', 'direct-writing', 'active-question'])
+const feedbackRevision = ref(0)
+const feedbackCards = computed(() => {
+  feedbackRevision.value
+  const cards = new Map()
+  if (props.busy) return cards
+  const pending = new Set(listMemoryCandidates({ scope: 'global-author', status: 'pending' }).map(row => row.id))
+  let source
+  for (const message of props.messages) {
+    if (message.role === 'user') { source = message; continue }
+    const proposal = source?.personalization
+    if (proposal && !proposal.decided && source.question?.endsWith(proposal.question) && (message.status === 'completed' || message.answer)) {
+      if (proposal.kind === 'focus' || pending.has(proposal.candidateId)) {
+        cards.set(message.id, { ...proposal, userId: source.id, title: proposal.kind === 'focus' ? '更新本书最近重点' : '加入作者偏好（跨书）' })
+      }
+      source = null
+    }
+  }
+  return cards
+})
+async function applyFeedback(messageId, accept) {
+  const proposal = feedbackCards.value.get(messageId)
+  if (!proposal || props.busy) return
+  if (proposal.kind === 'focus') await props.assistant?.decideFocus(proposal.userId, accept)
+  else {
+    if (!listMemoryCandidates({ status: 'pending' }).some(row => row.id === proposal.candidateId)) { feedbackRevision.value++; return }
+    const result = (accept ? confirmMemoryCandidate : rejectMemoryCandidate)(proposal.candidateId)
+    if (!result) return
+    window.dispatchEvent(new Event('assistant-preferences-updated'))
+  }
+  feedbackRevision.value++
+}
 const projectInfo = useProjectInfoPanel()
-function openWritingDirection() {
-  const book = loadWritingBooksSnapshot().find(item => String(item.id) === props.projectId)
-  if (book) projectInfo.open({ mode: 'edit', book })
+const projectInfoError = ref('')
+async function openWritingDirection() {
+  projectInfoError.value = ''
+  const id = props.projectId
+  try {
+    const book = await loadWritingBookDetails(id)
+    if (props.projectId !== id) return
+    if (book) projectInfo.open(book)
+    else projectInfoError.value = tr('未找到该作品。')
+  } catch (error) {
+    if (props.projectId === id) projectInfoError.value = error.message
+  }
 }
 const copiedAnswerId = ref('')
 async function copyAnswer(message) {
@@ -274,7 +375,7 @@ const editedQuestion = ref('')
 function cancelQuestionEdit() { editingQuestionId.value = ''; editedQuestion.value = '' }
 function fitEditedQuestion(event) { const input = event.target; input.style.height = 'auto'; input.style.height = `${input.scrollHeight}px` }
 async function startQuestionEdit(message) {
-  editingQuestionId.value = message.id; editedQuestion.value = message.question
+  editingQuestionId.value = message.id; editedQuestion.value = message.request?.question ?? message.question
   await nextTick()
   const input = knowledgeRootRef.value?.querySelector('.authoring-knowledge__edit-input')
   if (input) { fitEditedQuestion({ target: input }); input.focus() }
@@ -284,7 +385,8 @@ async function saveQuestionEdit(message) {
   if (!text || props.busy || props.agentState.adoptionBusy) return
   const pending = props.assistant?.editQuestion?.(message.id, text)
   await nextTick()
-  if (props.messages.find(item => item.id === message.id)?.question === text) cancelQuestionEdit()
+  const current = props.messages.find(item => item.id === message.id)
+  if ((current?.request?.question ?? current?.question) === text) cancelQuestionEdit()
   const succeeded = await pending
   if (succeeded) cancelQuestionEdit()
 }
@@ -296,37 +398,43 @@ const promptPreviewOpen = computed(() => Boolean(promptPreviewKey.value && props
 watch(() => props.projectId, () => closePromptPreview({ restoreFocus: false }))
 onDeactivated(() => closePromptPreview({ restoreFocus: false }))
 onBeforeUnmount(() => closePromptPreview({ restoreFocus: false }))
-const referencePicker = ref('')
-const referenceQuery = ref('')
+const {
+  catalogue, catalogueError, loadCatalogue, referencePicker, referenceQuery, referenceSearch, referenceCandidates, selectCategory,
+  references, atLimit, referenceSelected, toggleReference, addReferences, removeReference,
+  fileInput, fileLoading, fileError, openAttachment, attachFiles
+} = useAssistantReferences(props, emit)
+const referenceCategories = [
+  { id: 'chapter', title: '引用章节', icon: 'book' },
+  { id: 'world', title: '引用设定', icon: 'setting-file' },
+  { id: 'source', title: '引用已有资料', icon: 'archive' }
+]
+const referenceIcon = entry => ({ chapter: 'chapter', worldbook: 'setting-file', selection: 'quote' })[entry.type] || 'source-file'
+function toggleReferenceMenu(menu) {
+  if (!menu.open) selectCategory('')
+  placeMenu(menu)
+}
+function backToCategories() {
+  selectCategory('')
+  nextTick(() => toolsRef.value?.querySelector('button:not(:disabled)')?.focus({ preventScroll: true }))
+}
 const fileImportOpen = ref(false)
 let importOwner = ''
-const referenceCandidates = computed(() => {
-  const context = props.assistant?.agentContext?.() || {}
-  const entries = referencePicker.value === 'chapter' ? context.chapterEntries || [] : context.sourceEntries || []
-  const query = referenceQuery.value.trim().toLocaleLowerCase()
-  return entries.filter(entry => !query || entry.title.toLocaleLowerCase().includes(query))
-})
-function referenceSelected(entry) { return props.agentState.refs?.some(ref => ref.id === entry.id && ref.type === entry.type) }
-function toggleReference(entry) {
-  const refs = props.agentState.refs || []
-  if (!referenceSelected(entry) && refs.length >= 8) return
-  props.assistant?.setAgentReferences(referenceSelected(entry) ? refs.filter(ref => !(ref.id === entry.id && ref.type === entry.type)) : [...refs, entry])
-  emit('select-intent', 'agent')
+function openFileImport() {
+  closeMenu(toolsRef.value, true)
+  if (externalAssistant.value || workspaceBinding().storage === 'data-kernel') { openAttachment(); return }
+  importOwner = props.projectId
+  fileImportOpen.value = true
 }
-function openFileImport() { closeMenu(toolsRef.value, true); importOwner = props.projectId; fileImportOpen.value = true }
 async function filesImported(payload) {
   fileImportOpen.value = false
   if (String(payload?.bookId || '') !== props.projectId || importOwner !== props.projectId) return
   await nextTick()
-  const refs = props.agentState.refs || []
-  const added = (payload.sources || []).map(source => ({ id: String(source.id), type: 'source', title: source.title }))
-  props.assistant?.setAgentReferences([...refs, ...added.filter(source => !refs.some(ref => ref.id === source.id && ref.type === source.type))])
-  if (props.agentState.enabled) emit('select-intent', 'agent')
+  addReferences((payload.sources || []).map(source => ({ id: String(source.id), type: 'source', title: source.title })))
 }
 function startConversation() { if (props.assistant?.newConversation?.()) { historyOpen.value = false; emit('active-question', ''); nextTick(() => draftInputRef.value?.focus()) } }
 function selectConversation(id) { if (props.assistant?.selectSession?.(id)) { historyOpen.value = false; emit('active-question', ''); nextTick(() => draftInputRef.value?.focus()) } }
 
-watch(() => props.projectId, () => { fileImportOpen.value = false; referencePicker.value = ''; referenceQuery.value = ''; historyOpen.value = false })
+watch(() => props.projectId, () => { fileImportOpen.value = false; historyOpen.value = false })
 const knowledgeRootRef = ref(null)
 const goalReviewRef = ref(null)
 let pendingReviewFocus = false
@@ -347,6 +455,13 @@ watch(goalReviewRef, (review) => {
     knowledgeRootRef.value?.querySelector('.goal-review-controls textarea:not(:disabled)')?.focus({ preventScroll: true })
   })
 })
+async function requestSpotFix(target) {
+  if (!target) return
+  const sent = props.assistant?.requestSpotFix(target)
+  closeReview()
+  historyOpen.value = false
+  await sent
+}
 function closeReview() {
   pendingReviewFocus = false
   reviewOpen.value = false
@@ -453,7 +568,6 @@ watch(() => props.expanded, () => {
   const position = lastThreadPosition || captureThreadPosition()
   queueThreadRestore(position)
 })
-const selectionQuotes = computed(() => (props.agentState.refs || []).filter(ref => ref.type === 'selection' && ref.text))
 const draftInputRef = ref(null)
 const composing = ref(false)
 const searchOpen = ref(false)
@@ -479,16 +593,6 @@ function placeMenu(menu) {
 function positionMenu(menu) {
   const panel = menu?.querySelector('.authoring-knowledge__tool-menu')
   if (!panel) return
-  if (menu === toolsRef.value) {
-    const composer = menu.closest('.authoring-knowledge__composer')
-    composer?.style.removeProperty('--reference-menu-height')
-    if (!menu.open) return
-    const height = Math.min(panel.scrollHeight + 2, 260, window.innerHeight * 0.35)
-    panel.classList.add('is-below')
-    panel.style.maxHeight = `${height}px`
-    composer?.style.setProperty('--reference-menu-height', `${height}px`)
-    return
-  }
   if (!menu.open) return
   const anchor = panel.offsetParent
   const trigger = menu.querySelector('summary')?.getBoundingClientRect()
@@ -499,20 +603,27 @@ function positionMenu(menu) {
   const bounds = knowledgeRootRef.value?.getBoundingClientRect()
   const top = Math.max(viewport.top, bounds?.top || 0)
   const bottom = Math.min(viewport.bottom, bounds?.bottom ?? Infinity)
-  const availableAbove = trigger.top - top - 8
-  const availableBelow = bottom - trigger.bottom - 8
-  const height = panel.scrollHeight * scale
+  const referenceMenu = menu === toolsRef.value
+  const vertical = referenceMenu ? menu.closest('.authoring-knowledge__input-row').getBoundingClientRect() : trigger
+  const anchorTop = referenceMenu
+    ? menu.closest('footer').querySelector('.assistant-document-context')?.getBoundingClientRect().top ?? vertical.top
+    : vertical.top
+  const availableAbove = anchorTop - top - 8
+  const availableBelow = bottom - vertical.bottom - 8
+  if (referenceMenu) panel.style.setProperty('--assistant-menu-width', Math.floor(vertical.width / scale) + 'px')
+  const height = (panel.scrollHeight + 2) * scale
   const below = availableBelow >= height || availableBelow > availableAbove
-  const maxHeight = Math.max(44, below ? availableBelow : availableAbove)
+  const maxHeight = Math.max(44, Math.min(below ? availableBelow : availableAbove, referenceMenu ? 350 * scale : Infinity))
   panel.style.maxHeight = `${maxHeight / scale}px`
   panel.style.bottom = 'auto'
   panel.style.right = 'auto'
   const width = panel.getBoundingClientRect().width
-  const viewportLeft = viewport.left
-  const viewportRight = viewport.right
-  const left = Math.max(viewportLeft + 8, Math.min(trigger.right - width, viewportRight - width - 8))
+  const viewportLeft = Math.max(viewport.left, bounds?.left ?? 0)
+  const viewportRight = Math.min(viewport.right, bounds?.right ?? Infinity)
+  const align = referenceMenu ? vertical.left : trigger.right - width
+  const left = Math.max(viewportLeft + 8, Math.min(align, viewportRight - width - 8))
   panel.style.left = `${(left - host.left) / scale}px`
-  panel.style.top = `${(below ? trigger.bottom + 6 : trigger.top - Math.min(height, maxHeight) - 6) / scale - host.top / scale}px`
+  panel.style.top = `${(below ? vertical.bottom + 6 : anchorTop - Math.min(height, maxHeight) - 6) / scale - host.top / scale}px`
 
 }
 function closeMenu(menu, restoreFocus = false) {
@@ -568,7 +679,7 @@ onMounted(() => { document.addEventListener('pointerdown', closeMenusOutside); w
 onBeforeUnmount(() => { document.removeEventListener('pointerdown', closeMenusOutside); window.removeEventListener('resize', resizeConversation); document.removeEventListener('scroll', resizeConversation, true); window.visualViewport?.removeEventListener('resize', resizeConversation); discardThreadRestore(); if (activeQuestionFrame !== null) window.cancelAnimationFrame(activeQuestionFrame); if (menuFrame !== null) window.cancelAnimationFrame(menuFrame); menusToPlace.clear() })
 watch(() => [props.draft, props.expanded, props.projectId, props.selectedIntent], () => nextTick(fitDraft), { immediate: true })
 watch(draftInputRef, () => nextTick(fitDraft))
-watch(() => [referencePicker.value, referenceQuery.value, referenceCandidates.value.length], () => nextTick(() => placeMenu(toolsRef.value)))
+watch(() => [referencePicker.value, referenceQuery.value, referenceCandidates.value.length, references.value.length], () => nextTick(() => placeMenu(toolsRef.value)))
 watch(() => [props.agentState.permission?.mode, props.agentState.permission?.scope, props.agentState.permission?.chapterIds?.length], () => nextTick(() => { if (purposeRef.value?.open) placeMenu(purposeRef.value) }))
 const declinedInputCandidate = ref('')
 const inputCandidateKey = computed(() => `${props.projectId}:${props.messages.at(-1)?.id || ''}:${unref(props.assistant?.inputCandidate) || ''}`)
@@ -584,16 +695,16 @@ const editProposals = computed(() => {
   void editReceiptRevision.value
   // Read receipts for active messages only. Retained pre-HMR controllers may
   // still expose an old cross-conversation aggregate: do not use it here.
-  return assistantConversationWorkingSet(props.messages.filter(message => !message.applyingDesktopEdit), id => getItem(`assistant_edit_receipt:${id}`))
+  return assistantConversationWorkingSet(props.messages.filter(message => !message.applyingDesktopEdit), readAssistantEditReceipt)
 })
 const desktopEditStates = computed(() => new Map(props.messages.flatMap(message => {
-  if (!message.proposal?.desktopManuscript) return []
+  if (!message.proposal?.desktopManuscript || message.applyingDesktopEdit) return []
   const working = editProposals.value.find(proposal => proposal.messageId === message.id)
   const receipt = unref(props.assistant?.editProposals)?.find(proposal => proposal.id === message.proposal.id)
-    || resolveAssistantEditReview(message.proposal, id => getItem(`assistant_edit_receipt:${id}`))
+    || resolveAssistantEditReview(message.proposal, readAssistantEditReceipt)
   return [[message.id, {
     pending: working?.changes.filter(change => pendingAssistantEdit(working, change)).length || 0,
-    saved: receipt?.receipt?.changes?.length || 0
+    saved: receipt?.changes?.filter(change => change.status === 'adopted').length || 0
   }]]
 })))
 const chapterEditLinks = computed(() => new Map(editProposals.value.map(proposal => {
@@ -614,6 +725,9 @@ const sidebarEditProposals = computed(() => editProposals.value.map(proposal => 
 const pendingActionBusy = ref(false)
 const pendingActionError = ref('')
 const pendingActionNotice = ref('')
+function savedTargetNames(message) {
+  return [...new Set((message.proposal?.receipt?.changes || []).map(row => row.label || row.title || row.targetId))]
+}
 async function resolveEditConflict({ proposalId, changeIds, acknowledge }) {
   if (pendingActionBusy.value || props.busy || props.agentState.adoptionBusy) return
   const assistant = props.assistant, projectId = props.projectId
@@ -694,11 +808,11 @@ async function applyAllEdits({ undo = false, discard = false, group = '全部', 
     } finally { editReceiptRevision.value++; pendingActionBusy.value = false }
   }
 }
-watch(() => props.projectId, () => { pendingActionError.value = ''; pendingActionNotice.value = '' })
+watch(() => props.projectId, () => { pendingActionError.value = ''; pendingActionNotice.value = ''; projectInfoError.value = '' })
 const permissionLabel = computed(() => ({ read: '只读', review: '审阅修改', auto: '自动修改' })[props.agentState.permission?.mode] || '审阅修改')
 const permissionScopeLabel = computed(() => { const policy = props.agentState.permission || {}; return policy.scope === 'book' ? '全部章节' : (!policy.scope || policy.scope === 'current') ? '当前章节' : '自定义' })
 const discussing = computed(() => props.selectedIntent === 'free')
-const placeholder = computed(() => externalAssistant.value ? (selectedRuntime.value?.name === 'agy' ? '查阅本书，或说说想怎样修改正文…' : '就当前章节和本书设定提问…') : props.agentState.enabled ? '讨论情节、查阅资料，或说说想怎样修改…' : '说说你的故事想法…')
+const placeholder = computed(() => externalAssistant.value ? '查阅本书，或说说想怎样修改…' : props.agentState.enabled ? '讨论情节、查阅资料，或说说想怎样修改…' : '说说你的故事想法…')
 const suggestedTasks = Object.freeze([
   { id: 'whole-book', label: '理清人物关系', suggestion: '请根据已有正文和设定梳理主要人物的关系，并列出出处。没有依据的关系请不要补全。' },
   { id: 'whole-book', label: '回顾前文', suggestion: '请根据已有正文整理前情，按事件先后列出重要变化，并标注对应原文。' },
@@ -830,6 +944,7 @@ const compactCommandDescription = computed(() => props.busy ? '等当前任务�
 function leaveCommand(event) {
   if (event.relatedTarget === draftInputRef.value || event.relatedTarget?.closest('.assistant-command-menu')) return
   commandFocused.value = false
+  mention.value = null
 }
 async function runCompaction() {
   compactNotice.value = Boolean(await props.assistant?.compactContext())
@@ -843,13 +958,16 @@ function runSlashCommand() {
 watch(() => props.draft, () => { commandDismissed.value = ''; compactNotice.value = false })
 watch(() => props.messages, () => { compactNotice.value = false })
 const mentionCandidates = computed(() => {
-  if (externalAssistant.value || !props.agentState.enabled || !props.projectId || !mention.value || composing.value) return []
-  const context = props.assistant?.agentContext?.() || {}
-  return filterMentions([...(context.worldEntries || []), ...(context.chapterEntries || [])], mention.value.token)
+  if (!props.agentState.enabled || !props.projectId || !mention.value || composing.value) return []
+  const context = catalogue.value
+  const methods = WRITING_SKILL_METHODS.map(row => ({ id: row.id, title: '技法/' + row.title, type: 'method' }))
+  const entries = filterMentions([...(context.worldEntries || []), ...(context.chapterEntries || []), ...(context.sourceEntries || [])], mention.value.token)
+  return [...entries, ...filterMentions(methods, mention.value.token)]
 })
 function updateMention(input) {
-  if (!input || composing.value || externalAssistant.value || !props.agentState.enabled) { mention.value = null; return }
+  if (!input || composing.value || !props.agentState.enabled) { mention.value = null; return }
   const next = mentionAtCursor(input.value, input.selectionStart)
+  if (next && !mention.value) loadCatalogue()
   if (next?.token !== mention.value?.token) mentionIndex.value = 0
   mention.value = next
 }
@@ -857,11 +975,7 @@ function updateMentionCursor(event) { if (['ArrowLeft', 'ArrowRight', 'Home', 'E
 function updateMentionDraft(event) { emit('update:draft', event.target.value); updateMention(event.target) }
 function pickMention(entry) {
   if (!mention.value || props.busy) return
-  const selected = props.agentState.refs || []
-  if (!selected.some(ref => ref.id === entry.id && ref.type === entry.type)) {
-    if (selected.length >= 8) return
-    props.assistant.setAgentReferences([...selected, entry])
-  }
+  if (entry.type !== 'method' && !referenceSelected(entry) && !addReferences([entry])) return
   const result = applyMention(props.draft, mention.value.start, mention.value.token.length, entry.title)
   mention.value = null
   emit('update:draft', result.text)
@@ -892,6 +1006,7 @@ function setSendMode(mode, event) { sendMode.value = mode; closeMenu(event.targe
 watch(() => props.busy, busy => { if (!busy) { sendMode.value = 'followup'; closeMenu(sendOptionsRef.value) } })
 async function editQueuedMessage(id) { if (props.assistant?.editQueuedMessage(id)) { await nextTick(); draftInputRef.value?.focus() } }
 function submit() {
+  if (fileLoading.value) return
   const question = props.draft.trim()
   if (!question) return
   if (commandMatches.value) { runSlashCommand(); return }
@@ -994,10 +1109,14 @@ watch(searchTerm, () => { focusedQuestion = null; nextTick(updateActiveQuestion)
 .authoring-knowledge__no-results { margin-top: 20vh; color: var(--text-secondary); text-align: center; }
 .authoring-knowledge__persistence-error { margin: 12px 0 0; color: var(--signal-warm); font-size: 13px; line-height: 1.6; }
 .authoring-knowledge__composer { position: relative; z-index: 1; flex: none; padding: 10px var(--assistant-gutter) 16px; background: var(--surface-assistant); }
-.authoring-knowledge__composer:has(.authoring-knowledge__tools[open]) { padding-bottom: calc(16px + var(--reference-menu-height, 144px) + 8px); }
-.authoring-knowledge__tools > .authoring-knowledge__tool-menu.is-below { top: calc(100% + 8px); box-sizing: border-box; }
 .authoring-knowledge__input-row { position: relative; box-sizing: border-box; display: flex; min-height: var(--assistant-input-min-height); flex-direction: column; align-items: stretch; gap: 12px; padding: var(--assistant-input-padding); border: 1px solid var(--hairline-soft); border-radius: var(--assistant-input-radius); background: var(--surface-workbench-input); box-shadow: none; }
-.assistant-selection-quotes { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.assistant-selection-quotes { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; max-height: 92px; overflow: auto; }
+.assistant-question-refs { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-block-end: 5px; font-size: 12px; color: var(--text-secondary); }
+.assistant-question-refs > span { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
+.assistant-question-refs > span > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.assistant-question-refs svg { flex: none; }
+.assistant-file-notice { color: var(--text-secondary); font-size: 13px; }
+.assistant-file-notice[role="alert"] { color: var(--signal-warm); }
 .assistant-selection-quote { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; padding-inline-start: 7px; color: var(--text-secondary); background: var(--surface-workbench-muted); border: 1px solid var(--hairline-soft); border-radius: 6px; font-size: 13px; }
 .assistant-selection-quote > svg { flex: none; }
 .assistant-selection-quote span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -1030,7 +1149,8 @@ watch(searchTerm, () => { focusedQuestion = null; nextTick(updateActiveQuestion)
 .authoring-knowledge__purpose summary > svg { flex: none; }
 .authoring-knowledge__purpose summary:hover, .authoring-knowledge__purpose[open] summary { background: var(--nav-hover); color: var(--text-primary); }
 .authoring-knowledge__tool-menu { position: absolute; box-sizing: border-box; z-index: 5; inset-inline-start: 0; bottom: calc(100% + 14px); width: 210px; max-width: calc(100vw - 40px); overflow-y: auto; overscroll-behavior: contain; padding: 6px; border: 1px solid var(--hairline-soft); border-radius: var(--radius-popover, 16px); background: var(--surface-workbench-overlay, var(--surface-workbench-raised)); box-shadow: var(--shadow-workbench-float); }
-.authoring-knowledge__tool-menu.is-below { top: calc(100% + 14px); bottom: auto; }
+.assistant-revision-mode { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 8px 10px; color: var(--text-secondary); border-bottom: 1px solid var(--hairline-soft); }
+.assistant-revision-mode select { font: inherit; color: var(--text-primary); background: var(--surface-workbench-raised); border: 1px solid var(--border-subtle); border-radius: var(--radius-control); padding: 3px 6px; }
 .authoring-knowledge__purpose-menu { inset-inline-start: auto; inset-inline-end: 0; width: 250px; }
 .authoring-knowledge__tool-menu button { display: flex; width: 100%; min-height: 42px; align-items: center; gap: 12px; padding: 10px 12px; border: 0; border-radius: 9px; background: transparent; color: var(--archive-ink); font: 14px/1.5 var(--font-interface, var(--font-sans)); text-align: start; cursor: pointer; }
 .authoring-knowledge__tool-menu button small { display: block; margin-top: 3px; color: var(--text-muted); font-size: 12px; }
@@ -1039,6 +1159,14 @@ watch(searchTerm, () => { focusedQuestion = null; nextTick(updateActiveQuestion)
 .authoring-knowledge__tool-menu button:hover { background: var(--nav-hover); }
 .authoring-knowledge__tool-menu button[aria-pressed="true"] { background: var(--nav-selected-secondary, var(--nav-selected)); color: var(--text-primary); }
 .authoring-knowledge__tool-menu button > svg { flex: none; }
+.authoring-knowledge__tools .authoring-knowledge__tool-menu { max-height: min(350px, 55vh); }
+.authoring-knowledge__tools .authoring-knowledge__tool-menu.is-picking { width: min(386px, var(--assistant-menu-width, 284px)); }
+.authoring-knowledge__tools .authoring-knowledge__tool-menu button { min-height: 36px; padding: 7px 10px; gap: 9px; }
+.authoring-knowledge__tools .authoring-knowledge__tool-menu button span { min-width: 0; flex: 1; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.assistant-reference-search { display: flex; gap: 4px; align-items: center; position: sticky; top: -6px; padding: 4px 2px; background: var(--surface-workbench-overlay, var(--surface-workbench-raised)); }
+.assistant-reference-search small { padding-inline: 4px; color: var(--text-muted); }
+.authoring-knowledge__tools .assistant-reference-search button { padding: 4px; width: 26px; min-height: 28px; }
+.authoring-knowledge__tools .assistant-reference-search input { flex: 1; min-width: 0; margin: 0; }
 .authoring-knowledge__tool-menu button:disabled { opacity: .45; cursor: default; }
 .authoring-knowledge__send { display: grid; flex: none; width: var(--workspace-control-height, 36px); height: var(--workspace-control-height, 36px); margin-inline-start: 0; place-items: center; border: 0; border-radius: 50%; background: var(--workbench-action); color: var(--workbench-action-text); cursor: pointer; }
 .authoring-knowledge__send:hover:not(:disabled) { background: var(--workbench-action-hover); color: var(--workbench-action-text); }
