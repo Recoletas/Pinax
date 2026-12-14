@@ -4,23 +4,28 @@ import { client, ndJsonStream, PROTOCOL_VERSION } from '@agentclientprotocol/sdk
 import { codexSession } from './codexSession.mjs'
 import { acpToolProgress } from './turnProgress.mjs'
 
-const pinaxReadTools = ['read_chapter', 'search_chapters', 'find_settings']
+import { missingNativeSession } from './sessionHistory.mjs'
+
+import { readTools, writeTools } from './reviewToolCatalog.mjs'
+
+const pinaxReadTools = readTools(true).map(tool => tool.name)
+const proposalTools = writeTools.map(tool => tool.name)
 
 export function acpReadPermission(params, sessionId, chapterEditsAllowed = false) {
   if (sessionId && params.sessionId === sessionId &&
       (pinaxReadTools.some(name => params.toolCall?.name === 'mcp_pinax_' + name) ||
-       (chapterEditsAllowed && params.toolCall?.name === 'mcp_pinax_submit_chapter_edits'))) {
+       (chapterEditsAllowed && proposalTools.some(name => params.toolCall?.name === 'mcp_pinax_' + name)))) {
     const option = params.options?.find(item => item.kind === 'allow_once')
     if (option) return { outcome: { outcome: 'selected', optionId: option.optionId } }
   }
   return { outcome: { outcome: 'cancelled' } }
 }
 
-function antigravitySession(child, directory, mcp, model, chapterEditsAllowed) {
+function antigravitySession(child, directory, mcp, model) {
   let sessionId
   let turn
   const connection = client({ name: 'Pinax' })
-    .onRequest('session/request_permission', ({ params }) => acpReadPermission(params, turn && sessionId, chapterEditsAllowed))
+    .onRequest('session/request_permission', ({ params }) => acpReadPermission(params, turn && sessionId, turn?.chapterEditsAllowed))
     .onNotification('session/update', ({ params }) => {
       if (!turn || params.sessionId !== sessionId) return
       const { update } = params
@@ -40,7 +45,19 @@ function antigravitySession(child, directory, mcp, model, chapterEditsAllowed) {
       }
     }).connect(ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout)))
   const agent = connection.agent
+  let models
+  let defaultModel
+  let currentModel
+  async function setModel(selected) {
+    const next = selected || defaultModel
+    if (!next || currentModel === next) return
+    if (models && !models.some(item => item.modelId === next)) throw new Error('当前会话无法使用所选模型，请重新选择。')
+    await agent.request('session/set_model', { sessionId, modelId: next })
+    currentModel = next
+  }
   return {
+    setModel,
+    cancelTurn: () => turn && agent.notify('session/cancel', { sessionId }),
     close: error => connection.close(error),
     async start(previousSessionId) {
       const { agentCapabilities } = await agent.request('initialize', {
@@ -51,6 +68,7 @@ function antigravitySession(child, directory, mcp, model, chapterEditsAllowed) {
         : agentCapabilities?.loadSession ? 'session/load' : null
       let session
       let resumed = false
+      if (previousSessionId && !method) throw new Error('当前运行器不支持恢复已保存的会话。')
       if (previousSessionId && method) {
         try {
           session = await agent.request(method, { ...params, sessionId: previousSessionId })
@@ -58,19 +76,18 @@ function antigravitySession(child, directory, mcp, model, chapterEditsAllowed) {
         } catch (error) {
           // A missing session can be reconstructed from Pinax's bounded history.
           // Other failures (authentication, connection, etc.) should be retried.
-          if (error.code !== -32601 && !/(?:session|conversation|trajectory).*(?:not found|unknown|does not exist|no longer exists)|unknown (?:session|conversation)/iu.test(error.message)) throw error
+          if (!missingNativeSession(error)) throw error
         }
       }
       if (!resumed) session = await agent.request('session/new', params)
       sessionId = resumed ? previousSessionId : session.sessionId
-      if (model && session?.models?.currentModelId !== model) {
-        if (session?.models?.availableModels && !session.models.availableModels.some(item => item.modelId === model)) throw new Error('当前会话无法使用所选模型，请重新选择。')
-        await agent.request('session/set_model', { sessionId, modelId: model })
-      }
+      models = session?.models?.availableModels
+      defaultModel = currentModel = session?.models?.currentModelId
+      await setModel(model)
       return { resumed, nativeSessionId: sessionId }
     },
-    async prompt(text, progress) {
-      turn = { text: '', progress, tools: new Map() }
+    async prompt(text, progress, { chapterEditsAllowed = false } = {}) {
+      turn = { chapterEditsAllowed, text: '', progress, tools: new Map() }
       try {
         const { stopReason, usage } = await agent.request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] })
         if (/^\s*⚠\s*Individual quota reached\b/i.test(turn.text)) throw new Error('Antigravity 账号额度已用尽。')
@@ -86,17 +103,19 @@ function antigravitySession(child, directory, mcp, model, chapterEditsAllowed) {
   }
 }
 
-export function openReviewSession(runtime, directory, worker, model, { chapterEditsAllowed = false } = {}) {
+export function openReviewSession(runtime, directory, worker, model, { stateDirectory = directory, kernel = false } = {}) {
   const codex = runtime.name === 'codex'
   const args = codex ? ['app-server'] : ['acp']
+  const environment = { PINAX_REVIEW_STATE_DIR: stateDirectory, PINAX_REVIEW_EDIT_TOOL: '1', PINAX_REVIEW_KERNEL: kernel ? '1' : '0' }
   if (codex && worker) args.push(
-    ...pinaxReadTools.flatMap(name => ['-c', 'mcp_servers.pinax.tools.' + name + '.approval_mode="approve"']),
+    ...[...pinaxReadTools, ...proposalTools].flatMap(name => ['-c', 'mcp_servers.pinax.tools.' + name + '.approval_mode="approve"']),
+    ...Object.entries(environment).flatMap(([key, value]) => ['-c', 'mcp_servers.pinax.env.' + key + '=' + JSON.stringify(value)]),
     '-c', 'mcp_servers.pinax.command=' + JSON.stringify(runtime.node),
     '-c', 'mcp_servers.pinax.args=' + JSON.stringify([worker])
   )
   const child = spawn(runtime.program, [...runtime.args, ...args], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
   const protocol = codex ? codexSession(child, directory, model)
-    : antigravitySession(child, directory, worker && { name: 'pinax', command: runtime.node, args: [worker], env: [] }, model, chapterEditsAllowed)
+    : antigravitySession(child, directory, worker && { name: 'pinax', command: runtime.node, args: [worker], env: Object.entries(environment).map(([name, value]) => ({ name, value })) }, model)
   let alive = true
   let diagnostics = ''
   function close(error = new Error('助手会话已结束')) {
@@ -110,5 +129,5 @@ export function openReviewSession(runtime, directory, worker, model, { chapterEd
   child.once('error', close)
   child.stdin.on('error', close)
   child.once('close', () => close(new Error(diagnostics.trim() || '助手连接已关闭')))
-  return { get alive() { return alive }, start: protocol.start, prompt: protocol.prompt, close }
+  return { get alive() { return alive }, get usage() { return protocol.usage }, start: protocol.start, prompt: protocol.prompt, cancelTurn: protocol.cancelTurn, setModel: protocol.setModel, close }
 }

@@ -35,7 +35,7 @@ async function open() {
       <p class="extension-description">{{ tr('暂无已安装扩展。第三方扩展暂未开放。') }}</p>
       <p class="extension-note">{{ tr('写作技法在助手的“参考与技法”中选择。') }}</p>
     </template>
-    <footer><button type="button" @click="settings.open('ai')"><WorkbenchIcon name="settings" :size="16" />{{ tr('模型设置') }}</button><button v-if="host.scope.value.bookId" type="button" @click="settings.open('localproject')"><WorkbenchIcon name="sources" :size="16" />{{ tr('项目知识库设置') }}</button></footer>
+    <footer><button type="button" @click="settings.open('ai')"><WorkbenchIcon name="settings" :size="16" />{{ tr('模型设置') }}</button><button v-if="host.scope.value.bookId" type="button" @click="settings.open('storage')"><WorkbenchIcon name="sources" :size="16" />{{ tr('备份与恢复') }}</button></footer>
   </article>
 </template>
 <style scoped>

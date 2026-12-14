@@ -52,9 +52,7 @@ const builtins = [
     view('source', '来源原文', 'source-file', 'reference'), view('chapter', '正文参考', 'chapter', 'reference'),
     view('exploration', '构思', 'idea', 'reference'), view('entry', '设定参考', 'worldbook', 'reference')
   ] },
-  { id: 'pinax.comics', title: '漫画', description: '编排分镜、制作漫画页面，查看已有漫画素材。', icon: 'comics', version: '1', views: [view('comic-editor', '漫画', 'comics', 'module'), view('comic', '漫画参考', 'comics', 'media')] },
-  { id: 'pinax.director', title: '视频', description: '组织镜头、编导画布与视频素材。', icon: 'film', version: '1', views: [view('director-editor', '视频', 'film', 'module'), view('video', '镜头视频', 'film', 'media')] },
-  { id: 'pinax.materials', title: '素材与插画', description: '整理素材、制作插画并查看图片。', icon: 'image', version: '1', views: [view('materials-editor', '素材与插画', 'image', 'module'), view('asset', '素材参考', 'image', 'media')] }
+  { id: 'pinax.materials', title: '素材与插画', description: '整理素材、制作插画、查看图片与分镜视频。', icon: 'image', version: '1', views: [view('materials-editor', '素材与插画', 'image', 'module'), view('asset', '素材参考', 'image', 'media'), view('video', '镜头视频', 'film', 'media')] }
 ]
 export const workspaceExtensions = createWorkspaceExtensionRegistry(builtins.map(item => ({ ...item, builtin: true })), value => localStorage.setItem(WORKSPACE_EXTENSION_PREFERENCES, JSON.stringify(value)))
 try { workspaceExtensions.restore(JSON.parse(localStorage.getItem(WORKSPACE_EXTENSION_PREFERENCES))) } catch { /* Invalid display preferences leave built-ins available. */ }

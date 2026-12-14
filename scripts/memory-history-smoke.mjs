@@ -5,8 +5,6 @@ import assert from 'node:assert/strict'
 const browser = await chromium.launch({ headless: true })
 try {
   const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 1000 } })
-  // This is a local IndexedDB fixture, with no localmirror server or provider.
-  await page.route('**/api/localmirror/capabilities', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'ISOLATED_OFFLINE_FIXTURE' }) }))
   await page.goto(process.env.PINAX_SMOKE_URL || 'http://127.0.0.1:5173')
   await page.waitForSelector('.authoring-welcome')
   const result = await page.evaluate(async () => {

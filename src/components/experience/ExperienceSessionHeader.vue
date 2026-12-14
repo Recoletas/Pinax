@@ -3,6 +3,32 @@ import { ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import WorkbenchIcon from '../workbench/WorkbenchIcon.vue'
 
+import { exportInteractiveStory } from '../../services/experience/interactiveStory.js'
+
+const storyFile = ref(null)
+const exportError = ref('')
+async function exportStory(event) {
+  const file = event.target.files[0]
+  if (!file) return
+  try {
+    if (file.size > 2_000_000) throw new Error('故事文件超过 2 MB')
+    const graph = JSON.parse(await file.text())
+    const html = exportInteractiveStory(graph)
+    const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = file.name.replace(/\.json$/i, '') + '.html'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    exportError.value = ''
+    moreOpen.value = false
+  } catch (error) {
+    exportError.value = error.message
+  } finally {
+    event.target.value = ''
+  }
+}
+
 const props = defineProps({
   currentSessionLabel: { type: String, required: true },
   sessionTitleTooltip: { type: String, default: '' },
@@ -49,6 +75,9 @@ function navigate(name) {
         </label>
         <button v-if="advisorEnabled" class="ws-more-menu__item" type="button" role="menuitem" @click="moreOpen = false; emit('open-advisor')">当场顾问</button>
         <button class="ws-more-menu__item" type="button" role="menuitem" :disabled="!hasSelectedWorldbook" @click="navigate('settings-structured')">设定</button>
+        <input ref="storyFile" type="file" accept=".json,application/json" hidden @change="exportStory">
+        <button class="ws-more-menu__item" type="button" role="menuitem" @click="storyFile.click()">从故事图导出互动 HTML</button>
+        <span v-if="exportError" role="alert">{{ exportError }}</span>
         <button class="ws-more-menu__item" type="button" role="menuitem" @click="navigate('online-experience')">联机</button>
       </div>
     </div>

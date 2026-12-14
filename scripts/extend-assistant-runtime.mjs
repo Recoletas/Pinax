@@ -1,20 +1,18 @@
 import fs from 'node:fs'
+import { buildSync } from 'esbuild'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 const root = path.resolve(import.meta.dirname, '..')
-export const assistantRuntimeFiles = ['runtime-extensions/assistantCompactionTransport.js', 'shared/assistantErrors.js', 'runtime-extensions/assistantSession.js', 'runtime-extensions/assistantContinuation.js', 'shared/assistantEntryDetails.js', 'shared/assistantWritingMethods.js', 'runtime-extensions/assistantMethodTool.js', 'runtime-extensions/assistantManuscriptTool.js', 'runtime-extensions/assistantNarrativeExchange.js', 'runtime-extensions/requestModelTransport.js', 'runtime-extensions/assistantKnowledgeTool.js', 'runtime-extensions/assistantProposalTool.js', 'runtime-extensions/assistantNarrativeTool.js', 'runtime-extensions/assistantObservability.js', 'runtime-extensions/assistantTask.js', 'runtime-extensions/assistantWorkspaceTool.js', 'shared/assistantEditProposal.js', 'shared/assistantPermission.js', 'shared/requestModelConfig.js', 'shared/assistantUserInput.js', 'runtime-extensions/assistantSteering.js']
+export const assistantRuntimeFiles = ['shared/assistantSummaryPolicy.js', 'runtime-extensions/assistantCompactionTransport.js', 'shared/assistantErrors.js', 'runtime-extensions/assistantSession.js', 'runtime-extensions/assistantContinuation.js', 'shared/assistantEntryDetails.js', 'shared/assistantWritingMethods.js', 'shared/editToolReceipt.js', 'runtime-extensions/assistantMethodTool.js', 'runtime-extensions/assistantManuscriptTool.js', 'runtime-extensions/assistantNarrativeExchange.js', 'runtime-extensions/requestModelTransport.js', 'runtime-extensions/assistantKnowledgeTool.js', 'runtime-extensions/assistantProposalTool.js', 'runtime-extensions/assistantNarrativeTool.js', 'runtime-extensions/assistantObservability.js', 'runtime-extensions/assistantTask.js', 'runtime-extensions/assistantWorkspaceTool.js', 'shared/assistantEditProposal.js', 'shared/assistantPermission.js', 'shared/requestModelConfig.js', 'shared/assistantUserInput.js', 'runtime-extensions/assistantSteering.js']
 export function copyAssistantRuntimeFiles(target) {
-  for (const file of assistantRuntimeFiles) fs.copyFileSync(path.join(root, file), path.join(target, path.basename(file)))
-  // Runtime delivery carries the pinned Core contracts, not a second hand-maintained copy.
-  const coreRoot = path.join(root, 'node_modules/@pinax/core/src/agent')
-  for (const name of ['assistantEntryDetails', 'assistantEditProposal', 'assistantPermission', 'assistantWritingMethods', 'requestModelConfig', 'assistantUserInput', 'assistantErrors']) {
-    fs.copyFileSync(path.join(coreRoot, `${name}.js`), path.join(target, `${name}.js`))
+  // Bundle the public adapters with their pinned Core imports. The runtime
+  // installs neither the host's node_modules nor its source tree.
+  const entryPoints = { nativeAssistantSessionCore: 'node_modules/@pinax/core/src/agent/nativeAssistantSession.js' }
+  for (const file of assistantRuntimeFiles) {
+    if (file.startsWith('shared/')) entryPoints[path.basename(file, '.js')] = file
+    else fs.copyFileSync(path.join(root, file), path.join(target, path.basename(file)))
   }
-  fs.copyFileSync(path.join(coreRoot, 'nativeAssistantSession.js'), path.join(target, 'nativeAssistantSessionCore.js'))
-  const proposalFile = path.join(target, 'assistantEditProposal.js')
-  const proposalSource = fs.readFileSync(proposalFile, 'utf8')
-  if (!proposalSource.includes('{ idFactory } = {}')) throw new Error('Pinned Core identity adapter anchor changed')
-  fs.writeFileSync(proposalFile, proposalSource.replace('{ idFactory } = {}', '{ idFactory = () => `assistant-${globalThis.crypto.randomUUID()}` } = {}'))
+  buildSync({ absWorkingDir: root, entryPoints, outdir: target, bundle: true, platform: 'node', format: 'esm', target: 'node22' })
 }
 export function extendAssistantRuntime(directory) {
   const target = path.join(directory, 'dist/pinax')
@@ -36,7 +34,7 @@ export function extendAssistantRuntime(directory) {
   patch('runner.js', [
     ['import { Agent }', 'import { assistantStreamOptions } from "./assistantObservability.js";\nimport { Agent }'],
     ['{ ...options, maxTokens: Math.max(200, Math.min(8000, req.maxTokens || 1600)), timeoutMs: budget.agentTimeoutMs }', 'req.taskKind === "assistant" ? assistantStreamOptions(req, context, options, listeners) : { ...options, maxTokens: Math.max(200, Math.min(8000, req.maxTokens || 1600)), timeoutMs: budget.agentTimeoutMs }'],
-    ['toolName: event.toolName, result: event.result, isError: Boolean(event.isError)', 'callId: event.toolCallId, toolName: event.toolName, result: event.result, isError: Boolean(event.isError)'],
+    ['toolName: event.toolName, result: event.result, isError: Boolean(event.isError)', 'callId: event.toolCallId, toolName: event.toolName, result: event.result.details?.proposalPayload ? { content: [{ type: "text", text: JSON.stringify(event.result.details.proposalPayload) }] } : event.result, isError: Boolean(event.isError)'],
     ['import { Agent }', 'import { createAssistantTask, assistantCompletionText, assistantProviderFailure, assistantToolGuard, finishAssistantTurn } from "./assistantTask.js";\nimport { Agent }'],
     ['    const lookupTools = buildPinaxTools(snapshot, toolNames, toolHooks);', '    const lookupTools = buildPinaxTools(snapshot, toolNames, toolHooks);\n    const assistantTask = req.taskKind === "assistant" ? createAssistantTask(req, snapshot, frame => { for (const listener of listeners) listener(frame); }, restoreAssistantProposal(req, snapshot, opts), lookupTools) : null;\n    if (assistantTask) { for (const tool of assistantTask.tools) { const previous = lookupTools.findIndex(item => item.name === tool.name); if (previous >= 0) lookupTools.splice(previous, 1, tool); else lookupTools.push(tool); } }'],
     ['            // 单轮调用限额', '            if (assistantTask) {\n                const name = ctx.toolCall?.name || ctx.tool?.name || "";\n                return assistantToolGuard(assistantTask, name);\n            }\n            // 单轮调用限额'],

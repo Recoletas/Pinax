@@ -2,28 +2,34 @@
 // 键 = 规范化（sourceRef, sourceRevision, 冻结原文）哈希——重复请求命中、
 // 修订或原文变化不命中。缓存的是模型**原始解析输出**；逐项校验
 //（validateMemoryExtractionResponse）每次调用重新执行，knownIdentities
-// 变化不会吃到过期校验结果。存储为 localStorage 有界 LRU（可丢弃的派生
-// 数据，刻意不进备份注册表）。
+// 变化不会吃到过期校验结果。新格式作品使用内存 LRU，结果不进入备份。
 import { sha256HexOfText } from '../../contentHash'
+import { workspacePort } from '../../storage/workspaceBinding.js'
 
 const CACHE_KEY = 'memory_extraction_result_cache_v1'
 const CACHE_LIMIT = 50
+const cache = workspacePort({
+  local: () => ({
+    read: () => JSON.parse(localStorage.getItem(CACHE_KEY) || '[]'),
+    write: entries => localStorage.setItem(CACHE_KEY, JSON.stringify(entries)),
+    clear: () => localStorage.removeItem(CACHE_KEY)
+  }),
+  kernel() {
+    let rows = []
+    return {
+      read: () => structuredClone(rows),
+      write: entries => { rows = structuredClone(entries) },
+      clear: () => { rows = [] }
+    }
+  }
+})
 
 function readEntries() {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(CACHE_KEY) || '[]')
-    return Array.isArray(parsed) ? parsed.filter(entry => entry && typeof entry.key === 'string' && entry.parsed) : []
-  } catch {
-    return []
-  }
+  return cache().read().filter(entry => entry && typeof entry.key === 'string' && entry.parsed)
 }
 
 function writeEntries(entries) {
-  try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify(entries.slice(0, CACHE_LIMIT)))
-  } catch {
-    // 配额/不可写：缓存是优化不是依赖，静默放弃。
-  }
+  cache().write(entries.slice(0, CACHE_LIMIT))
 }
 
 // 缓存键包含提取策略版本；更新语义规则后不能重用旧提示词的模型结果。
@@ -50,5 +56,5 @@ export function writeCachedExtraction(key, parsed) {
 }
 
 export function clearCachedExtractions() {
-  try { localStorage.removeItem(CACHE_KEY) } catch { /* 尽力而为 */ }
+  cache().clear()
 }

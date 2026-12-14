@@ -3,6 +3,8 @@ import { computed } from 'vue'
 import { useGameStore } from '../../stores/gameStore'
 import { buildExperienceSceneView } from '../../services/experience/experienceSceneView.js'
 import { tr } from '../../i18n/index.js'
+import ExperienceIllustration from './ExperienceIllustration.vue'
+import ExperienceBookBridge from './ExperienceBookBridge.vue'
 import WorkbenchIcon from '../workbench/WorkbenchIcon.vue'
 
 const props = defineProps({ demoScene: { type: Object, default: null } })
@@ -31,9 +33,9 @@ const archive = [
     <section v-if="view.resources.length" class="scene-rail__section" data-testid="rp-resources" :aria-label="tr('资源')">
       <h3>{{ tr('资源') }}</h3>
       <div v-for="entry in view.resources" :key="entry.key" class="scene-rail__resource">
-        <div class="scene-rail__value"><strong>{{ tr(entry.label) }}</strong><span>{{ entry.value }} / {{ entry.max }}</span></div>
-        <meter :aria-label="tr(entry.label)" :min="entry.min" :max="entry.max" :value="entry.value" />
-        <p v-if="entry.reason" class="scene-rail__secondary">{{ tr(entry.reason) }} · {{ entry.delta > 0 ? '+' : '' }}{{ entry.delta }}</p>
+        <div class="scene-rail__value"><strong>{{ tr(entry.label) }}</strong><span>{{ entry.value }}<template v-if="entry.max != null"> / {{ entry.max }}</template></span></div>
+        <meter v-if="entry.max != null" :aria-label="tr(entry.label)" :min="entry.min" :max="entry.max" :value="entry.value" />
+        <p v-if="entry.reason" class="scene-rail__secondary">{{ tr(entry.reason) }}<template v-if="entry.delta != null"> · {{ entry.delta > 0 ? '+' : '' }}{{ entry.delta }}</template></p>
       </div>
     </section>
     <section v-if="view.holdings.length" class="scene-rail__section" :aria-label="tr('随身物品')">
@@ -46,7 +48,7 @@ const archive = [
       <div class="scene-rail__value"><h3>{{ tr('线索') }}</h3><span v-if="view.clueCount">{{ tr('{count} 条可调查', { count: view.clueCount }) }}</span></div>
       <ul v-if="view.clues.length" class="scene-rail__list">
         <li v-for="clue in view.clues" :key="clue.id">
-          <div class="scene-rail__value"><strong>{{ clue.name }}</strong><span>{{ tr('已确认') }}</span></div>
+          <div class="scene-rail__value"><strong>{{ clue.name }}</strong><span>{{ tr(clue.stage || '已确认') }}</span></div>
           <p v-if="clue.summary" class="scene-rail__secondary">{{ clue.summary }}</p>
         </li>
       </ul>
@@ -55,6 +57,8 @@ const archive = [
       <h3>{{ tr('最近进展') }}</h3>
       <p>{{ view.latestEvent }}</p>
     </section>
+    <ExperienceBookBridge />
+    <ExperienceIllustration v-if="!view.demo" />
     <nav class="scene-rail__section scene-rail__archive" :aria-label="tr('会话档案')">
       <h3>{{ tr('会话档案') }}</h3>
       <button v-for="entry in archive" :key="entry.id" type="button" @click="emit('open-detail', entry.id, $event.currentTarget)">

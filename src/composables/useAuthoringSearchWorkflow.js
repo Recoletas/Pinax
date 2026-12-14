@@ -300,13 +300,14 @@ export function useAuthoringSearchWorkflow(host) {
     return plan ? commitReplacePlan(plan) : false
   }
   function replaceAll(payload = {}) {
+    if ((payload.scope || scope.value) === 'manuscript') return previewReplaceAll(payload)
     replacement.value = String(payload.replacement ?? replacement.value)
     const plan = prepareReplacePlan({ scope: payload.scope || scope.value, expectedTotal: payload.expectedTotal ?? total.value })
     return plan ? commitReplacePlan(plan) : false
   }
   function previewReplaceAll(payload = {}) {
     replacement.value = String(payload.replacement ?? replacement.value)
-    const plan = prepareReplacePlan({ scope: 'manuscript', expectedTotal: payload.expectedTotal ?? total.value })
+    const plan = prepareReplacePlan({ scope: payload.scope || scope.value, expectedTotal: payload.expectedTotal ?? total.value })
     if (!plan) return false
     replacePreview.value = plan
     notice.value = `请确认：将修改 ${plan.chapterCount} 章 ${plan.matchCount} 处。`

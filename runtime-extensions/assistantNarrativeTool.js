@@ -1,4 +1,4 @@
-import { assertAssistantPermission } from './assistantPermission.js'
+import { evaluateAssistantProposal } from './assistantPermission.js'
 
 // The browser owns the frozen AuthoringRunSession and its narrative executor.
 // This validator prepares the request; the task awaits the browser executor.
@@ -23,7 +23,7 @@ export function createAssistantNarrativeTool(req, snapshot) {
         if (input?.targetId !== currentId || !['append', 'replace', 'insert'].includes(input.operation)) throw new Error('请针对当前章节生成；其他章节请先切换目标。')
         if (input.before === undefined && (input.operation === 'append' || input.scope === 'chapter')) input = { ...input, before: '' }
         if (typeof input.instruction !== 'string' || !input.instruction.trim() || typeof input.before !== 'string') throw new Error('请提供明确的写作要求和有效原文。')
-        assertAssistantPermission(req.assistantPolicy, [{ kind: 'chapter', targetId: currentId }], req.bookId)
+        evaluateAssistantProposal(req.assistantPolicy, [{ kind: 'chapter', targetId: currentId }], req.bookId)
         const target = (snapshot.domains.manuscript || []).find(item => item.id === currentId)
         const source = String(target?.text || '')
         if (!target) throw new Error('当前正文不在本轮快照中。')

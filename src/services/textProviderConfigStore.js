@@ -8,6 +8,29 @@ import { writeModelPreference } from './modelConfigEvents.js'
  */
 import { STORAGE_KEYS } from '../composables/useStorage'
 
+const TASK_ROUTES_KEY = 'text_model_task_routes_v1'
+export const TEXT_MODEL_TASKS = Object.freeze({
+  assistant: '助手', inline: '续写', rehearsal: '推演', review: '审稿', settlement: '章回结算', utility: '辅助工具'
+})
+
+export function readTextModelRoutes(options = {}) {
+  const raw = resolveStorage(options.storage).getItem(TASK_ROUTES_KEY)
+  try {
+    const parsed = JSON.parse(raw || '{}')
+    return Object.fromEntries(Object.entries(parsed || {}).filter(([task, id]) => Object.hasOwn(TEXT_MODEL_TASKS, task) && typeof id === 'string'))
+  } catch { return {} }
+}
+
+export function saveTextModelRoute(task, id, options = {}) {
+  const storage = resolveStorage(options.storage)
+  if (!Object.hasOwn(TEXT_MODEL_TASKS, task)) throw new Error('未知文本模型任务')
+  if (id && !listTextProviderConfigs({ storage }).some(config => config.id === id)) throw new Error('模型配置不存在')
+  const routes = readTextModelRoutes({ storage })
+  if (id) routes[task] = id
+  else delete routes[task]
+  writeModelPreference(storage, TASK_ROUTES_KEY, JSON.stringify(routes), 'text')
+}
+
 export const BUILTIN_TEXT_CONFIG_ID = 'text-server-model'
 
 // 文本 provider 的唯一前端目录；设置 UI 与生成调用都消费这里，避免多处漂移。
@@ -120,6 +143,10 @@ export function deleteTextProviderConfig(configId, options = {}) {
     throw new Error('服务器模型行不可删除')
   }
   const configs = readConfigs(storage).filter((item) => item.id !== id)
+  const routes = readTextModelRoutes({ storage })
+  for (const task of Object.keys(routes)) if (routes[task] === id) delete routes[task]
+  writeModelPreference(storage, TASK_ROUTES_KEY, JSON.stringify(routes), 'text')
+  if (getSelectedTextProviderConfigId({ storage }) === id) saveSelectedTextProviderConfigId(BUILTIN_TEXT_CONFIG_ID, { storage })
   writeConfigs(storage, configs)
   return configs
 }
@@ -143,6 +170,9 @@ export function resolveSelectedTextProviderConfig(options = {}) {
   const storage = resolveStorage(options.storage)
   migrateLegacyApiSettings({ storage })
   const all = listTextProviderConfigs({ storage })
+  const assigned = options.task && readTextModelRoutes({ storage })[options.task]
+  const routed = assigned && all.find(config => config.id === assigned)
+  if (routed) return routed
   const selectedId = getSelectedTextProviderConfigId({ storage })
   return all.find((c) => c.id === selectedId) || createServerModelConfig()
 }

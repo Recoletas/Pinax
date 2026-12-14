@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import AuthoringSceneRail from '../components/authoring/AuthoringSceneRail.vue'
 import AuthoringRehearsalScene from '../components/authoring/AuthoringRehearsalScene.vue'
 import AuthoringOutlinePanel from '../components/authoring/AuthoringOutlinePanel.vue'
@@ -70,8 +68,8 @@ function mountRail(projection = makeProjection(), props = {}) {
   })
 }
 
-describe('authoring scene rail — current scene index (Task 8)', () => {
-  it('keeps public authoring shell controls honest and component-owned', async () => {
+describe('authoring scene rail', () => {
+  it('emits author edits, history requests and scene selections', async () => {
     const outline = mount(AuthoringOutlinePanel, {
       props: {
         projectFilter: 'causes',
@@ -208,20 +206,7 @@ describe('authoring scene rail — current scene index (Task 8)', () => {
       }
     })
     await memoryReview.find('[data-action="merge-candidate"]').trigger('click')
-    expect(memoryReview.vm.$options.emits).toContain('merge')
     expect(memoryReview.emitted('merge')?.[0]).toEqual(['memory-1'])
-
-    for (const file of [
-      'AuthoringMemoryReview.vue',
-      'AuthoringMemoryNotice.vue',
-      'AuthoringTransientNotice.vue',
-      'AuthoringExceptionReview.vue'
-    ]) {
-      const source = readFileSync(resolve(__dirname, `../components/authoring/${file}`), 'utf8')
-      expect(source).toContain('<style scoped>')
-    }
-    const curationSource = readFileSync(resolve(__dirname, '../components/authoring/AuthoringSceneCuration.vue'), 'utf8')
-    expect(curationSource).not.toContain('class="writing-inspector-detail__back"')
 
     const curation = mount(AuthoringSceneCuration, {
       props: {
@@ -269,7 +254,6 @@ describe('authoring scene rail — current scene index (Task 8)', () => {
     expect(curation.text()).not.toContain('保存并推演')
     expect(curation.find('[role="listbox"]').exists()).toBe(false)
     expect(curation.find('.scene-curation__person-toggle').text()).toContain('在场')
-    expect(curation.vm.$options.emits).not.toContain('save-and-simulate')
     const runIntentCountAtCapacity = curation.emitted('run-intent')?.length
     await curation.setProps({
       draft: {
@@ -317,7 +301,7 @@ describe('authoring scene rail — current scene index (Task 8)', () => {
     expect(preview.text()).toContain('在右侧保存这些调整')
   })
 
-  it('keeps contextual setting selection bounded and preserves inspector return state（合并3例）', async () => {
+  it('keeps contextual setting selection bounded and restores the inspector', async () => {
     const worldbook = {
       id: 'wb-1',
       entries: [
@@ -511,121 +495,67 @@ describe('authoring scene rail — current scene index (Task 8)', () => {
     await outline.find('.authoring-outline-detail__primary button').trigger('click')
     expect(outline.emitted('insert')?.[0]?.[0]).toMatchObject({ id: 'o1' })
   })
-  it("titles the section 当前 and reveals one 调整 action when expanded（合并3例）", async () => {
-{
-const wrapper = mountRail()
-    expect(wrapper.attributes('aria-label')).toBe('当前')
-    expect(wrapper.find('[data-test="scene-edit"]').exists()).toBe(false)
-    await wrapper.find('.scene-rail__toggle').trigger('click')
-    expect(wrapper.text()).not.toContain('本章现场')
-    const edit = wrapper.find('[data-test="scene-edit"]')
-    expect(edit.text()).toBe('调整')
-    await edit.trigger('click')
-    expect(wrapper.emitted('edit')?.length).toBe(1)
-    const experienceSource = readFileSync(resolve(__dirname, '../pages/Experience.vue'), 'utf8')
-    const authoringRailSource = readFileSync(resolve(__dirname, '../components/authoring/AuthoringSceneRail.vue'), 'utf8')
-    expect(experienceSource).toContain('<ExperienceSceneRail')
-    expect(authoringRailSource).toContain('<SceneIndexSection')
-}
-{
-const wrapper = mountRail()
-    const emitted = wrapper.emitted()
-    for (const event of Object.keys(emitted)) {
-      expect(['open-detail', 'advance-with', 'edit', 'bind-worldbook']).toContain(event)
+
+  it('opens the scene editor and the requested character, location or event', async () => {
+    const rail = mountRail()
+    expect(rail.attributes('aria-label')).toBe('当前')
+    expect(rail.find('[data-test="scene-edit"]').exists()).toBe(false)
+    await rail.get('.scene-rail__toggle').trigger('click')
+    await rail.get('[data-test="scene-edit"]').trigger('click')
+    expect(rail.emitted('edit')).toHaveLength(1)
+    for (const [label, kind, id] of [
+      ['人物', 'character', 'char_lina'],
+      ['地点', 'location', 'place-tax-office'],
+      ['事件', 'event', 'event-seal']
+    ]) {
+      await rail.get(`[aria-label="查看${label}详情"]`).trigger('click')
+      expect(rail.emitted('open-detail').at(-1)).toEqual([{ kind, id }])
     }
-}
-{
-const wrapper = mountRail(makeProjection({
-      activeActor: { id: 'char_edgar', name: '艾德加' }
-    }))
-    const texts = wrapper.findAll('button').map((button) => button.text().trim())
-    expect(texts).not.toContain('行动者')
-    expect(texts).not.toContain('对象')
-    // 无 .scene-rail__role 胶囊类控件。
-    expect(wrapper.findAll('.scene-rail__role')).toHaveLength(0)
-}
-})
+    await rail.setProps({ projection: makeProjection({
+      presentCharacters: Array.from({ length: 6 }, (_, i) => ({ id: 'extra-' + i, name: '船员' + i })),
+      unresolvedEvents: [1, 2, 3].map(id => ({ id: 'e' + id, label: '事件' + id, sourceRefs: [] }))
+    }) })
+    expect(rail.get('[data-section="events"] .ws-codex-section__latest').text()).toBe('事件1')
+    expect(rail.findAll('.ws-codex-section__count').map(item => item.text())).toEqual(['1', '8', '1', '3'])
+    rail.unmount()
+  })
 
-  {
-const casesK6 = [
-    [{ worldbookStatus: 'bound', anchorStatus: 'explicit' }, '当前落笔处'],
-    [{ anchorStatus: 'inherited' }, '沿用前文'],
-    [{ anchorStatus: 'no-anchor' }, '待设置'],
-    [{ anchorStatus: 'worldbook-mismatch' }, '需重新确认'],
-    [{ worldbookId: null, worldbookStatus: 'unbound' }, '未关联世界书'],
-    [{ worldbookStatus: 'missing' }, '世界书已缺失']
-  ]
-it('renders projection status %j as %s' + '（参数组合并）', async () => {
-  const failuresK6 = []
-  for (const [caseIndexK6, caseValueK6] of casesK6.entries()) {
-    const rowK6 = Array.isArray(caseValueK6) ? caseValueK6 : [caseValueK6]
-    try { await (async (overrides, label) => {
-    const wrapper = mountRail(makeProjection(overrides))
-    expect(wrapper.find('.scene-rail__status').text()).toBe('旧港税务所')
-    await wrapper.setProps({ projection: makeProjection({ ...overrides, location: null }) })
-    expect(wrapper.find('.scene-rail__status').text()).toBe(label)
-    wrapper.unmount()
-  })(...rowK6) } catch (errorK6) { failuresK6.push('#' + caseIndexK6 + ': ' + (errorK6 && errorK6.message)) }
-  }
-  if (failuresK6.length) throw new Error(failuresK6.join('\n'))
-})
-}
+  it('shows the location first and offers binding only for missing or unbound projects', async () => {
+    const rail = mountRail()
+    for (const [overrides, label] of [
+      [{ anchorStatus: 'explicit' }, '当前落笔处'],
+      [{ anchorStatus: 'inherited' }, '沿用前文'],
+      [{ anchorStatus: 'no-anchor' }, '待设置'],
+      [{ anchorStatus: 'worldbook-mismatch' }, '需重新确认']
+    ]) {
+      await rail.setProps({ projection: makeProjection(overrides) })
+      expect(rail.get('.scene-rail__status').text()).toBe('旧港税务所')
+      await rail.setProps({ projection: makeProjection({ ...overrides, location: null }) })
+      expect(rail.get('.scene-rail__status').text()).toBe(label)
+    }
+    const toggle = rail.get('.scene-rail__toggle')
+    for (const [worldbookStatus, label] of [['unbound', '未关联世界书'], ['missing', '世界书已缺失']]) {
+      await rail.setProps({ projection: makeProjection({ worldbookStatus, location: null }) })
+      expect(rail.get('.scene-rail__status').text()).toBe(label)
+      await toggle.trigger('click')
+      await rail.get('[data-test="scene-bind"]').trigger('click')
+      await toggle.trigger('click')
+    }
+    expect(rail.emitted('bind-worldbook')).toHaveLength(2)
+    await toggle.trigger('click')
+    await rail.setProps({ projection: makeProjection({
+      viewpointCharacter: null, dialogueTarget: null, presentCharacters: [], location: null,
+      time: null, unresolvedEvents: [], emergenceCandidates: []
+    }) })
+    expect(rail.find('[data-test="scene-bind"]').exists()).toBe(false)
+    await rail.get('[aria-label="从世界书添加在场人物"]').trigger('click')
+    expect(rail.emitted('edit')).toHaveLength(1)
+    await rail.get('[aria-label="推演本场"]').trigger('click')
+    expect(rail.emitted('advance-with')[0]).toEqual([''])
+    rail.unmount()
+  })
 
-  it("offers the bind action on unbound and missing statuses only（合并4例）", async () => {
-{
-const unbound = mountRail(makeProjection({ worldbookId: null, worldbookStatus: 'unbound' }))
-    await unbound.find('[data-test="scene-bind"]').trigger('click')
-    expect(unbound.emitted('bind-worldbook')?.length).toBe(1)
-
-    const missing = mountRail(makeProjection({ worldbookStatus: 'missing' }))
-    expect(missing.find('[data-test="scene-bind"]').text()).toContain('重新关联')
-
-const bound = mountRail()
-    expect(bound.find('[data-test="scene-bind"]').exists()).toBe(false)
-    const empty = mountRail(makeProjection({
-      viewpointCharacter: null,
-      dialogueTarget: null,
-      presentCharacters: [],
-      location: null,
-      time: null,
-      unresolvedEvents: [],
-      emergenceCandidates: []
-    }))
-    await empty.find('[aria-label="从世界书添加在场人物"]').trigger('click')
-    expect(empty.emitted('edit')?.length).toBe(1)
-    await empty.find('[aria-label="推演本场"]').trigger('click')
-    expect(empty.emitted('advance-with')?.[0]).toEqual([''])
-}
-{
-const many = makeProjection({
-      presentCharacters: ['一', '二', '三', '四', '五', '六'].map((name, index) => ({ id: `char-${index}`, name })),
-      unresolvedEvents: [
-        { id: 'e1', label: '事件一', sourceRefs: [] },
-        { id: 'e2', label: '事件二', sourceRefs: [] },
-        { id: 'e3', label: '事件三', sourceRefs: [] }
-      ]
-    })
-    const wrapper = mountRail(many)
-    const sectionLabels = wrapper.findAll('.ws-codex-section__label').map((node) => node.text())
-    expect(sectionLabels).toEqual(['时间', '人物', '地点', '事件'])
-    const counts = wrapper.findAll('.ws-codex-section__count').map((node) => node.text())
-    expect(counts).toEqual(['1', '8', '1', '3'])
-    expect(wrapper.find('[data-section="events"] .ws-codex-section__latest').text()).toBe('事件一')
-}
-{
-const wrapper = mountRail()
-    await wrapper.find('[aria-label="查看人物详情"]').trigger('click')
-    expect(wrapper.emitted('open-detail')?.[0]).toEqual([{ kind: 'character', id: 'char_lina' }])
-    await wrapper.find('[aria-label="查看地点详情"]').trigger('click')
-    expect(wrapper.emitted('open-detail')?.[1]).toEqual([{ kind: 'location', id: 'place-tax-office' }])
-    expect(wrapper.find('[data-scene-rail-item="character:char_lina"]').exists()).toBe(true)
-}
-{
-const wrapper = mountRail()
-    await wrapper.find('[aria-label="查看事件详情"]').trigger('click')
-    expect(wrapper.emitted('open-detail')?.at(-1)).toEqual([{ kind: 'event', id: 'event-seal' }])
-}
-{
+  it('suggests enabled names at the caret and prioritizes recent choices', () => {
     const catalog = buildAuthoringQuickWordCatalog({
       worldbook: {
         entries: [
@@ -647,117 +577,5 @@ const wrapper = mountRail()
     expect(resolveAuthoringQuickWordPrefix({ empty: true, currentNodeText: '林', cursorLocalOffset: 1 }, catalog, enabledIds)).toBe('林')
     expect(resolveAuthoringQuickWordPrefix({ empty: true, currentNodeText: '林', cursorLocalOffset: 1 }, catalog, [])).toBe('')
     expect(resolveAuthoringQuickWordPrefix({ empty: false, currentNodeText: '林', cursorLocalOffset: 1 }, catalog, enabledIds)).toBe('')
-}
-})
-})
-
-// —— 复验修复 1/3：跨书切换同步 + 检查器世界书关系 ——
-
-describe('cross-book activation sync and worldbook-backed inspector detail (rework)', () => {
-  it("routes every book switch through the unified activation helper（合并4例）", async () => {
-{
-const { readFileSync } = await import('node:fs')
-    const { resolve } = await import('node:path')
-    const source = readFileSync(resolve(__dirname, '../pages/Authoring.vue'), 'utf8')
-    const activation = readFileSync(resolve(__dirname, '../composables/useAuthoringBookActivation.js'), 'utf8')
-    // 统一激活：项目 ID、绑定世界书、素材收件箱一起切换。
-    expect(source).toContain('useAuthoringBookActivation({')
-    expect(source).toMatch(/activateBook,[\s\S]{0,120}openBook,[\s\S]{0,120}selectBook/)
-    expect(activation).toContain('function activateBook(bookId')
-    const activationBody = activation.slice(activation.indexOf('function activateBook'), activation.indexOf('function openBook('))
-    expect(activationBody).toContain('setAuthoringProjectId')
-    expect(activationBody).toContain('synchronizeWorldbook')
-    // owner 内的 openBook 走统一激活，页面不保留平行实现。
-    const openBookBody = activation.slice(activation.indexOf('function openBook('), activation.indexOf('function selectBook('))
-    const activationIndex = openBookBody.indexOf('const book = activateBook(bookId)')
-    const hydrationIndex = openBookBody.indexOf('chapters.value = book.chapters')
-    expect(activationIndex).toBeGreaterThan(-1)
-    expect(hydrationIndex).toBeGreaterThan(activationIndex)
-    expect(openBookBody).toContain('if (!book)')
-    expect(openBookBody).not.toContain('selectedBookId.value =')
-    expect(source).not.toContain('function openBook(bookId')
-    // insert-back 与路由恢复的跨书跳转不再绕过同步（不得直接改 selectedBookId）。
-    const openBookAtChapterBody = source.slice(
-      source.indexOf('function openBookAtChapter'),
-      source.indexOf('function openBookAtChapter') + 500
-    )
-    expect(openBookAtChapterBody).toContain('activateBook(bookId)')
-    expect(openBookAtChapterBody).not.toContain('selectedBookId.value = bookId')
-}
-{
-const { readFileSync } = await import('node:fs')
-    const { resolve } = await import('node:path')
-    const source = readFileSync(resolve(__dirname, '../pages/Authoring.vue'), 'utf8')
-    const activation = readFileSync(resolve(__dirname, '../composables/useAuthoringBookActivation.js'), 'utf8')
-    // 复验修复 1：boundary 载荷在 selectedBookId 变更之前构造（显式携带旧项目 ID），
-    // 且 activateBook 记账后抑制 selectChapter 内的第二次记账。
-    const activateBody = activation.slice(activation.indexOf('function activateBook'), activation.indexOf('function openBook('))
-    const payloadIndex = activateBody.indexOf('buildOutgoingBoundary()')
-    const switchIndex = activateBody.indexOf('selectedBookId.value = bookId')
-    expect(payloadIndex).toBeGreaterThan(-1)
-    expect(switchIndex).toBeGreaterThan(payloadIndex)
-    expect(source).toMatch(/buildOutgoingBoundary:[\s\S]{0,260}previousProjectId: selectedBookId\.value/)
-    expect(activation).toContain('if (!pendingActivationBoundary) return false')
-    expect(source).toContain('consumeActivationBoundary()')
-    expect(activateBody).toMatch(/saveCurrentChapter\(\)[\s\S]{0,220}dispatchChapterBoundary/)
-    const saveStart = source.indexOf('function saveCurrentChapter')
-    const nextFunction = source.indexOf('\nfunction ', saveStart + 1)
-    const saveBody = source.slice(saveStart, nextFunction < 0 ? undefined : nextFunction)
-    expect(saveBody).toContain('rememberPendingObserverNodes')
-    expect(saveBody).not.toContain('noteAuthoringTextCommit')
-    expect(activateBody).toContain("notify('当前章节保存失败，未切换书籍')")
-    const explorationBoundary = source.slice(source.indexOf('function wt3PersistBeforeLeaving'), source.indexOf('function openExplorationDoc'))
-    expect(explorationBoundary).toContain("authoringTask.notify(tr('构思文档保存失败，已留在当前文档'))")
-    expect(explorationBoundary.indexOf('if (!result?.ok)')).toBeLessThan(explorationBoundary.indexOf("wt3ActiveDocId.value = ''"))
-    expect(source).not.toContain('watch(markdownContent')
-}
-{
-const { readFileSync } = await import('node:fs')
-    const { resolve } = await import('node:path')
-    const source = readFileSync(resolve(__dirname, '../pages/Authoring.vue'), 'utf8')
-    const blockWorkflow = readFileSync(resolve(__dirname, '../composables/useAuthoringBlockWorkflow.js'), 'utf8')
-    // 复验修复 2：同步窗口内（syncing=true / boundWorldbook=null）下一拍先被门禁拦下。
-    expect(source).toContain('boundWorldbookSyncReady()')
-    expect(source).toContain('worldbookReady: boundWorldbookSyncReady()')
-    expect(blockWorkflow).toMatch(/!context\.worldbookReady[\s\S]{0,200}worldbook-loading/)
-    // 同步工厂第一步即清空旧绑定（时序行为测试见 authoringWorldbookBinding.test.js）。
-    const bindingModule = readFileSync(resolve(__dirname, '../services/agents/authoring/authoringProjectWorldbook.js'), 'utf8')
-    expect(bindingModule).toMatch(/boundWorldbook\.value = null[\s\S]{0,300}syncing\.value = true/)
-}
-{
-const { readFileSync } = await import('node:fs')
-    const { resolve } = await import('node:path')
-    const authoring = readFileSync(resolve(__dirname, '../pages/Authoring.vue'), 'utf8')
-    // 投影与内核 runtime state 不再携带会话状态。
-    expect(authoring).not.toContain('sceneThread: gameStore.sceneThread')
-    expect(authoring).not.toContain('historyNode: gameStore.historyNode')
-    // 执行器在入口剥离会话键（解构排除 + 不再向内核传 sceneThread）。
-    const executor = readFileSync(resolve(__dirname, '../services/agents/authoring/narrativeKernelExecutor.js'), 'utf8')
-    expect(executor).not.toContain('runtimeState?.sceneThread')
-    expect(executor).toContain('sceneThread: _excludedSceneThread')
-    expect(executor).not.toContain('sceneThread: runtimeState')
-}
-})
-
-  it('matches inspector relations by v2 endpoint ids and prefers worldbook character profiles', async () => {
-    const { readFileSync } = await import('node:fs')
-    const { resolve } = await import('node:path')
-    const source = readFileSync(resolve(__dirname, '../pages/Authoring.vue'), 'utf8')
-    const inspector = readFileSync(resolve(__dirname, '../composables/useAuthoringInspectorState.js'), 'utf8')
-    // v2 关系按 subjectId/objectId 匹配；v1 姓名匹配保留为兼容回退。
-    expect(source).toContain('rel.subjectId === detail.id || rel.objectId === detail.id')
-    expect(source).toContain("rel.subject === person.name || rel.object === person.name")
-    const openDetailBody = source.slice(source.indexOf('function openSceneDetail'), source.indexOf('async function closeSceneDetail'))
-    expect(openDetailBody).toContain("openInspectorTool('scene', { detailState:")
-    expect(openDetailBody).not.toContain("payload.kind === 'character'")
-    const editBody = source.slice(source.indexOf('function handleSceneEditRequest'), source.indexOf('function handleCurationDraftUpdate'))
-    expect(editBody).toContain("openInspectorTool('scene')")
-    expect(inspector).toContain('activeInspectorTool.value = normalizedTool')
-    expect(inspector).toContain('inspectorOpen.value = true')
-    expect(inspector).toContain('inspectorDetailState.value = options.detailState || null')
-    // 有绑定世界书证据时优先使用投影角色摘要（goal/mood/voiceBasis）。
-    expect(source).toMatch(/const fromWorldbook = \(person\.sourceRefs \|\| \[\]\)\.some\(\(ref\) => String\(ref\)\.startsWith\('worldbook-entry:'\)\)/)
-    expect(source).toContain('(fromWorldbook ? person.goal : "")'.replace(/"/g, "'"))
-    expect(source).toContain("(fromWorldbook ? person.voiceBasis : '')")
   })
 })

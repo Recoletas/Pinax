@@ -1,4 +1,4 @@
-import { buildOpenClawUserMessage } from './openclawService.js'
+import { buildAdvisorUserMessage } from './advisorPromptBuilder.js'
 import { forwardComplete } from './kitModelGateway.js'
 import { MODEL_ROUTING_ERROR_MESSAGE, resolveModelRouting } from './modelRouting.js'
 import { resolveModelRoundGuard } from '../../shared/modelLoopGuard.js'
@@ -41,7 +41,7 @@ export async function runTextModelAgent(envelope, question, taskMeta = {}) {
 }
 
 async function runTextModelAgentViaKit(envelope, question, taskMeta = {}) {
-  const prompt = buildOpenClawUserMessage(envelope, question, taskMeta)
+  const prompt = buildAdvisorUserMessage(envelope, question, taskMeta)
   // 2026-10-09 预算完全废弃：不发 max_tokens（思考型端点的计量与正文不同，写死会把正文饿死），
   // 单次请求的失控护栏只剩模型调用轮数闸。
   const roundGuard = resolveModelRoundGuard(taskMeta.roundGuard, 'advisor')

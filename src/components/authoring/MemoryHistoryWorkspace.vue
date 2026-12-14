@@ -670,6 +670,8 @@ onMounted(() => { if (!props.worldModelBookId) initialize() })
     <article v-for="item in filtered.slice(0, limit)" :key="item.id" class="memory-workspace__item">
       <p>{{ item.content }}<template v-if="item.metadata?.derivation === 'local-excerpt'"> <small class="memory-workspace__tag">{{ tr("本地摘录") }}</small></template><template v-if="item.metadata?.extractionState === 'proposed'"> <small class="memory-workspace__tag">{{ tr("已提炼为提案，请在事实账本审阅") }}</small></template><template v-else-if="item.metadata?.extractionState === 'no-fact'"> <small class="memory-workspace__tag">{{ tr("提取未产出事实") }}</small></template></p>
       <small v-if="!item.sourceRefs?.length">{{ tr("缺少原文来源，不能作为作品事实确认。") }}</small>
+      <small v-if="item.metadata?.reason === 'explicit-correction' || item.metadata?.reason === 'repeated-rejection'"
+        :title="item.sourceRefs.join('\n')">{{ tr(item.metadata.reason === 'explicit-correction' ? '来自作者在对话中的明确要求' : '来自多次拒绝相同措辞的改稿') }}</small>
       <div class="memory-workspace__controls">
         <button :disabled="busy" @click="inspect(item)">{{ tr("查看来源与修订") }}</button>
         <button v-if="item.status === 'pending'" :disabled="busy || (item.scope !== 'global-author' && (!item.sourceRefs?.length || !item.sourceRevision))" @click="apply(() => confirmMemoryCandidate(item.id))">{{ tr("确认") }}</button>

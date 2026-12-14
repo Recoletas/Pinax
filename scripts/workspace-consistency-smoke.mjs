@@ -80,16 +80,16 @@ try {
   assert.equal(await page.locator('.wall__chapter-trigger').getAttribute('aria-expanded'), 'true')
   await page.keyboard.press('Escape')
   await page.setViewportSize({ width: 1440, height: 1000 })
-  for (const route of ['materials', 'comics', 'prose-essay']) {
+  for (const route of ['settings/sources', 'settings/structured']) {
     await page.goto(`http://127.0.0.1:5173/${route}?bookId=${book.id}`)
     await page.locator('[data-test="workspace-tabs"]').waitFor()
     await page.waitForFunction(() => document.querySelector('.shell-content')?.innerText.trim().length > 20)
     assert.equal(await page.locator('.shell-mast').count(), 0)
-    await page.screenshot({ path: `/tmp/pinax-${route}-unified.png` })
+    await page.screenshot({ path: `/tmp/pinax-${route.split('/').pop()}-unified.png` })
     for (const width of [900, 390]) {
       await page.setViewportSize({ width, height: 1000 })
       await page.waitForTimeout(200)
-      await page.screenshot({ path: `/tmp/pinax-${route}-unified-${width}.png` })
+      await page.screenshot({ path: `/tmp/pinax-${route.split('/').pop()}-unified-${width}.png` })
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${route} overflow at ${width}`)
       assert(await page.locator('.ws-tab.is-active').evaluate(tab => {
         const viewport = tab.parentElement.getBoundingClientRect()
@@ -124,5 +124,5 @@ try {
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   }
   assert.deepEqual(errors, [])
-  console.log('UI consistency: 3 settings viewports, field persistence, 4 sections, navigation drawer, authoring chapter access, materials/comics/canvas shell OK')
+  console.log('UI consistency: 3 settings viewports, field persistence, 4 sections, navigation drawer, authoring chapter access, sources/settings shell OK')
 } finally { await browser.close() }

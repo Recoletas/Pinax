@@ -21,6 +21,7 @@ export const WRITING_SKILL_TASK_KINDS = Object.freeze([
 // 检查器 ID 白名单：local.proofing 指既有 authoringReviewSession 本地检查；
 // writingSkillChecks.degeneration 指 S02 适配的退化指纹检测。
 export const WRITING_SKILL_CHECKER_IDS = Object.freeze([
+  'local.fatigue',
   'local.proofing',
   'writingSkillChecks.degeneration'
 ])
@@ -89,7 +90,7 @@ const METHOD_ROWS = [
   }
 ]
 
-export const WRITING_SKILL_METHODS = Object.freeze(METHOD_ROWS.map((row) => Object.freeze(row)))
+export const WRITING_SKILL_METHODS = Object.freeze(METHOD_ROWS.map(row => Object.freeze({ ...row, oneTurnOnly: true, grantsWritePermission: false })))
 
 // §8.2 预算初值：均为待校准顶格值，调用方可以下调，不得越过。
 export const WRITING_SKILL_BUDGET_LIMITS = Object.freeze({
@@ -519,4 +520,14 @@ export function writingSkillAck(invocation, enforcement = WRITING_SKILL_ENFORCEM
     budget: invocation.budget ? Object.freeze({ ...invocation.budget }) : null,
     enforcement
   })
+}
+
+export function mentionedWritingMethods(question) {
+  const methods = new Set()
+  for (const match of question.matchAll(/(?:^|[\s，。！？、])@技法\/([\p{L}\p{N}-]+)/gu)) {
+    const method = WRITING_SKILL_METHODS.find(row => row.id === match[1] || row.title === match[1])
+    if (!method) throw Object.assign(new Error('未知写作技法：' + match[1]), { code: 'unknown-writing-method' })
+    methods.add(method)
+  }
+  return [...methods]
 }

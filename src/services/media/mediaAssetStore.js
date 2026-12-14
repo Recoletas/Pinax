@@ -1,3 +1,5 @@
+import { workspacePort } from '../storage/workspaceBinding.js'
+import { createKernelBinaryStore, kernelMediaStorage } from './kernelMediaStore.js'
 import { readStoredText } from '../storage/writingStorageCodec.js'
 import { STORAGE_KEYS } from '../../composables/useStorage'
 import { normalizeImagePresentation, normalizeSourceRefs } from './narrativeAssets'
@@ -7,7 +9,7 @@ import { createIndexedDbBinaryStore, normalizeBinary, blobToDataUrl, readImageBi
 // Core queues library operations by Storage identity. Keep one logical view
 // per backing store for both default and explicitly supplied Storage ports.
 const views = new WeakMap()
-function mediaStorage(storage = globalThis.localStorage) {
+function browserMedia(storage) {
   if (!storage) return storage
   if (!views.has(storage)) views.set(storage, {
     getItem: key => readStoredText(storage, key),
@@ -16,11 +18,16 @@ function mediaStorage(storage = globalThis.localStorage) {
   return views.get(storage)
 }
 
+const mediaPort = workspacePort({
+  local: () => ({ storage: browserMedia(globalThis.localStorage), createBinary: createIndexedDbBinaryStore }),
+  kernel: () => ({ storage: kernelMediaStorage(), createBinary: createKernelBinaryStore })
+})
+
 export { createIndexedDbBinaryStore } from './browserMediaBinaryStore'
 const media = createMediaAssetModule({
   storageKeys: STORAGE_KEYS, normalizeImagePresentation, normalizeSourceRefs,
-  getStorage: () => mediaStorage(),
-  createBinaryStore: createIndexedDbBinaryStore,
+  getStorage: () => mediaPort().storage,
+  createBinaryStore: options => options.indexedDBImpl ? createIndexedDbBinaryStore(options) : mediaPort().createBinary(options),
   normalizeBinary, blobToDataUrl, readImageBinaryDimensions
 })
 export const {
@@ -31,7 +38,7 @@ export const {
 } = media
 
 function mediaOptions(options) {
-  return options?.storage ? { ...options, storage: mediaStorage(options.storage) } : options
+  return options?.storage ? { ...options, storage: options.storage === globalThis.localStorage ? mediaPort().storage : browserMedia(options.storage) } : options
 }
 export function deleteMediaAsset(id, options) {
   return media.deleteMediaAsset(id, mediaOptions(options))

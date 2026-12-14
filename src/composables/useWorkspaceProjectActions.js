@@ -13,8 +13,6 @@ export function useWorkspaceProjectActions({ route, router, host, onError }) {
     { key: 'assistant', label: '助手', icon: 'message-square', route: 'authoring' },
     { key: 'settings', label: '设定', icon: 'worldbook', route: 'settings-structured' },
     { key: 'sources', label: '资料', icon: 'sources', route: 'settings-sources' },
-    { key: 'comics', label: '漫画', icon: 'comics', route: 'comics' },
-    { key: 'video', label: '视频', icon: 'film', route: 'prose-essay' },
     { key: 'experience', label: '跑团', icon: 'adventure', route: 'experience' }
   ]
   const extras = [{ key: 'online', label: '联机', icon: 'users', route: 'online-experience' },{ key: 'map', label: '地图', icon: 'map', route: 'settings-world-map' }, { key: 'entries', label: '条目', icon: 'list', route: 'settings-worldbook-advanced' }]
@@ -38,14 +36,14 @@ export function useWorkspaceProjectActions({ route, router, host, onError }) {
       const failure = await router.push({ name: 'authoring', query: { bookId: String(book.value.id) } })
       if (failure) { error.value = '请先结束当前跑团任务，再打开联机。'; return }
     }
-    if (['experience', 'comics', 'video', 'materials', 'online', 'map', 'entries'].includes(item.key) && (route.name !== item.route || host.hostedRoute.value)) {
+    if (['experience', 'materials', 'online', 'map', 'entries'].includes(item.key) && (route.name !== item.route || host.hostedRoute.value)) {
       if (['experience', 'online'].includes(item.key)) {
         const conflict = item.key === 'experience' ? 'online-editor' : 'game-editor'
         for (const view of host.state.views.filter(view => view.resource.type === conflict)) {
           if (!await host.close(view.id)) { error.value = '请先结束当前跑团任务，或离开并关闭联机房间。'; return }
         }
       }
-      if (!await host.openAt({ type: item.key === 'experience' ? 'game-editor' : item.key === 'map' ? 'map-editor' : item.key === 'entries' ? 'entries-editor' : item.key === 'online' ? 'online-editor' : item.key === 'comics' ? 'comic-editor' : item.key === 'materials' ? 'materials-editor' : 'director-editor', bookId: String(book.value.id), worldbookId: String(book.value.worldbookId || '') }, 'main')) error.value = host.state.notice || '暂时无法打开工作台。'
+      if (!await host.openAt({ type: item.key === 'experience' ? 'game-editor' : item.key === 'map' ? 'map-editor' : item.key === 'entries' ? 'entries-editor' : item.key === 'online' ? 'online-editor' : 'materials-editor', bookId: String(book.value.id), worldbookId: String(book.value.worldbookId || '') }, 'main')) error.value = host.state.notice || '暂时无法打开工作台。'
       return
     }
     if (['settings', 'sources'].includes(item.key) && !(item.key === 'settings' && route.name === 'settings-structured')) {

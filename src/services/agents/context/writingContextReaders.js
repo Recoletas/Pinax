@@ -255,3 +255,5 @@ export function chapterTemporalCandidates(index, targetChapterId, continuitySumm
 export { resolveUnitRelation }
 
 export { readBookWritingDirection, readProjectWritingContext, readChapterWritingDirection, writingWorldbookSettings } from './projectWritingContextReaders.js'
+
+export { forbiddenWordFromSelection, saveBookPersonalization } from '../../writing/assistantPersonalization.js'

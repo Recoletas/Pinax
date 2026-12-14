@@ -17,7 +17,8 @@ import SettingsContextBar from '../components/workbench/SettingsContextBar.vue'
 import SettingsWorkspaceHeader from '../components/workbench/SettingsWorkspaceHeader.vue'
 import SettingsReturnToManuscript from '../components/workbench/SettingsReturnToManuscript.vue'
 import WorkspaceProjectNavigation from '../components/workbench/WorkspaceProjectNavigation.vue'
-import LocalizationCenter from '../components/settings/LocalizationCenter.vue'
+import LocalProjectPanel from '../components/workbench/LocalProjectPanel.vue'
+import { workspaceBinding } from '../services/storage/workspaceBinding.js'
 import WorkbenchIcon from '../components/workbench/WorkbenchIcon.vue'
 import { loadWritingBooks, subscribeWritingBooks } from '../services/writing/writingBooksRepository.js'
 import { STORAGE_KEYS } from '../composables/useStorage.js'
@@ -29,6 +30,7 @@ const router = useRouter()
 const contentWorkspace = useComposableWorkspace()
 const worldStore = useWorldStore()
 
+const owner = workspaceBinding()
 const bookId = computed(() => typeof route.query.bookId === 'string' ? route.query.bookId.trim() : '')
 const books = ref([])
 const sourceView = ref(null)
@@ -188,7 +190,7 @@ watch([() => route.query.sourceId, sourceView], ([id, view]) => {
         />
       </div>
     </template>
-    <details class="settings-sources-localization" data-test="settings-localization-dock"><summary>{{ tr("本地化中心") }}</summary><LocalizationCenter /></details>
+    <LocalProjectPanel v-if="owner.storage === 'data-kernel' && owner.projectId === bookId" class="sources-project" />
     </main>
   </div>
 </template>
@@ -229,17 +231,5 @@ watch([() => route.query.sourceId, sourceView], ([id, view]) => {
   .settings-sources-heading p { font-size: 13px; }
 }
 
-</style>
-.settings-sources-localization > summary { padding: 14px clamp(20px, 3vw, 48px); font-size: 13px; font-weight: 500; color: var(--text-secondary); cursor: pointer; border-top: 1px solid var(--hairline-soft, var(--border)); background: var(--surface-workbench); }
-.settings-sources-localization > summary:hover { color: var(--text-primary); }
-.settings-sources-localization[open] > summary { color: var(--text-primary); }
-@media (max-width: 760px) { .settings-sources-head { padding: 24px 20px 22px; gap: 14px; align-items: flex-start; border-radius: 0; } .settings-sources-heading h1 { font-size: 22px; } .settings-sources-heading p { font-size: 13px; max-width: 24ch; } }
-
-<style scoped>
-.settings-sources-head { padding: 32px clamp(24px, 4vw, 64px) 24px; }
-.settings-sources-body { padding: 24px clamp(24px, 4vw, 64px) 40px; }
-.settings-sources-empty { flex: 1; align-content: center; padding: 56px 24px 18vh; }
-.settings-sources-empty :is(h1, h2) { font: 500 22px/1.4 var(--font-sans); }
-.settings-sources-empty small { color: var(--text-muted); font-size: 13px; }
-@media (max-width: 760px) { .settings-sources-head { padding: 24px 16px 20px; gap: 12px; } .settings-sources-heading h1 { font-size: 22px; } .settings-sources-body { padding: 20px 16px; } .settings-sources-empty { padding: 48px 20px 12vh; } }
+.sources-project { padding: 12px clamp(20px, 3vw, 48px); border-top: 1px solid var(--hairline-soft); }
 </style>

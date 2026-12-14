@@ -14,9 +14,6 @@ const SettingsSources = () => import('../pages/SettingsSources.vue')
 const WorldMapPage = () => import('../pages/WorldMapPage.vue')
 const Authoring = () => import('../pages/Authoring.vue')
 const Notes = () => import('../components/workbench/LegacyMaterialsView.vue')
-const ProseEssay = () => import('../pages/ProseEssay.vue')
-const ComicStudio = () => import('../pages/ComicStudio.vue')
-const OnlineExperience = () => import('../pages/OnlineExperience.vue')
 const CollaborationReview = () => import('../pages/CollaborationReview.vue')
 const DocsPage = () => import('../pages/DocsPage.vue')
 
@@ -155,27 +152,9 @@ const workbenchChildren = [
     }
   },
   {
-    path: 'prose-essay',
-    name: 'prose-essay',
-    component: ProseEssay,
-    meta: {
-      activityKey: 'storyboard',
-      title: '卡片画布'
-    }
-  },
-  {
-    path: 'comics',
-    name: 'comics',
-    component: ComicStudio,
-    meta: {
-      activityKey: 'materials',
-      title: '漫画制作'
-    }
-  },
-  {
     path: COLLABORATION_INVITE_ROUTE_PATH,
     name: 'online-experience',
-    component: OnlineExperience,
+    component: Experience,
     meta: {
       activityKey: 'authoring',
       title: '联机'
@@ -204,12 +183,10 @@ const routes = [
   { path: '/writing', redirect: { name: 'authoring' } },
   { path: '/materials', redirect: { name: 'materials' } },
   { path: '/notes', redirect: { name: 'materials' } },
-  { path: '/poetry-lab', redirect: { name: 'prose-essay' } },
   { path: '/experience/worldbook/advanced', redirect: { name: 'settings-worldbook-advanced' } },
   { path: '/experience/worldbook', redirect: { name: 'settings-worldbook' } },
   { path: '/experience/settings/structured', redirect: { name: 'settings-structured' } },
-  { path: '/experience/world-map', redirect: { name: 'settings-world-map' } },
-  { path: '/prose-essay', redirect: { name: 'prose-essay' } }
+  { path: '/experience/world-map', redirect: { name: 'settings-world-map' } }
 ]
 
 const router = createRouter({

@@ -65,7 +65,7 @@
             </header>
             <button class="authoring-review-finding__excerpt" type="button" @click="emit('jump', finding)">
               <span :lang="contentLanguage === 'mixed' ? undefined : contentLanguage || undefined">{{ finding.target?.exact || finding.exact || tr('原文位置') }}</span>
-              <small>{{ finding.positionLabel || tr('跳到原文') }}</small>
+              <small>{{ finding.sourceRefs?.[0]?.line ? tr('第 {line} 行', { line: finding.sourceRefs[0].line }) : finding.positionLabel || tr('跳到原文') }}</small>
             </button>
             <p :lang="explanationLanguage || undefined">{{ finding.reason || finding.body }}</p>
             <div v-if="finding.replacement" class="authoring-review-finding__replacement">
@@ -74,6 +74,7 @@
             </div>
             <footer>
               <button type="button" @click="emit('jump', finding)">{{ tr('跳到') }}</button>
+              <slot v-if="embedded && finding.status === 'open'" name="finding-action" :finding="finding" />
               <button v-if="embedded && finding.status === 'open'" type="button" :disabled="busy" @click="emit('rewrite', finding)">{{ tr('按此意见改写') }}</button>
               <button
                 v-if="finding.replacement"

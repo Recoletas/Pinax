@@ -8,6 +8,8 @@ import { createLegacyMigrationService } from './migration/legacyMigrationService
 import { createProjectService } from './projects/projectService.mjs'
 import { DESKTOP_CHANNELS } from './ipc/channels.cjs'
 import { resolveDesktopCollaborationConfig } from './collaboration/publicConfig.mjs'
+import { createKernelProjectHost } from '../server/services/dataKernel/projectHost.mjs'
+import { hasKernelProjectLayout } from '../server/services/dataKernel/files.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 let mainWindow = null
@@ -15,6 +17,7 @@ let projectService = null
 let migrationService = null
 let quitAfterProjectClose = false
 let projectCloseInProgress = false
+const kernelHost = createKernelProjectHost()
 
 app.enableSandbox()
 
@@ -61,7 +64,11 @@ export function createMainWindow() {
   } else {
     window.loadFile(join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`))
   }
-  window.on('closed', () => { if (mainWindow === window) mainWindow = null })
+  window.on('closed', () => {
+    if (mainWindow !== window) return
+    mainWindow = null
+    kernelHost.close()
+  })
   return window
 }
 
@@ -83,13 +90,28 @@ app.whenReady().then(async () => {
   projectService = createProjectService()
   const projectDirectory = process.argv.find(arg => arg.startsWith('--pinax-project='))?.slice('--pinax-project='.length)
   if (projectDirectory && isAbsolute(projectDirectory)) {
-    try { await projectService.open({ directory: projectDirectory, mode: 'read-write' }) }
+    try {
+      if (hasKernelProjectLayout(projectDirectory)) {
+        const result = kernelHost.open(projectDirectory)
+        if (!result.ok) throw new Error(result.error.message)
+      } else await projectService.open({ directory: projectDirectory, mode: 'read-write' })
+    }
     catch (error) { dialog.showErrorBox('无法打开指定的 Pinax 项目', error.message) }
+  }
+  const kernelArg = '--pinax-kernel-project='
+  const kernelDirectory = process.argv.find(arg => arg.startsWith(kernelArg))?.slice(kernelArg.length)
+  if (kernelDirectory) {
+    const opened = kernelHost.open(kernelDirectory)
+    if (!opened.ok) dialog.showErrorBox('无法打开 Data Kernel 项目', opened.error.message)
   }
   migrationService = createLegacyMigrationService({
     dialog,
     getWindow: () => mainWindow,
-    activateProject: (input) => projectService.open(input)
+    activateProject: async input => {
+      const opened = await projectService.open(input)
+      kernelHost.close()
+      return opened
+    }
   })
   const cacheManager = await createCacheManager({ root: join(app.getPath('userData'), 'cache') })
   const collaborationConfig = resolveDesktopCollaborationConfig(process.env)
@@ -97,7 +119,7 @@ app.whenReady().then(async () => {
     if (!isTrustedApplicationUrl(event.senderFrame.url)) throw new Error('untrusted-collaboration-config-request')
     return collaborationConfig
   })
-  registerHarness({ ipcMain, app, dialog, project: projectService,
+  registerHarness({ ipcMain, app, dialog, project: projectService, kernelHost,
     trusted: event => event.senderFrame === mainWindow?.webContents.mainFrame && isTrustedApplicationUrl(event.senderFrame?.url)
   })
   registerProjectHandlers({
@@ -107,7 +129,8 @@ app.whenReady().then(async () => {
     dialog,
     repository: projectService,
     migrationService,
-    cacheManager
+    cacheManager,
+    kernelHost
   })
 
   mainWindow = createMainWindow()
@@ -128,6 +151,7 @@ app.on('before-quit', (event) => {
       if (migrationService) await migrationService.cancelAndWait()
       if (closingService) await closingService.close()
     } finally {
+      kernelHost.close()
       quitAfterProjectClose = true
       app.quit()
     }

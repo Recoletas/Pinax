@@ -21,13 +21,6 @@ export const ACTIVITY_ITEMS = [
     description: '灵感收集与素材整理',
     icon: 'library',
     defaultRouteName: 'materials'
-  },
-  {
-    key: 'storyboard',
-    label: '画布',
-    description: '关系编排与分镜规划',
-    icon: 'canvas',
-    defaultRouteName: 'prose-essay'
   }
 ]
 
@@ -89,21 +82,6 @@ export const SIDE_PANELS = {
         routeName: 'materials',
         label: '素材库',
         description: '灵感、速记与素材整理'
-      },
-      {
-        routeName: 'comics',
-        label: '漫画制作',
-        description: '按格选择素材并制作漫画页'
-      }
-    ]
-  },
-  storyboard: {
-    title: '卡片画布',
-    items: [
-      {
-        routeName: 'prose-essay',
-        label: '关系画布',
-        description: '素材关系与分镜编排'
       }
     ]
   }

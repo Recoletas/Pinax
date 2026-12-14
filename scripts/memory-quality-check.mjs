@@ -93,7 +93,7 @@ async function main() {
     const pageErrors = []
     page.on('pageerror', (error) => pageErrors.push(error.message))
 
-    await page.goto(`${URL_BASE}/comics`, { waitUntil: 'domcontentloaded' })
+    await page.goto(`${URL_BASE}/`, { waitUntil: 'domcontentloaded' })
 
     // ---- A0 标注语料（≥24 片段：准入 + 响应逐项校验的冻结期望） ----
     const corpusResult = await page.evaluate(async (corpus) => {
@@ -146,7 +146,7 @@ async function main() {
       JSON.stringify({ checked: corpusResult.checked, failures: corpusResult.failures.slice(0, 6) }))
 
     // ---- A1 准入矩阵（纯服务） ----
-    await page.goto(`${URL_BASE}/comics`, { waitUntil: 'domcontentloaded' })
+    await page.goto(`${URL_BASE}/`, { waitUntil: 'domcontentloaded' })
     const eligibility = await page.evaluate(async () => {
       const mod = await import('/src/services/memory/extractionEligibility.js')
       const cases = [
@@ -386,8 +386,7 @@ async function main() {
 
     await page2.keyboard.type('莉娜在钟楼下面的铺子买了一小袋盐。')
     await page2.waitForTimeout(2400)
-    const chapterRow = page2.locator('.authoring-chapter-row').filter({ hasText: '第二章' }).first()
-    await chapterRow.click()
+    await page2.getByRole('treeitem', { name: /第二章 早市/ }).click()
     await page2.waitForTimeout(8000)
     const journeyState = await page2.evaluate(async () => {
       const candidates = JSON.parse(localStorage.getItem('memory_candidates_v1') || '[]')

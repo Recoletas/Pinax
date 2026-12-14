@@ -7,9 +7,9 @@ import {
   getWritingBlockAtPosition,
   getWritingDocumentMarkdown,
   migrateWritingDocumentToV3,
-  mergeWritingDocumentFromMarkdown,
   validateWritingDocument
 } from '../services/writing/writingDocumentSchema.js'
+import { mergeEditedManuscript } from '../services/writing/desktopManuscript.js'
 
 function cloneDocument(document) {
   return document ? JSON.parse(JSON.stringify(document)) : null
@@ -77,7 +77,7 @@ export function useWritingDocument() {
     const source = String(markdown ?? '')
     if (document.value && getWritingDocumentMarkdown(document.value) === source) return document.value
 
-    const next = mergeWritingDocumentFromMarkdown(source, document.value)
+    const next = mergeEditedManuscript(source, document.value)
     document.value = next
     return next
   }

@@ -1,3 +1,7 @@
+import { requireWorkspace } from '../services/storage/workspaceBinding.js'
+import { STORAGE_KEY_POLICY } from '../services/storage/storageKeyPolicy.js'
+import { kernelRequest } from '../services/writing/kernelWritingBook.js'
+import { workspaceLayoutStorage } from '../services/workspace/workspaceLayoutStorage.js'
 import { readStoredJson, readStoredText, writeStoredText } from '../services/storage/writingStorageCodec.js'
 import { removeStoredValue } from '../services/storage/writingChapterStorage.js'
 
@@ -35,8 +39,6 @@ export const STORAGE_KEYS = {
   WRITING_INLINE_SUGGESTIONS: 'writing_inline_suggestions_enabled',
   WRITING_DOCK_PREFERENCES: 'writing_dock_preferences_v1',
   WORKSPACE_EXTENSION_PREFERENCES: 'pinax_workspace_extension_preferences_v1',
-  LOCAL_MIRROR_SETTINGS: 'local_mirror_settings_v1',
-  LOCAL_MIRROR_RECEIPTS: 'local_mirror_receipts_v1',
   AUTHORING_REVIEW_RUNS: 'authoring_review_runs_v1',
   NARRATIVE_ASSETS: 'narrative_assets_v1',
   MEMORY_CANDIDATES: 'memory_candidates_v1',
@@ -137,20 +139,28 @@ export const SCHEMA = {
  * 获取存储数据，统一 parse 逻辑
  */
 export function getItem(key) {
+  if (key === STORAGE_KEYS.MEMORY_CANDIDATES && requireWorkspace().storage === 'data-kernel') return kernelRequest('runtime.readMemory', {}).items
   try {
-    return readStoredJson(localStorage, key)
+    return readStoredJson(key === STORAGE_KEYS.WORKSPACE_TABS ? workspaceLayoutStorage() : localStorage, key)
   } catch (error) {
     if (error?.code === 'WRITING_STORAGE_CORRUPT') throw error
     return null
   }
 }
 
-/**
- * 设置存储数据，统一 serialize 逻辑
- */
+// Work owned by a desktop project must never enter the browser write port.
+const storageClass = new Map(Object.entries(STORAGE_KEYS).map(([name, key]) => [key, STORAGE_KEY_POLICY[name]]))
+const projectRecord = /^(?:active_worldbook_id$|worldbooks_index$|worldbook_|assistant_edit_receipt:|pinax_assistant_edit_journal|writing_recovery_drafts_v1:)/u
+function assertBrowserWrite(key) {
+  if (storageClass.has(key) ? storageClass.get(key) !== 'project' : !projectRecord.test(key)) return
+  if (requireWorkspace().storage === 'data-kernel') {
+    throw Object.assign(new Error('该数据必须通过当前项目保存。'), { code: 'UNSUPPORTED_STORAGE_WRITE' })
+  }
+}
 export function setItem(key, value) {
+  assertBrowserWrite(key)
   try {
-    writeStoredText(localStorage, key, JSON.stringify(value))
+    writeStoredText(key === STORAGE_KEYS.WORKSPACE_TABS ? workspaceLayoutStorage() : localStorage, key, JSON.stringify(value))
     return true
   } catch {
 
@@ -174,6 +184,7 @@ export function getTextItem(key) {
  * 设置原始字符串存储
  */
 export function setTextItem(key, value) {
+  assertBrowserWrite(key)
   try {
     writeStoredText(localStorage, key, String(value ?? ''))
     return true
@@ -187,5 +198,6 @@ export function setTextItem(key, value) {
  * 移除存储数据
  */
 export function removeItem(key) {
+  assertBrowserWrite(key)
   removeStoredValue(localStorage, key)
 }

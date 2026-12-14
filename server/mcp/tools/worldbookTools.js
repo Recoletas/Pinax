@@ -1,35 +1,26 @@
-import { listWorldbook, readWorldbookEntry, resolveProject } from '../localProjects.js'
-
-const projectRef = {
-  projectPath: {
-    type: 'string',
-    description: '本地项目文件夹的绝对路径（目录内须有 .pinax/project.json）。'
-  },
-  projectId: {
-    type: 'string',
-    description: '注册表中的 projectId，或已绑定到本地文件夹的 bookId。'
-  }
-}
+import { projectRef, resolveProject, kernelObject, kernelObjects } from '../localProjects.js'
+import { withKernelProject } from '../../services/dataKernel/projectAccess.mjs'
 
 export const worldbookTools = [
   {
     name: 'pinax_worldbook_list',
     title: '列出世界书条目',
-    description: '列出「世界书/」下的条目（id/名称/类型/标签/别名/字数），可按 type 过滤；不返回正文。',
+    description: '列出作品中可见的设定，按本体类型和领域筛选。',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
       properties: {
         ...projectRef,
-        type: { type: 'string', description: '按条目类型过滤，例如 character / location / event。' },
-        limit: { type: 'integer', minimum: 1, maximum: 1000, description: '最多返回多少条，默认 300。' }
+        type: { type: 'string', enum: ['entity', 'event', 'concept'] },
+        domain: { type: 'string', description: '按领域过滤，例如 character。' },
+        limit: { type: 'integer', minimum: 1, maximum: 500, description: '最多返回多少条，默认 300。' }
       },
       anyOf: [{ required: ['projectPath'] }, { required: ['projectId'] }]
     },
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     run: async (args) => {
       const resolved = resolveProject(args)
-      return listWorldbook(resolved.root, args)
+      return withKernelProject(resolved, query => kernelObjects(query, args))
     }
   },
   {
@@ -50,7 +41,7 @@ export const worldbookTools = [
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     run: async (args) => {
       const resolved = resolveProject(args)
-      const { entry, warnings } = readWorldbookEntry(resolved.root, args)
+      const { entry, warnings } = withKernelProject(resolved, query => kernelObject(query, args))
       const limit = Math.max(1000, Math.min(200000, Number(args.maxChars) || 50000))
       const content = String(entry.content || '')
       return {

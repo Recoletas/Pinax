@@ -199,10 +199,9 @@ try {
     assert.equal(await page.locator('.workspace-reference-group:visible').count(), 0); checks++
     await page.evaluate(() => {
       localStorage.setItem('narrative_assets_v1', JSON.stringify([{ id: 'workspace-asset', projectId: 'workspace-book', title: '码头对白', content: '他问：灯塔今晚为什么熄灭？', status: 'accepted', kind: 'inspiration', sourceRefs: [{ refType: 'chapter', refId: 'workspace-chapter', projectId: 'workspace-book' }] }]))
-      localStorage.setItem('comic_pages_v1', JSON.stringify([{ id: 'workspace-comic', projectId: 'workspace-book', title: '港口漫画', panels: [], layout: 'strip-4' }]))
       localStorage.setItem('storyboard_documents_v1', JSON.stringify([{ id: 'workspace-storyboard', projectId: 'workspace-book', source: { title: '港口镜头', sourceType: 'prose-card', sourceId: 'fixture' }, currentVersionId: 'workspace-version', versions: [{ versionId: 'workspace-version', shots: [{ nodeId: 'shot-1', sequence: 1, content: '灯塔映在海面上。' }], parameters: {} }] }]))
     })
-    for (const [title, expected] of [['第一章 港口', '林昭在港口'], ['码头对白', '灯塔今晚'], ['港口漫画', '港口漫画'], ['港口镜头', '生成镜头视频']]) {
+    for (const [title, expected] of [['第一章 港口', '林昭在港口'], ['码头对白', '灯塔今晚'], ['港口镜头', '生成镜头视频']]) {
       await page.getByRole('button', { name: '返回已打开内容', exact: true }).count().then(async count => { if (count) await page.getByRole('button', { name: '返回已打开内容', exact: true }).click() })
       const back = page.getByRole('button', { name: '回到工作区', exact: true }).locator('visible=true')
       if (await back.count()) await back.click()
@@ -224,14 +223,14 @@ try {
     await page.getByRole('button', { name: '关闭 港口镜头', exact: true }).click()
     assert.equal(await video.count(), 1); checks++
     await returnToWorkspace()
-    await page.evaluate(async () => document.querySelector('#app').__vue_app__.config.globalProperties.$router.push({ name: 'comics', query: { bookId: 'workspace-book' } }))
+    await page.evaluate(async () => document.querySelector('#app').__vue_app__.config.globalProperties.$router.push({ name: 'settings-structured', query: { bookId: 'workspace-book' } }))
     await page.getByRole('button', { name: '返回已打开内容', exact: true }).click()
     assert.equal(await video.evaluate(el => el === window.__videoPanel), true); checks++
     assert.equal(videoSubmissions, 1); checks++
     assert.equal(await page.evaluate(async () => {
       const router = document.querySelector('#app').__vue_app__.config.globalProperties.$router
       const result = await router.push({ name: 'welcome' })
-      return Boolean(result) && router.currentRoute.value.name === 'comics'
+      return Boolean(result) && router.currentRoute.value.name === 'settings-structured'
     }), true); checks++
     await video.getByRole('button', { name: '停止等待', exact: true }).click()
     await video.getByText('已停止等待。视频渠道可能仍在生成，请在渠道记录中确认。', { exact: true }).waitFor()
@@ -281,17 +280,17 @@ try {
     await conversation.locator('textarea[aria-label="向助手提问"]').fill('查完资料后告诉我灯塔的位置。')
     await conversation.locator('textarea[aria-label="向助手提问"]').press('Enter')
     await page.waitForFunction(() => document.querySelector('.authoring-knowledge__thinking'))
-    await page.evaluate(async () => document.querySelector('#app').__vue_app__.config.globalProperties.$router.push({ name: 'comics', query: { bookId: 'workspace-book' } }))
-    assert.match(page.url(), /\/comics\?/); checks++
+    await page.evaluate(async () => document.querySelector('#app').__vue_app__.config.globalProperties.$router.push({ name: 'settings-structured', query: { bookId: 'workspace-book' } }))
+    assert.match(page.url(), /\/settings\/structured\?/); checks++
     assert.equal(await page.locator('.authoring-assistant-workspace').count(), 0); checks++
     await page.locator('.shell-assistant-task[aria-label="助手运行中"]').waitFor()
     await page.getByRole('button', { name: '关闭 工作区验收', exact: true }).click()
     assert.equal(await page.locator('.ws-tab[data-tab-key^="project:workspace-book:"]').count(), 1); checks++
-    assert.match(page.url(), /\/comics\?/); checks++
+    assert.match(page.url(), /\/settings\/structured\?/); checks++
     assert.equal(await page.evaluate(async () => {
       const router = document.querySelector('#app').__vue_app__.config.globalProperties.$router
       const failure = await router.push({ name: 'authoring', query: { bookId: 'different-project' } })
-      return Boolean(failure) && router.currentRoute.value.name === 'comics'
+      return Boolean(failure) && router.currentRoute.value.name === 'settings-structured'
     }), true); checks++
     finishAgent()
     await page.locator('.shell-assistant-task[aria-label="助手有新结果"]').waitFor()
@@ -379,123 +378,13 @@ try {
       await page.waitForFunction(() => { const slot = document.querySelector('.workspace-content-tab.is-active')?.closest('.workspace-content-tab-slot'); const strip = slot?.parentElement; if (!strip) return false; const box = slot.getBoundingClientRect(), bounds = strip.getBoundingClientRect(); return box.left >= bounds.left - 2 && box.right <= bounds.right + 2 }); checks++
       await page.screenshot({ animations: 'disabled', path: `${captures}/${name}-integrated-beside.png` })
     }
-    for (const [label, path] of [['资料', null], ['漫画', /\/comics\?/], ['视频', /\/prose-essay\?/], ['跑团', /\/experience\?/]]) {
+    for (const label of ['资料', '跑团']) {
       await openModule(label)
-      if (label === '漫画' || label === '视频') { await page.locator(`[data-module-editor="${label === '漫画' ? 'comics' : 'prose-essay'}"]:visible`).waitFor(); checks++ }
-      else if (label === '跑团') { await page.locator('[data-module-editor="experience"]:visible .game-page').waitFor(); checks++ }
-      else if (path) { await page.waitForURL(path); assert.match(page.url(), path); checks++ }
+      if (label === '跑团') { await page.locator('[data-module-editor="experience"]:visible .game-page').waitFor(); checks++ }
       else { await page.locator('[data-test="workspace-sources-view"]:visible').waitFor(); checks++ }
-      if (label === '漫画' || label === '视频') {
-        const moduleView = page.locator(`[data-module-editor="${label === '漫画' ? 'comics' : 'prose-essay'}"]:visible`)
-        await moduleView.locator(label === '漫画' ? '.comic-studio' : '.prose-essay-page').waitFor({ state: 'visible' })
-
-        await moduleView.getByRole('combobox', { name: '选择制作章节' }).selectOption('workspace-chapter')
-        await moduleView.getByRole('button', { name: label === '漫画' ? '用作漫画素材' : '加入镜头画布', exact: true }).click()
-        await page.waitForFunction(() => JSON.parse(localStorage.getItem('narrative_assets_v1') || '[]').some(asset => asset.source?.type === 'chapter' && asset.sourceRefs?.some(ref => ref.refType === 'chapter' && ref.refId === 'workspace-chapter')))
-        checks++
-        if (label === '漫画') {
-          await moduleView.getByRole('button', { name: '整页制作', exact: true }).click()
-          await moduleView.getByRole('button', { name: '新建漫画页', exact: true }).click()
-          await moduleView.getByRole('button', { name: '当前格', exact: true }).click()
-          const visual = moduleView.getByRole('textbox', { name: '当前格画面描述', exact: true })
-          await visual.fill('船员站在灯塔下，抬头看向蓝色信号灯。')
-          await visual.blur()
-          await page.waitForFunction(async () => { const repo = await import('/src/services/media/comicPageStore.js'); return repo.listComicPages({ projectId: 'workspace-book' }).some(page => page.panels.some(panel => panel.visual === '船员站在灯塔下，抬头看向蓝色信号灯。')) })
-          checks++
-        } else {
-          await page.waitForFunction(() => JSON.parse(localStorage.getItem('pinax-prose-workspace:v1:workspace-book') || '{}').workspace?.cards?.some(card => card.projectId === 'workspace-book'))
-          checks++
-        }
-        await moduleView.evaluate(element => { window.__creativeModule = element.querySelector('.comic-studio,.prose-essay-page') })
-        await moduleView.getByRole('button', { name: '对照原章', exact: true }).click()
-        assert.equal(await moduleView.evaluate(element => element.querySelector('.comic-studio,.prose-essay-page') === window.__creativeModule), true); checks++
-        if (width > 900) { assert.equal(await page.locator('.workspace-primary-group .ProseMirror').first().isVisible(), true); checks++ }
-        await openModule('正文')
-        await openModule(label)
-        assert.equal(await moduleView.evaluate(element => element.querySelector('.comic-studio,.prose-essay-page') === window.__creativeModule), true); checks++
-        if (width > 900) {
-          await openModule('对照资料')
-          assert.equal(await moduleView.isVisible(), true); checks++
-          assert.equal(await page.locator('[data-test="workspace-sources-view"]:visible').isVisible(), true); checks++
-          await page.screenshot({ animations: 'disabled', path: `${captures}/${name}-creative-sources-${label}.png` })
-          await openModule(label)
-          await page.getByRole('button', { name: '放回旁边', exact: true }).click()
-          assert.equal(await moduleView.isVisible(), true); checks++
-          assert.equal(await page.locator('.workspace-primary-group .ProseMirror').first().isVisible(), true); checks++
-          await page.screenshot({ animations: 'disabled', path: `${captures}/${name}-creative-beside-${label}.png` })
-          await page.getByRole('button', { name: '移到主区', exact: true }).click()
-        }
-      }
       assert.equal(await page.locator('.ws-tab[data-tab-key^="project:workspace-book:"]').count(), 1); checks++
       await page.screenshot({ animations: 'disabled', path: `${captures}/${name}-integrated-${label}.png` })
-      if (label === '视频') {
-        await page.evaluate(() => { window.__originalSetItem = Storage.prototype.setItem; Storage.prototype.setItem = function(key, value) { if (key === 'pinax-prose-workspace:v1:workspace-book') throw Error('fixture quota'); return window.__originalSetItem.call(this, key, value) } })
-        await page.getByRole('button', { name: '关闭 视频', exact: true }).click()
-        assert.equal(await page.locator('[data-module-editor="prose-essay"]:visible .prose-essay-page').isVisible(), true); checks++
-        await page.evaluate(() => { Storage.prototype.setItem = window.__originalSetItem; delete window.__originalSetItem })
-        await page.getByRole('button', { name: '关闭 视频', exact: true }).click()
-        assert.equal(await page.locator('[data-module-editor="prose-essay"]').count(), 0); checks++
-        await openModule('视频')
-        await page.locator('[data-module-editor="prose-essay"]:visible .prose-essay-page').waitFor()
-        await page.waitForFunction(() => document.querySelector('[data-module-editor="prose-essay"] .prose-top__id-count')?.textContent.includes('1'))
-        checks++
-      }
     }
-    await openModule('素材')
-    const materialView = page.locator('[data-module-editor="materials"]:visible')
-    await materialView.locator('.writing-page').waitFor()
-    await materialView.getByRole('button', { name: '新素材', exact: true }).click()
-    await page.getByLabel('素材标题', { exact: true }).fill('灯塔画面素材')
-    await page.getByRole('button', { name: '创建', exact: true }).click()
-    await materialView.getByRole('button', { name: 'Markdown', exact: true }).click()
-    const materialInput = materialView.locator('.markdown-textarea')
-    await materialInput.fill('船员沿着石阶走向灯塔，海面反射着蓝色光芒。')
-    await materialInput.blur()
-    await page.waitForFunction(() => JSON.parse(localStorage.getItem('narrative_assets_v1') || '[]').some(asset => asset.title === '灯塔画面素材' && asset.content.includes('海面反射着蓝色光芒') && asset.projectId === 'workspace-book'))
-    checks++
-    await materialView.evaluate(element => { window.__materialEditor = element.querySelector('.writing-page') })
-    await page.screenshot({ animations: 'disabled', path: `${captures}/${name}-materials-editor.png` })
-    if (width > 900) {
-      await page.getByRole('button', { name: '放回旁边', exact: true }).click()
-      assert.equal(await materialView.evaluate(element => element.querySelector('.writing-page') === window.__materialEditor), true); checks++
-      await materialView.getByRole('radio', { name: '内容', exact: true }).click()
-      assert.equal(await materialInput.inputValue(), '船员沿着石阶走向灯塔，海面反射着蓝色光芒。'); checks++
-      const materialLabel = await materialView.locator('.manuscript-top__no').boundingBox()
-      assert.ok(materialLabel.width > materialLabel.height); checks++
-      await page.screenshot({ animations: 'disabled', path: `${captures}/${name}-materials-beside.png` })
-      await page.getByRole('button', { name: '移到主区', exact: true }).click()
-    }
-
-    await materialView.getByRole('button', { name: '导当前到画布', exact: true }).click()
-    const director = page.locator('[data-module-editor="prose-essay"]:visible')
-    await director.locator('.prose-essay-page').waitFor()
-    await page.waitForFunction(() => JSON.parse(localStorage.getItem('pinax-prose-workspace:v1:workspace-book') || '{}').workspace?.cards?.some(card => card.content.includes('海面反射着蓝色光芒')))
-    checks++
-    await openModule('素材')
-    assert.equal(await materialView.evaluate(element => element.querySelector('.writing-page') === window.__materialEditor), true); checks++
-    assert.equal(await materialInput.inputValue(), '船员沿着石阶走向灯塔，海面反射着蓝色光芒。'); checks++
-    await page.evaluate(async () => {
-      const repo = await import('/src/services/media/narrativeAssets.js')
-      const asset = repo.listNarrativeAssets().find(asset => asset.title === '灯塔画面素材')
-      if (!repo.updateNarrativeAssetDurable(asset.id, { content: '来源已更新：灯塔暂时熄灭。' }).ok) throw Error('fixture update failed')
-    })
-    await materialInput.fill('尚未保存的本地改写。')
-    await materialInput.blur()
-    await materialView.getByRole('button', { name: '重新载入', exact: true }).waitFor()
-    assert.equal(await materialInput.inputValue(), '尚未保存的本地改写。'); checks++
-    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('narrative_assets_v1')).find(asset => asset.title === '灯塔画面素材').content), '来源已更新：灯塔暂时熄灭。'); checks++
-    await page.getByRole('button', { name: '关闭 素材与插画', exact: true }).click()
-    assert.equal(await materialView.isVisible(), true); checks++
-    page.once('dialog', dialog => dialog.accept())
-    await materialView.getByRole('button', { name: '重新载入', exact: true }).click()
-    assert.equal(await materialInput.inputValue(), '来源已更新：灯塔暂时熄灭。'); checks++
-    assert.equal(await materialView.getByRole('button', { name: '重新载入', exact: true }).count(), 0); checks++
-    if (width <= 900) await materialView.getByRole('radio', { name: '工具', exact: true }).click()
-    await materialView.getByRole('button', { name: '插画生成', exact: true }).click()
-    await materialView.locator('.image-generation-workbench').waitFor()
-    await page.screenshot({ animations: 'disabled', path: `${captures}/${name}-materials-illustration.png` })
-    await openModule('跑团')
-    await page.locator('.game-page').waitFor()
     await openModule('条目')
     const entriesView = page.locator('[data-module-editor="settings-worldbook-advanced"]:visible')
     await entriesView.locator('[data-test="editor-tab-entries"]').click()
@@ -593,8 +482,8 @@ try {
     await openModule('跑团')
     await page.locator('.game-page').waitFor()
     await page.evaluate(async () => { const { useGameStore } = await import('/src/stores/gameStore.js'); useGameStore().isLoading = true })
-    await openModule('漫画')
-    await page.locator('[data-module-editor="comics"]:visible .comic-studio').waitFor()
+    await openModule('条目')
+    await page.locator('[data-module-editor="settings-worldbook-advanced"]:visible [data-test="editor-tab-entries"]').waitFor()
     await page.getByRole('button', { name: '跑团生成中', exact: true }).click()
     assert.equal(await page.locator('.game-page').isVisible(), true); checks++
     await openModule('正文')

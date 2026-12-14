@@ -5,8 +5,9 @@ import router from './router'
 import App from './App.vue'
 import { useWorkspaceTabsStore } from './stores/workspaceTabsStore'
 import { installWorkspaceRouteAdapter } from './services/workspace/workspaceRouteAdapter'
-import { installLocalMirrorAutoSync } from './services/localMirrorService'
 import { recoverAssistantEditsBeforeOpen } from './services/storage/assistantEditJournal.js'
+import { createDesktopProjectRepository } from './services/storage/desktopProjectRepository.js'
+import { closeWritingWorkspace, openWritingWorkspace } from './services/writing/kernelWritingBook.js'
 import './styles/main.css'
 import './styles/themes/legacy.css'
 import './styles/experience-reading.css'
@@ -25,8 +26,25 @@ if (globalThis.pinaxDesktop?.os === 'win32') {
   syncWindowAppearance()
 }
 
-function mount() {
+async function prepareStorage() {
+  if (!globalThis.pinaxDesktop) {
+    await recoverAssistantEditsBeforeOpen()
+    return
+  }
+  try {
+    const active = await createDesktopProjectRepository(globalThis.pinaxDesktop).getActive()
+    openWritingWorkspace(active)
+    if (active?.storage === 'desktop') await recoverAssistantEditsBeforeOpen()
+    return { active }
+  } catch (error) {
+    closeWritingWorkspace()
+    return { error }
+  }
+}
+
+function mount(startup) {
   const app = createApp(App)
+  app.provide('desktopProjectStartup', startup)
   const pinia = createPinia()
 
   app.use(pinia)
@@ -37,8 +55,6 @@ function mount() {
   // 工作台标签会话与路由双向同步：AppShell 只消费 store，导航真源仍是 URL。
   installWorkspaceRouteAdapter(useWorkspaceTabsStore(pinia), router)
 
-  // 本地文件镜像自动同步（正文/大纲/世界书/构思 → 服务端文档目录）：保存链挂钩，失败静默退避。
-  installLocalMirrorAutoSync()
 
   app.mount('#app')
   void router.isReady().finally(dismissSplash)
@@ -57,6 +73,9 @@ function dismissSplash() {
   }), wait)
 }
 
-// Mount even if an unavailable storage backend or an incompatible journal
-// prevents physical recovery. Book/worldbook reads project the last commit.
-void Promise.resolve().then(recoverAssistantEditsBeforeOpen).then(mount, mount)
+void prepareStorage().then(mount).catch(error => {
+  const root = document.getElementById('app')
+  root.setAttribute('role', 'alert')
+  root.textContent = error.message
+  dismissSplash()
+})

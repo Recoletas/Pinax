@@ -25,7 +25,6 @@ const browser = await chromium.launch({ headless: true })
 try {
   // Warm only the isolated dev server; Vite may reload while discovering parser libraries.
   const warm = await browser.newPage()
-  await warm.route('**/api/localmirror/capabilities', route => route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":false}' }))
   await warm.goto(base)
   for (let attempt = 0; ; attempt++) {
     try {
@@ -43,7 +42,6 @@ try {
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
-  await page.route('**/api/localmirror/capabilities', route => route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":false}' }))
   await page.goto(base)
   await page.waitForLoadState('networkidle')
   const result = await page.evaluate(async fixtures => {

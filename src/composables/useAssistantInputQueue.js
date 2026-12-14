@@ -8,7 +8,7 @@ export function createAssistantInputQueue({ activeEntry, send, persist, attached
     if (index < 0) return
     const [item] = state.pendingMessages.splice(index, 1)
     const answerIndex = state.messages.findIndex(message => message.id === entry.runtime.agentMessageId)
-    state.messages.splice(answerIndex < 0 ? state.messages.length : answerIndex, 0, { id: item.id, role: 'user', question: item.question, intent: item.intent, createdAt: item.createdAt })
+    state.messages.splice(answerIndex < 0 ? state.messages.length : answerIndex, 0, { id: item.id, role: 'user', question: item.question, request: item.request, intent: item.intent, createdAt: item.createdAt })
     persist(entry)
   }
   async function enqueue(payload, mode = 'followup') {
@@ -21,6 +21,7 @@ export function createAssistantInputQueue({ activeEntry, send, persist, attached
     if (entry.runtime.canSaveConversation === false) return false
     if (!draftQuestion || question.length > 12000 || state.pendingMessages.length >= 8) { state.error = '队列已满或消息过长，请编辑后再发送。'; return false }
     let item = { id: `queued-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`, question, intent: payload?.intent || state.selectedIntent, chapterId, createdAt: Date.now(), status: 'waiting' }
+    item.request = { projectId: entry.projectId, chapterId, question: draftQuestion, refs: [...refs], skills: [...(state.agentSkills || [])], revisionMode: state.revisionModeId }
     const owner = state.activeSessionId, token = entry.runtime.token
     state.pendingMessages.push(item)
     item = state.pendingMessages.at(-1)
@@ -29,7 +30,7 @@ export function createAssistantInputQueue({ activeEntry, send, persist, attached
     if (state.draft.trim() === draftQuestion) { state.draft = ''; entry.runtime.draftRevision += 1 }
     if (persist(entry)?.ok === false) { state.pendingMessages = state.pendingMessages.filter(queued => queued.id !== item.id); state.agentRefs = refs; state.draft = draftBefore; state.queuePaused = true; persist(entry); return false }
     const running = state.messages.find(message => message.id === entry.runtime.agentMessageId)
-    if (mode === 'steer' && (!chapterId || running?.chapterId === chapterId) && state.busy && entry.runtime.requestEngine?.steer && state.agentTaskId) {
+    if (mode === 'steer' && !refs.some(ref => ref.type !== 'selection') && (!chapterId || running?.chapterId === chapterId) && state.busy && entry.runtime.requestEngine?.steer && state.agentTaskId) {
       item.status = 'sending'; persist(entry)
       try {
         const result = await entry.runtime.requestEngine.steer(state.agentTaskId, { id: item.id, text: question, bookId: entry.projectId })
@@ -51,7 +52,7 @@ export function createAssistantInputQueue({ activeEntry, send, persist, attached
     queue.shift(); persist(entry)
     const count = state.messages.length
     let request
-    try { request = send({ question: item.question, intent: item.intent, projectId: entry.projectId }) } catch { request = false }
+    try { request = send({ question: item.question, ...item.request, intent: item.intent, projectId: entry.projectId }) } catch { request = false }
     Promise.resolve(request).then(ok => {
       if (!ok && (state.activeSessionId !== owner || state.messages.length === count)) { queue.unshift(item); state.queuePaused = true; persist(entry) }
     }).catch(() => { state.queuePaused = true; if (state.activeSessionId !== owner || state.messages.length === count) queue.unshift(item); persist(entry) }).finally(() => {
@@ -74,7 +75,15 @@ export function createAssistantInputQueue({ activeEntry, send, persist, attached
   function edit(id) {
     const entry = activeEntry.value, item = entry.state.pendingMessages.find(item => item.id === id)
     if (!item || entry.state.draft.trim() || !remove(id)) return false
-    entry.state.draft = item.question; entry.runtime.draftRevision += 1; persist(entry); return true
+    entry.state.draft = item.request?.question || item.question
+    if (item.request) {
+      entry.state.agentRefs = item.request.refs
+      entry.state.agentSkills = item.request.skills
+      entry.state.revisionModeId = item.request.revisionMode
+    }
+    entry.runtime.draftRevision += 1
+    persist(entry)
+    return true
   }
   function resume() { activeEntry.value.state.queuePaused = false; drain() }
   return { pending, enqueue, consume, afterTurn, remove, edit, resume }

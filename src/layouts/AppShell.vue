@@ -74,7 +74,7 @@ const isImmersiveShell = computed(() => Boolean(route.meta?.immersiveShell))
 const currentProjectSurface = computed(() => {
   const active = contentWorkspace.state.views.find(view => view.id === (contentWorkspace.state.mainModuleId || contentWorkspace.state.activeId))
   if (!contentWorkspace.state.hidden && (contentWorkspace.state.expanded || contentWorkspace.state.mainModuleId)) {
-    const surface = { 'settings-editor': 'settings', sources: 'sources', source: 'sources', 'comic-editor': 'comics', 'director-editor': 'canvas', 'materials-editor': 'materials', 'map-editor': 'map', 'entries-editor': 'entries', 'online-editor': 'online', 'game-editor': 'experience' }[active?.resource.type]
+    const surface = { 'settings-editor': 'settings', sources: 'sources', source: 'sources', 'materials-editor': 'materials', 'map-editor': 'map', 'entries-editor': 'entries', 'online-editor': 'online', 'game-editor': 'experience' }[active?.resource.type]
     if (surface) return surface
   }
   return route.name === 'settings-worldbook-create' && route.query.mode === 'sources' && route.query.bookId ? 'sources' : route.name === 'authoring'

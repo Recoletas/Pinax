@@ -18,7 +18,7 @@ import {
   validateAgentContextEnvelope
 } from '../../shared/agentContextContract.js'
 import { runAdvisorAgent } from '../services/advisorAgentRunner.js'
-import { buildOpenClawUserMessage } from '../services/openclawService.js'
+import { buildAdvisorUserMessage } from '../services/advisorPromptBuilder.js'
 import { capabilityPlaneAvailable, runCapabilityTaskAgent } from '../services/capabilityTaskRunner.js'
 import { getCapabilityToolSpec } from '../../shared/capabilityToolContracts.js'
 import { createModelRoundGuard } from '../../shared/modelLoopGuard.js'
@@ -183,7 +183,7 @@ async function handleAdvisorTask(req, res, defaults = {}) {
             options: sanitizedOptions,
             mode,
             roundGuard,
-            prompt: buildOpenClawUserMessage(clippedEnvelope, activeQuestion, {
+            prompt: buildAdvisorUserMessage(clippedEnvelope, activeQuestion, {
               taskType: normalizedTaskType,
               target: clippedEnvelope.target,
               options: sanitizedOptions,

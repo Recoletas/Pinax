@@ -12,7 +12,7 @@ const targetPending = computed(() => {
   return state.value.busy && running && (running.projectId !== (global.selectedBookId.value || 'pinax-workspace-assistant') || running.chapterId !== (global.chapterId.value || global.selectedBook.value?.chapters?.[0]?.id || ''))
 })
 const chapters = computed(() => global.selectedBook.value?.chapters || [])
-const labels = { writing: '进入写作', settings: '打开设定', sources: '查阅资料', comics: '打开漫画', video: '打开视频', roleplay: '进入跑团', illustration: '打开画师', map: '查看地图', online: '进入联机', models: '模型设置' }
+const labels = { writing: '进入写作', settings: '打开设定', sources: '查阅资料', video: '打开视频', roleplay: '进入跑团', illustration: '打开画师', map: '查看地图', online: '进入联机', models: '模型设置' }
 const actions = computed(() => [...new Map(global.navigationActions.value.filter(action => (!action.bookId || action.bookId === global.selectedBookId.value) && action.surface !== 'writing').map(action => [`${action.bookId || ''}:${action.surface}`, action])).values()])
 onMounted(() => assistant.markRead())
 </script>

@@ -1,4 +1,5 @@
 import { resolvePlatformBridge } from '../services/platform/platformBridge.js'
+import { workspaceBinding } from '../services/storage/workspaceBinding.js'
 import { withWritingBooksLock } from '../services/storage/writingBooksLock.js'
 import { tr } from '../i18n/index.js'
 import { computed, onBeforeUnmount, onMounted, ref, unref, watch } from 'vue'
@@ -50,6 +51,7 @@ export function useAuthoringPersistence({
     if (saveStatus.value === 'saving') return tr('保存中')
     if (saveStatus.value === 'unsaved') return tr('未保存')
     if (saveStatus.value === 'error') return tr('保存失败')
+    if (workspaceBinding().storage === 'data-kernel') return tr('已保存到项目文件')
     return resolvePlatformBridge().platform === 'desktop' ? tr('已保存到本机应用') : tr('已保存')
   })
   const saveRescueVisible = computed(() => saveStatus.value === 'error' || Boolean(valueOf(writingRecoveryDraft)))

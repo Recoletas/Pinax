@@ -14,17 +14,7 @@ function calendarLabel(date) {
   return parts.join(' ')
 }
 
-function resourceChangeLabel(change, items) {
-  if (!change) return ''
-  if (change.sourceRef === 'outcome:partial') return '部分成功'
-  if (change.sourceRef === 'outcome:failure') return '检定受挫'
-  if (change.sourceRef === 'outcome:success') return '行动成功'
-  if (change.sourceRef?.startsWith('item-use:')) {
-    const item = items[change.sourceRef.slice('item-use:'.length)]
-    return item?.label ? `使用${item.label}` : '使用消耗品'
-  }
-  return '资源调整'
-}
+const clueLabels = { unknown: '未知', hinted: '有迹可循', witnessed: '已目击', obtained: '已取得', verified: '已确认', leveraged: '已运用', public: '已公开', spent: '已用尽' }
 
 export function buildExperienceSceneView(store, demoScene = null) {
   if (demoScene) {
@@ -52,6 +42,13 @@ export function buildExperienceSceneView(store, demoScene = null) {
     lastChanges.set(entry.resource, entry)
   }
   const items = resources?.items || {}
+  const world = store.structuredWorld
+  const entities = new Map(world?.entities.map(row => [row.id, row]))
+  const events = new Map(world?.events.map(row => [row.id, row.summary]))
+  const worldClues = (world?.slots || []).filter(slot => slot.kind === 'clue-stage' && slot.value !== 'unknown')
+    .map(slot => ({ id: slot.ownerId, name: entities.get(slot.ownerId).name, stage: clueLabels[slot.value], summary: events.get(slot.lastEventId) }))
+  const worldResources = (world?.slots || []).filter(slot => !slot.id.startsWith('rules:') && !['clue-stage', 'flag'].includes(slot.kind))
+    .map(slot => ({ key: slot.id, label: entities.get(slot.ownerId).name + ' · ' + slot.id, value: slot.value, min: slot.min, max: slot.max, reason: events.get(slot.lastEventId) }))
   return {
     demo: false,
     place: scene || currentScene || name(map?.currentCity) || name(map?.currentRegion),
@@ -60,13 +57,14 @@ export function buildExperienceSceneView(store, demoScene = null) {
     cast: threadAtCurrentScene
       ? [...new Set((thread.cast || []).map(member => name(member.name)).filter(Boolean))]
       : [],
-    resources: Object.entries(resources?.values || {}).map(([key, value]) => {
+    resources: [...worldResources, ...Object.entries(resources?.values || {}).map(([key, value]) => {
       const change = lastChanges.get(key)
-      return { ...value, key, delta: change?.amount, reason: resourceChangeLabel(change, items) }
-    }),
-    holdings: Object.entries(items).filter(([, item]) => item.count > 0).map(([key, item]) => ({ key, ...item })),
+      return { ...value, key, delta: change?.amount, reason: events.get(world?.slots.find(slot => slot.id === 'rules:' + key)?.lastEventId) || '' }
+    })],
+    holdings: [...(world?.edges || []).filter(edge => !edge.validUntilTurn && edge.kind === 'held-by' && !edge.fromId.startsWith('rules:item:'))
+      .map(edge => ({ key: edge.id, label: entities.get(edge.fromId).name + ' · ' + entities.get(edge.toId).name, count: 1 })), ...Object.entries(items).filter(([, item]) => item.count > 0).map(([key, item]) => ({ key, ...item }))],
     clueCount: scenario?.availableSceneClueActions?.length || 0,
-    clues: (scenario?.discoveredClues || []).flatMap(clue => clue.name && clue.name !== clue.id ? [clue] : []),
-    latestEvent: name(scenario?.recentEvents?.at(-1)?.text)
+    clues: [...worldClues, ...(scenario?.discoveredClues || []).flatMap(clue => !worldClues.some(row => row.id === 'rules:clue:' + clue.id) && clue.name && clue.name !== clue.id ? [clue] : [])],
+    latestEvent: world?.events.at(-1)?.summary || name(scenario?.recentEvents?.at(-1)?.text)
   }
 }

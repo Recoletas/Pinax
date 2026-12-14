@@ -18,7 +18,7 @@ try {
   const { NodeFsAdapter } = await import(pathToFileURL(adapterPath).href)
   const { Kernel } = await import(pathToFileURL(path.join(runtimeRoot, 'core/dist/kernel.js')).href)
   const { VERB_BY_NAME } = await import(pathToFileURL(path.join(runtimeRoot, 'core/dist/verbs.js')).href)
-  if (!['kb_search', 'kb_read', 'worldbook_search'].includes(verb)) throw new Error('只允许知识读取操作。')
+  if (!['kb_search', 'kb_read'].includes(verb)) throw new Error('只允许知识读取操作。')
   const roots = ['knowledge', 'kit', 'assertion-presets'].map(name => path.join(runtimeRoot, name))
   if (projectDirectory) roots.push(projectDirectory)
   const permitted = file => {

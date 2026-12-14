@@ -62,7 +62,6 @@ try {
           + sse('task.completed', { taskId: body.taskId, bookId: body.bookId, status: 'completed', finalText: answerText })
         return route.fulfill({ contentType: 'text/event-stream', body: data })
       }
-      if (url.pathname.includes('/localmirror')) return route.fulfill({ json: { ok: true, projects: [] } })
       return route.fulfill({ json: { ok: true, data: [], tasks: [] } })
     })
     await page.goto(`${base}/authoring?bookId=ui-book&chapterId=ui-chapter&view=assistant`, { waitUntil: 'networkidle' })

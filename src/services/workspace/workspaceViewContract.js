@@ -4,7 +4,7 @@ export const WORKSPACE_VIEW_LIMIT = 32
 // Resource identity is independent of a view's position and display title.
 export const WORKSPACE_VIEW_TYPES = workspaceExtensions.views
 
-export const WORKSPACE_MODULE_ROUTES = Object.freeze({ 'comic-editor': 'comics', 'director-editor': 'prose-essay', 'materials-editor': 'materials', 'game-editor': 'experience', 'online-editor': 'online-experience', 'map-editor': 'settings-world-map', 'entries-editor': 'settings-worldbook-advanced' })
+export const WORKSPACE_MODULE_ROUTES = Object.freeze({ 'materials-editor': 'materials', 'game-editor': 'experience', 'online-editor': 'online-experience', 'map-editor': 'settings-world-map', 'entries-editor': 'settings-worldbook-advanced' })
 export const isWorkspaceModule = type => Object.hasOwn(WORKSPACE_MODULE_ROUTES, type)
 
 const text = value => typeof value === 'string' ? value.trim() : ''
@@ -16,12 +16,11 @@ export function normalizeWorkspaceResource(value) {
   if (!bookId && !worldbookId && value.type !== 'extensions') return null
   if ((isWorkspaceModule(value.type) || value.type === 'home') && !bookId) return null
   if (value.type === 'game-editor' && !worldbookId) return null
-  if (['chapter', 'exploration'].includes(value.type) && (!bookId || !id)) return null
-  if (['asset', 'comic', 'video'].includes(value.type) && (!bookId || !id)) return null
+  if (['chapter', 'exploration', 'asset', 'video'].includes(value.type) && (!bookId || !id)) return null
   if (['source', 'entry'].includes(value.type) && !id) return null
   const resource = { type: value.type, bookId, worldbookId, id }
   // Only navigation metadata is persisted. No content, grant or provider keys.
-  for (const key of ['contentHash', 'chunkId', 'versionId', 'pageId', 'panelId', 'assetId', 'roomSlug', 'entryId', 'placeId', 'historyNodeId', 'sessionId', 'messageId', 'settingsCategory', 'entryRequestId', 'nodeId', 'extensionId']) if (text(value[key])) resource[key] = text(value[key])
+  for (const key of ['contentHash', 'chunkId', 'versionId', 'assetId', 'roomSlug', 'entryId', 'placeId', 'historyNodeId', 'sessionId', 'messageId', 'settingsCategory', 'entryRequestId', 'nodeId', 'extensionId']) if (text(value[key])) resource[key] = text(value[key])
   if (typeof value.matchText === 'string' && value.matchText.length) resource.matchText = value.matchText
   if (typeof value.focusEntry === 'boolean') resource.focusEntry = value.focusEntry
   if (['files', 'sources', 'knowledge'].includes(value.sourcesView)) resource.sourcesView = value.sourcesView
@@ -34,7 +33,7 @@ export function normalizeWorkspaceResource(value) {
 
 export function workspaceResourceKey(resource) {
   const ref = normalizeWorkspaceResource(resource)
-  return ref ? JSON.stringify([ref.type, ref.bookId, isWorkspaceModule(ref.type) || ['chapter', 'exploration', 'asset', 'comic', 'video'].includes(ref.type) ? '' : ref.worldbookId, ref.id, ref.type === 'video' ? ref.versionId || '' : '']) : ''
+  return ref ? JSON.stringify([ref.type, ref.bookId, isWorkspaceModule(ref.type) || ['chapter', 'exploration', 'asset', 'video'].includes(ref.type) ? '' : ref.worldbookId, ref.id, ref.type === 'video' ? ref.versionId || '' : '']) : ''
 }
 
 // The main tab strip has one manuscript and one settings tab per workspace.

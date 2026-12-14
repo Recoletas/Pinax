@@ -4,9 +4,9 @@ import { getItem, STORAGE_KEYS } from "../../../composables/useStorage.js"
 import { sha256Hex } from "../../../../shared/collaboration/canonicalJson.js"
 
 export const GLOBAL_ASSISTANT_SCOPE = 'pinax-workspace-assistant'
-export const WORKSPACE_SURFACES = Object.freeze({ writing: 'authoring', illustration: 'authoring', map: 'settings-world-map', online: 'online-experience', settings: 'settings-structured', sources: 'settings-sources', comics: 'comics', video: 'prose-essay', roleplay: 'experience' })
+export const WORKSPACE_SURFACES = Object.freeze({ writing: 'authoring', illustration: 'authoring', map: 'settings-world-map', online: 'online-experience', settings: 'settings-structured', sources: 'settings-sources', roleplay: 'experience' })
 
-export const INDEPENDENT_WORKSPACE_SURFACES = new Set(['settings', 'sources', 'comics', 'video', 'roleplay', 'map', 'online'])
+export const INDEPENDENT_WORKSPACE_SURFACES = new Set(['settings', 'sources', 'roleplay', 'map', 'online'])
 
 export function createGlobalWorkspaceActions({ selectProject, selectedBookId } = {}) {
   return async (input, { taskId, callId, signal } = {}) => {

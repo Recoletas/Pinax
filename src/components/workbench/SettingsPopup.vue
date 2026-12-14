@@ -40,19 +40,19 @@
           <label>{{ tr('界面缩放') }}<select :aria-label="tr('界面缩放')" :value="theme.uiZoom" @change="theme.setUiZoom($event.target.value)"><option v-for="zoom in VALID_UI_ZOOMS" :key="zoom" :value="zoom">{{ Math.round(zoom * 100) }}%</option></select></label>
         </section>
         <section v-if="activeSection === 'memory'" id="settings-panel-memory" class="settings-section" role="tabpanel" :aria-label="tr(&quot;记忆与历史&quot;)">
+          <details v-if="nativeProject && !worldModelBookId" class="author-preferences" @toggle="openPreferences">
+            <summary>{{ tr('跨书写作偏好') }}</summary>
+            <textarea v-model="preferenceDraft" rows="4" :aria-label="tr('跨书写作偏好')" :disabled="!preferenceBase"
+              :placeholder="tr('每行一条，适用于这台电脑上的所有作品')" @input="preferenceNotice = ''" />
+            <div>
+              <span role="status">{{ preferenceNotice }}</span>
+              <button type="button" class="settings-btn" @click="loadPreferences">{{ tr('重新读取') }}</button>
+              <button type="button" class="settings-btn settings-btn--primary" :disabled="!preferencesChanged" @click="savePreferences">{{ tr('保存') }}</button>
+            </div>
+          </details>
           <MemoryHistoryWorkspace :key="worldModelBookId" :world-model-book-id="worldModelBookId" />
         </section>
         <section v-if="activeSection === 'models'" id="settings-panel-models" class="settings-section" role="tabpanel" :aria-label="tr('模型')"><ModelSettings /></section>
-        <section
-          v-show="activeSection === 'localproject'"
-          id="settings-panel-localproject"
-          class="settings-section"
-          role="tabpanel"
-          :aria-label="tr(&quot;本地项目&quot;)"
-        >
-          <LocalProjectPanel v-if="localFilesAvailable && activeSection === 'localproject'" />
-        </section>
-
         <section
           v-show="activeSection === 'experience'"
           id="settings-panel-experience"
@@ -98,6 +98,20 @@
           :aria-label="tr(&quot;备份与恢复&quot;)"
         >
           <h2>{{ tr('备份与恢复') }}</h2>
+          <template v-if="nativeProject">
+            <LocalProjectPanel />
+            <p class="storage-lead">{{ tr('保存本书的原稿、设定、资料、素材、历史版本和助手会话。') }}</p>
+            <div class="storage-actions storage-actions--lead">
+              <button type="button" class="settings-btn settings-btn--primary" data-test="kernel-project-backup"
+                :disabled="workspaceBusy" @click="backupProject">
+                {{ workspaceBusy ? tr('正在备份…') : tr('备份到文件夹') }}
+              </button>
+              <button type="button" class="settings-btn" data-test="kernel-project-integrity"
+                :disabled="workspaceBusy" @click="checkProject">{{ tr('检查项目') }}</button>
+            </div>
+            <p class="storage-boundary-note">{{ tr('恢复时，在书架点「打开项目」，选择备份文件夹。原项目会保留。') }}</p>
+          </template>
+          <template v-else>
           <p class="storage-lead">{{ tr('备份用于保留副本或迁移设备，导出本身不会释放空间。') }}</p>
           <div class="storage-actions storage-actions--lead">
             <button
@@ -173,13 +187,14 @@
             </div>
           </div>
           <p class="storage-boundary-note">{{ tr('完整工作区（ZIP）包含书稿、设定、来源归档、已落盘媒体与记忆历史；轻量备份（JSON）不含已归档的记忆历史。 模型密钥始终不进入任何备份；外部链接引用、尚未落盘的媒体与浏览器缓存不保证包含。 恢复会覆盖所选备份中的对应数据，确认前会先显示预览。备份文件请妥善保存。') }}</p>
+          </template>
           <p v-if="backupFeedback" class="backup-feedback" role="status" data-test="backup-feedback">
             {{ backupFeedback }}
             <router-link v-if="restoredTarget" :to="{ name: 'authoring', query: { bookId: restoredTarget.bookId } }">{{ tr('继续《{bookTitle}》', { bookTitle: restoredTarget.bookTitle }) }}</router-link>
             <router-link v-else-if="restoreSucceeded" to="/">{{ tr('打开作品列表') }}</router-link>
           </p>
 
-          <div class="beta-support">
+          <div v-if="!nativeProject" class="beta-support">
             <div>
               <strong>{{ tr('使用中遇到问题？') }}</strong>
               <span>{{ tr('诊断文件只含浏览器环境、存储用量和书稿数量，不含正文、标题、ID、模型密钥或生成内容。') }}</span>
@@ -201,7 +216,7 @@ import { backupMessage } from '../../i18n/backupMessages.js'
 import { uiLocale, assistantLanguage, setLanguagePreferences } from '../../i18n/index.js'
 const languageSaveError = ref(false)
 function changeLanguage(locale, assistant = assistantLanguage.value) { languageSaveError.value = !setLanguagePreferences(locale, assistant) }
-import { onMounted, computed, ref, nextTick, defineAsyncComponent, watch } from 'vue'
+import { computed, ref, nextTick, defineAsyncComponent, watch } from 'vue'
 const MemoryHistoryWorkspace = defineAsyncComponent(() => import('../authoring/MemoryHistoryWorkspace.vue'))
 import ModelSettings from '../settings/ModelSettings.vue'
 import LocalProjectPanel from './LocalProjectPanel.vue'
@@ -221,6 +236,9 @@ import { useExperienceNarrativeExpansion } from '../../composables/useExperience
 import { useExperienceReadingPreferences } from '../../composables/useExperienceReadingPreferences'
 import { exportBetaDiagnosticReport } from '../../utils/betaDiagnosticExport.js'
 import { useRouter } from 'vue-router'
+import { workspaceBinding } from '../../services/storage/workspaceBinding.js'
+import { kernelRequest } from '../../services/writing/kernelWritingBook.js'
+import { createDesktopProjectRepository } from '../../services/storage/desktopProjectRepository.js'
 
 const { close, activeSection, isOpen, worldModelBookId } = useSettingsPopup()
 const router = useRouter()
@@ -241,7 +259,61 @@ const backupBusy = ref(false)
 const backupRiskAccepted = ref(false)
 const restoredTarget = ref(null)
 const restoreSucceeded = ref(false)
+const nativeProject = workspaceBinding().storage === 'data-kernel' ? createDesktopProjectRepository(globalThis.pinaxDesktop) : null
+const preferenceBase = ref(null)
+const preferenceDraft = ref('')
+const preferenceNotice = ref('')
+const preferencesChanged = computed(() => preferenceBase.value && preferenceDraft.value !== (preferenceBase.value.text || ''))
+function openPreferences(event) {
+  if (event.target.open && !preferencesChanged.value) loadPreferences()
+}
+function loadPreferences() {
+  try {
+    preferenceBase.value = kernelRequest('author.readPreferences', { format: 'editor' })
+    preferenceDraft.value = preferenceBase.value.text || ''
+    preferenceNotice.value = ''
+  } catch (error) { preferenceNotice.value = error.message }
+}
+function savePreferences() {
+  if (!preferencesChanged.value) return
+  try {
+    const text = preferenceDraft.value
+    const { contentHash } = kernelRequest('author.savePreferences', { format: 'editor', text, expectedHash: preferenceBase.value.contentHash })
+    preferenceBase.value = { text, contentHash }
+    preferenceNotice.value = tr('已保存')
+    window.dispatchEvent(new Event('assistant-preferences-updated'))
+  } catch (error) {
+    preferenceNotice.value = error.code === 'CONFLICT' ? tr('偏好已在其他窗口更新。请保留输入后重新读取。') : error.message
+  }
+}
 const workspaceBusy = ref(false)
+async function performProjectTask(action) {
+  if (workspaceBusy.value || !nativeProject) return
+  workspaceBusy.value = true
+  backupFeedback.value = ''
+  try { backupFeedback.value = await action() }
+  catch (error) { backupFeedback.value = error.message }
+  finally { workspaceBusy.value = false }
+}
+function backupProject() {
+  return performProjectTask(async () => {
+    const destinationDirectory = await nativeProject.chooseDirectory()
+    if (!destinationDirectory) return ''
+    const { path } = await nativeProject.createBackup({ destinationDirectory })
+    return tr('备份已校验并保存到 {path}', { path })
+  })
+}
+function checkProject() {
+  return performProjectTask(async () => {
+    const health = await nativeProject.checkIntegrity()
+    const paths = [...new Set([...health.parseErrors, ...health.missingItemFiles].map(row => row.relativePath))]
+    if (health.sqlite.integrityCheck !== 'ok' || health.sqlite.foreignKeyViolation) return tr('运行库校验未通过。')
+    if (health.recoverableTransactions.length) return tr('有 {count} 笔写入待恢复。', { count: health.recoverableTransactions.length })
+    if (paths.length) return tr('请检查以下文件：{files}', { files: paths.join('、') })
+    if (health.danglingRelations.length) return tr('有 {count} 条关系指向不存在的设定。', { count: health.danglingRelations.length })
+    return tr('项目文件与运行库检查通过。')
+  })
+}
 const workspaceBundle = ref(null)   // 待确认恢复的完整工作区预览 { file, inspection }
 
 // 备份里的书数只在能真实解析时展示;解析不了就说"本地创作数据",不把键数换名成书数。
@@ -273,21 +345,14 @@ function readBackupBooksSafe() {
   try { return readBackupBooks() } catch { return null }
 }
 
-const localFilesAvailable = ref(false)
-onMounted(async () => {
-  try { const response = await fetch('/api/localmirror/capabilities'); const payload = await response.json(); localFilesAvailable.value = response.ok && payload.localFiles === true } catch { localFilesAvailable.value = false }
-})
-const allTabs = [
+const tabs = [
   { key: 'writing', label: '写作' },
   { key: 'appearance', label: '外观' },
   { key: 'models', label: '模型' },
   { key: 'experience', label: '体验' },
   { key: 'memory', label: '记忆与历史' },
-  { key: 'storage', label: '备份与恢复' },
-  { key: 'localproject', label: '本地项目' }
+  { key: 'storage', label: '备份与恢复' }
 ]
-
-const tabs = computed(() => allTabs.filter(tab => tab.key !== 'localproject' || localFilesAvailable.value))
 
 function formatBytes(bytes) {
   if (bytes < 1024) return `${bytes} B`
@@ -512,16 +577,16 @@ function onModalKeydown(event) {
 
 function onTablistKeydown(event) {
   if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
-  const index = tabs.value.findIndex((tab) => tab.key === activeSection.value)
+  const index = tabs.findIndex((tab) => tab.key === activeSection.value)
   let next = index
-  if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (index + 1) % tabs.value.length
-  if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (index - 1 + tabs.value.length) % tabs.value.length
+  if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (index + 1) % tabs.length
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (index - 1 + tabs.length) % tabs.length
   if (event.key === 'Home') next = 0
-  if (event.key === 'End') next = tabs.value.length - 1
+  if (event.key === 'End') next = tabs.length - 1
   if (next === index) return
   event.preventDefault()
-  activeSection.value = tabs.value[next].key
-  nextTick(() => document.getElementById(`settings-tab-${tabs.value[next].key}`)?.focus())
+  activeSection.value = tabs[next].key
+  nextTick(() => document.getElementById(`settings-tab-${tabs[next].key}`)?.focus())
 }
 </script>
 
@@ -672,7 +737,8 @@ function onTablistKeydown(event) {
 .storage-actions--lead { justify-content: flex-start; padding-top: 0; }
 
 
-.backup-feedback { display: grid; gap: 4px; justify-items: start; }
+.backup-feedback {
+  overflow-wrap: anywhere; display: grid; gap: 4px; justify-items: start; }
 .backup-feedback a { color: var(--accent); font-weight: 650; }
 
 .storage-boundary-note {
@@ -762,11 +828,23 @@ function onTablistKeydown(event) {
 }
 
 .backup-feedback {
+  overflow-wrap: anywhere;
   margin: 0;
   color: var(--text-secondary);
   font-size: 12px;
 }
 
+.author-preferences { padding-block: 4px 16px; margin-bottom: 18px; border-bottom: 1px solid var(--border); }
+.author-preferences summary { cursor: pointer; font-weight: 500; color: var(--text-primary); }
+.author-preferences textarea {
+  box-sizing: border-box; width: 100%; resize: vertical; margin-block: 12px 6px; padding: 10px 12px;
+  border-radius: var(--radius-control); border: 1px solid var(--border); background: var(--bg-primary);
+  color: var(--text-primary); font: 14px/1.7 var(--font-sans);
+}
+.author-preferences > div { display: flex; align-items: center; gap: 8px; }
+.author-preferences span { margin-right: auto; font-size: 13px; color: var(--text-secondary); }
+.author-preferences button { flex-shrink: 0; }
+.author-preferences button:disabled { opacity: .55; cursor: default; }
 .settings-btn {
   padding: 8px 14px;
   min-height: 36px;

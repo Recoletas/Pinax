@@ -20,7 +20,7 @@ function timeLabel(entry) {
     <header><h2>{{ tr('最近打开') }}</h2></header>
     <ul><li v-for="(entry, index) in recentEntries" :key="entry.bookId">
       <button type="button" :data-test="index === 0 ? 'welcome-continue-book' : undefined" :disabled="!entry.available || openingKey === entry.key" @click="$emit('open', entry)">
-        <span class="library-recent__name"><strong :title="entry.bookTitle">{{ entry.bookTitle || tr('未命名书稿') }}</strong></span>
+        <span class="library-recent__name"><strong :title="entry.directory || entry.bookTitle">{{ entry.bookTitle || tr('未命名书稿') }}</strong></span>
         <time :datetime="new Date(entry.lastUsedAt).toISOString()">{{ timeLabel(entry) }}</time>
       </button>
     </li></ul>

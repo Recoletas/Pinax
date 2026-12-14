@@ -9,11 +9,11 @@
         :value="currentBookId"
         :disabled="disabled || switchingBook"
         :aria-label="tr('切换作品')"
-        :title="projectLabel || tr('切换作品')"
+        :title="selectedBook?.title || projectLabel || tr('切换作品')"
         @focus="refreshBooks"
         @change="switchBook"
       >
-        <option v-if="!books.some(book => String(book.id) === currentBookId)" :value="currentBookId" disabled>{{ projectLabel || tr('当前作品') }}</option>
+        <option v-if="!selectedBook" :value="currentBookId" disabled>{{ projectLabel || tr('当前作品') }}</option>
         <option v-for="book in books" :key="book.id" :value="String(book.id)">{{ book.title || tr('未命名书稿') }}</option>
       </select>
       <select
@@ -44,9 +44,9 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { loadWritingBooks } from '../../services/writing/writingBooksRepository.js'
+import { loadWritingBooksSnapshot, subscribeWritingBooks } from '../../services/writing/writingBooksRepository.js'
 import { tr } from '../../i18n/index.js'
 
 const props = defineProps({
@@ -69,10 +69,12 @@ const emit = defineEmits(['update:modelValue', 'change'])
 
 const route = useRoute()
 const router = useRouter()
-const books = ref(loadWritingBooks())
+const books = shallowRef(loadWritingBooksSnapshot())
+onBeforeUnmount(subscribeWritingBooks(({ books: next }) => { books.value = next }))
 const switchingBook = ref(false)
 const currentBookId = computed(() => String(route.query.bookId || ''))
-function refreshBooks() { books.value = loadWritingBooks() }
+const selectedBook = computed(() => books.value.find(book => String(book.id) === currentBookId.value))
+function refreshBooks() { books.value = loadWritingBooksSnapshot() }
 async function switchBook(event) {
   const requested = String(event.target.value)
   refreshBooks()

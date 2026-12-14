@@ -8,11 +8,9 @@ export const WORKSPACE_TAB_SCHEMA_VERSION = 1
 export const PROJECT_SURFACE_ROUTE_NAMES = Object.freeze({
   authoring: 'authoring',
   materials: 'materials',
-  canvas: 'prose-essay',
   settings: 'settings-structured',
   sources: 'settings-sources',
   map: 'settings-world-map',
-  comics: 'comics',
   roleplay: 'experience',
   online: 'online-experience',
   // 项目高级条目（联动闭环 L2）：带 bookId 是项目 surface；不带时回落全局模式。
@@ -37,11 +35,9 @@ export const GLOBAL_SURFACE_ROUTE_NAMES = Object.freeze({
 export const SURFACE_LABELS = Object.freeze({
   authoring: '写作',
   materials: '素材',
-  canvas: '视频与编导',
   settings: '设定',
   sources: '资料',
   map: '地图',
-  comics: '漫画',
   experience: '体验',
   roleplay: '跑团',
   online: '联机',
@@ -279,7 +275,5 @@ export function extractRestoreStateFromRoute(route) {
   const restoreState = {}
   if (typeof query.chapterId === 'string' && query.chapterId) restoreState.chapterId = query.chapterId
   if (typeof query.focus === 'string' && query.focus) restoreState.objectId = query.focus
-  if (typeof query.pageId === 'string' && query.pageId) restoreState.pageId = query.pageId
-  if (typeof query.panelId === 'string' && query.panelId) restoreState.panelId = query.panelId
   return restoreState
 }

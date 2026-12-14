@@ -1,3 +1,4 @@
+import { workspaceLayoutStorage } from '../services/workspace/workspaceLayoutStorage.js'
 import { computed, onScopeDispose, provide, reactive, shallowReactive, shallowRef, unref, watch } from 'vue'
 import { WORKSPACE_MODULE_ROUTES, WORKSPACE_VIEW_LIMIT, isWorkspaceModule, mainTabKind, normalizeWorkspaceLayout, normalizeWorkspaceResource, workspaceResourceKey } from '../services/workspace/workspaceViewContract.js'
 import { COMPOSABLE_WORKSPACE_CONTEXT } from './useComposableWorkspace.js'
@@ -43,13 +44,13 @@ export function provideComposableWorkspace(route, { openAssistant, openChapter, 
   }
   const scopeKey = computed(() => JSON.stringify([scope.value.bookId, scope.value.bookId ? '' : scope.value.worldbookId]))
   const activeView = computed(() => state.views.find(view => view.id === state.activeId) || null)
-  const moduleNavigation = computed(() => Boolean(route.query.bookId && (route.name !== 'experience' || scope.value.bookId === route.query.bookId) && ['authoring', 'settings-structured', 'settings-sources', 'settings-worldbook-advanced', 'settings-world-map', 'comics', 'prose-essay', 'materials', 'experience', 'online-experience'].includes(route.name)))
+  const moduleNavigation = computed(() => Boolean(route.query.bookId && (route.name !== 'experience' || scope.value.bookId === route.query.bookId) && ['authoring', 'settings-structured', 'settings-sources', 'settings-worldbook-advanced', 'settings-world-map', 'materials', 'experience', 'online-experience'].includes(route.name)))
   const hostedRoute = computed(() => state.views.find(view => view.resource.bookId === route.query.bookId && WORKSPACE_MODULE_ROUTES[view.resource.type] === route.name))
   let revision = 0
   let disposed = false
   let returnFocus = null
   let chapterNavigator = null
-  const primaryTitle = computed(() => route.name === 'authoring' ? primaryChapter.value?.title || '正文' : ({ experience: '跑团', 'online-experience': '联机', comics: '漫画', 'prose-essay': '视频', materials: '素材与插画', 'settings-structured': '设定', 'settings-sources': '资料', 'settings-world-map': '地图', 'settings-worldbook-advanced': '条目' })[route.name] || '原页面')
+  const primaryTitle = computed(() => route.name === 'authoring' ? primaryChapter.value?.title || '正文' : ({ experience: '跑团', 'online-experience': '联机', materials: '素材与插画', 'settings-structured': '设定', 'settings-sources': '资料', 'settings-world-map': '地图', 'settings-worldbook-advanced': '条目' })[route.name] || '原页面')
   watch(() => route.name, name => {
     if (name !== 'authoring') {
       primaryChapter.value = null
@@ -58,7 +59,7 @@ export function provideComposableWorkspace(route, { openAssistant, openChapter, 
   })
   const storageKey = () => `pinax-workspace-views:v1:${scopeKey.value}`
   function persist() {
-    try { localStorage.setItem(storageKey(), JSON.stringify({ version: 1, views: state.views, activeId: state.activeId,
+    try { workspaceLayoutStorage().setItem(storageKey(), JSON.stringify({ version: 1, views: state.views, activeId: state.activeId,
       mainModuleId: state.mainModuleId, sideActiveId: state.sideActiveId, expanded: state.expanded, hidden: state.hidden, width: state.width })) } catch { state.notice = '布局未能保存；内容不受影响。' }
   }
   function accepts(resource) {
@@ -82,7 +83,7 @@ export function provideComposableWorkspace(route, { openAssistant, openChapter, 
     if (!existing && state.views.length >= WORKSPACE_VIEW_LIMIT) { state.notice = '请先关闭一份已打开的内容，再打开新的内容。'; return false }
     if (!state.views.length && typeof document !== 'undefined') returnFocus = document.activeElement
     revision += 1
-    if (existing) { existing.resource = isWorkspaceModule(resource.type) ? { ...existing.resource, ...resource, ...Object.fromEntries(['pageId', 'panelId', 'assetId', 'workspace', 'roomSlug', 'entryId', 'placeId', 'historyNodeId', 'sessionId', 'messageId'].filter(key => !Object.hasOwn(raw, key) && existing.resource[key]).map(key => [key, existing.resource[key]])) } : resource; existing.pinned ||= pinned }
+    if (existing) { existing.resource = isWorkspaceModule(resource.type) ? { ...existing.resource, ...resource, ...Object.fromEntries(['assetId', 'workspace', 'roomSlug', 'entryId', 'placeId', 'historyNodeId', 'sessionId', 'messageId'].filter(key => !Object.hasOwn(raw, key) && existing.resource[key]).map(key => [key, existing.resource[key]])) } : resource; existing.pinned ||= pinned }
     else state.views.push({ id, resource, pinned, group: 'side' })
     if (focus) {
       state.activeId = id
@@ -258,6 +259,7 @@ export function provideComposableWorkspace(route, { openAssistant, openChapter, 
   }
   async function selectMain(id, requested = null) {
     let view = state.views.find(view => view.id === id)
+    let chapterNotice = ''
     const target = requested || view?.resource
     if (!target || state.composingViewId || state.primaryComposing) return false
     const previous = previousMainTab(target)
@@ -276,12 +278,16 @@ export function provideComposableWorkspace(route, { openAssistant, openChapter, 
     if (['chapter', 'exploration'].includes(target.type)) {
       try {
         const navigate = route.name === 'authoring' && chapterNavigator ? chapterNavigator : openChapter
-        if (!navigate || await navigate(target) === false) { state.notice = '未能切换章节，请先处理保存问题或未确认的草稿。'; return false }
-        if (navigate === openChapter && target.nodeId && target.matchText) {
+        let result = navigate ? await navigate(target) : false
+        if (result === false) { state.notice = '未能切换章节，请先处理保存问题或未确认的草稿。'; return false }
+        if (navigate === openChapter && target.matchText && (target.nodeId || target.contentHash)) {
           if (disposed || !accepts(target) || route.name !== 'authoring' || String(route.query.chapterId) !== target.id || ticket !== revision) return false
-          if (!chapterNavigator || await chapterNavigator(target) === false) return false
+          if (!chapterNavigator) return false
+          result = await chapterNavigator(target)
+          if (result === false) return false
         }
-      } catch { state.notice = '未能打开章节，当前内容仍保留。'; return false }
+        chapterNotice = result?.notice || ''
+      } catch (error) { state.notice = error.message || '未能打开章节，当前内容仍保留。'; return false }
       if (ticket !== revision) return false
     }
     if (disposed || !accepts(target) || state.primaryComposing || state.composingViewId) return false
@@ -294,9 +300,14 @@ export function provideComposableWorkspace(route, { openAssistant, openChapter, 
         && view.resource.worldbookId === target.worldbookId && !target.entryId && !target.settingsView && !target.settingsCategory
       view.resource = resumeSettings ? { ...view.resource, ...target } : target
     }
+    // A passage is a one-time jump. Do not store quoted prose in the tab
+    // layout or replay it the next time the author switches back to this tab.
+    if (target.type === 'chapter' && target.matchText) {
+      view.resource = normalizeWorkspaceResource({ type: target.type, id: target.id, bookId: target.bookId })
+    }
     placeMainView(view)
     state.mainModuleId = id; state.activeId = id
-    revision += 1; state.hidden = false; state.expanded = false; state.notice = ''; persist(); return true
+    revision += 1; state.hidden = false; state.expanded = false; state.notice = chapterNotice; persist(); return true
   }
   function move(expanded, id = state.activeId) {
     if (state.composingViewId || state.primaryComposing) { state.notice = '请先完成当前输入，再移动内容。'; return false }
@@ -361,7 +372,7 @@ export function provideComposableWorkspace(route, { openAssistant, openChapter, 
     revision += 1; primaryChapter.value = null; primaryReturnResource.value = null; for (const view of state.views) guards.delete(view.id); returnFocus = null
     state.primaryComposing = false; state.composingViewId = ''; state.directoryOpen = false
     let saved = null
-    try { saved = normalizeWorkspaceLayout(JSON.parse(localStorage.getItem(storageKey())), scope.value) } catch { /* Missing or damaged layout is safe to ignore. */ }
+    try { saved = normalizeWorkspaceLayout(JSON.parse(workspaceLayoutStorage().getItem(storageKey())), scope.value) } catch { /* Missing or damaged layout is safe to ignore. */ }
     if (saved && (route.name === 'experience' || saved.views.some(view => view.resource.type === 'game-editor'))) {
       saved.views = saved.views.filter(view => view.resource.type !== 'online-editor')
       if (!saved.views.some(view => view.id === saved.mainModuleId)) saved.mainModuleId = ''

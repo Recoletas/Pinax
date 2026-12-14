@@ -80,6 +80,7 @@ describe('authoring project worldbook binding', () => {
     const { createAuthoringRunSessionAdapter } = await import('../services/agents/authoring/authoringRunSessionAdapter.js')
     const { buildProjectWritingContext } = await import('../services/writing/projectWritingContext.js')
     const { foreshadowLedgerEntryDraft } = await import('../services/worldbook/settlementService.js')
+    const { readForeshadowProposals } = await import('../services/worldbook/foreshadowProposals.js')
     const { collectAuthoringRunDependencyRevisions } = await import('../services/agents/context/authoringRunContextDependencies.js')
     const { reconcileManifestDependencies } = await import('../services/agents/context/contextManifestLifecycle.js')
     const { readAuthoringWorldbookFoundationCandidates, worldbookFoundationRevision } = await import('../services/agents/context/authoringRunContextReaders.js')
@@ -165,6 +166,32 @@ describe('authoring project worldbook binding', () => {
     expect(cluePrompt).toContain('密信为何消失')
     expect(cluePrompt).not.toMatch(/已经偿还的债务|不应提前揭晓的暗号/)
     expect(buildProjectWritingContext({ book, worldbook: { ...worldbook, id: 'foreign' }, chapterId: invocationTarget.chapterId }).foreshadow).toBe('')
+    const [ledger] = worldbook.entries
+    const shortCluesWorldbook = {
+      ...worldbook,
+      entries: [
+        { id: 'old-tower', name: '雾钟楼', type: 'location' },
+        { ...ledger, content: ledger.content + '\n| tower | 雾钟楼地窖为何被封 | 第一章 | | open |\n| key | 钥匙究竟藏在哪里 | 第一章 | | open |' }
+      ]
+    }
+    const recalled = buildProjectWritingContext({
+      book, worldbook: shortCluesWorldbook, chapterId: 'chapter-next', nearby: '她摸到一把钥匙，朝雾钟楼走去。'
+    }).foreshadow
+    expect(recalled).toContain('雾钟楼地窖为何被封')
+    expect(recalled).toContain('钥匙究竟藏在哪里')
+    expect(buildProjectWritingContext({
+      book, worldbook: shortCluesWorldbook, chapterId: 'chapter-next', nearby: '潮声拍打海岸。'
+    }).foreshadow).not.toMatch(/雾钟楼地窖为何被封|钥匙究竟藏在哪里/)
+    const source = { chapter: '第二章', source: '她把钥匙放在钟下。她把钥匙放在钟下。', ledger: shortCluesWorldbook.entries[1].content }
+    const proposed = { action: 'resolve', foreshadowId: 'key', content: '', dueBy: '', quote: '她把钥匙放在钟下。' }
+    expect(() => readForeshadowProposals(JSON.stringify({ proposals: [proposed] }), source))
+      .toThrow(expect.objectContaining({ code: 'ERR_FORESHADOW_EVIDENCE_REQUIRED' }))
+    expect(readForeshadowProposals(JSON.stringify({ proposals: [{ ...proposed, offset: 0 }] }), source))
+      .toMatchObject([{ action: 'resolve', before: { status: 'open' }, after: { status: 'paid' }, quote: proposed.quote }])
+    book.chapters.unshift({ id: 'prelude', title: '序', content: '前章新增线索' })
+    expect(reconcileManifestDependencies(manifest, await adapter.collectLiveDependencies(prepared.session)))
+      .toContainEqual(expect.objectContaining({ dependency: 'author-note:previous-chapter:' + book.id }))
+    book.chapters.shift()
     const previousFocus = book.currentFocus
     book.currentFocus = '新的方向。'
     expect(reconcileManifestDependencies(manifest, await adapter.collectLiveDependencies(prepared.session)))
@@ -406,6 +433,8 @@ const source = [{
 // —— 工作台标签计划 Task 1：书籍 repository 是 writing_books 的唯一读写边界 ——
 import {
   loadWritingBooks,
+  loadWritingBookDetails,
+  updateWritingBookDetails,
   saveWritingBooks,
   saveWritingBooksDurable,
   findWritingBook,
@@ -477,7 +506,11 @@ localStorage.clear()
 localStorage.clear()
     // 仓储级读改写：rename/delete 不依赖页面内存数组。
     saveWritingBooks([{ id: 'b1', title: '书一' }, { id: 'b2', title: '书二' }])
+    const form = await loadWritingBookDetails('b1')
     expect(renameWritingBook('b1', ' 书一改 ')).toMatchObject({ ok: true, book: { title: '书一改' } })
+    expect(await updateWritingBookDetails(form, { title: '过期书名' })).toMatchObject({ ok: false })
+    expect(await updateWritingBookDetails(form, { currentFocus: '写开头' })).toMatchObject({ ok: true })
+    expect(await loadWritingBookDetails('b1')).toMatchObject({ title: '书一改', currentFocus: '写开头' })
     expect(renameWritingBook('b-missing', 'x')).toMatchObject({ ok: false, reason: 'not-found' })
     expect(renameWritingBook('b2', '   ')).toMatchObject({ ok: false, reason: 'empty-title' })
     expect(findWritingBook(loadWritingBooks(), 'b1').title).toBe('书一改')
@@ -1413,6 +1446,14 @@ describe('authoring document repository (text workbench v3 Phase 1)', () => {
         skipCompaction: true, createdAt: 1, updatedAt: 2
       })
     ]))
+
+    const { readChapterWritingDirection } = await import('../services/agents/context/projectWritingContextReaders.js')
+    const { readAuthorPreferences } = await import('../services/writing/assistantPersonalization.js')
+    expect(readAuthorPreferences().map(row => row.id)).toEqual(['memory-author'])
+    expect(readChapterWritingDirection('book-w', worldbookSnapshot, 'ch-1', '这扇门。', 0, '这里顺一下'))
+      .toContain('偏好克制的叙述。')
+    expect(readChapterWritingDirection('book-w', worldbookSnapshot, 'ch-1', '这扇门。', 0, '只查人物设定'))
+      .not.toContain('偏好克制的叙述。')
 
     const runRepositories = await import('../services/agents/authoring/authoringRunRepositories.js')
     expect(runRepositories.readBoundAuthoringWorldbook('book-w', 'wb-bound')).toMatchObject({

@@ -366,7 +366,7 @@ export function useWritingAgent(options = {}) {
     }
     // settings.apiKey 是浏览器侧用户密钥；serverKey 表示模型由部署侧内核持有。
     // 两者都没有时，行内联想注定失败，不应发出请求。
-    const settings = await getResolvedApiSettings().catch(() => null)
+    const settings = await getResolvedApiSettings('inline').catch(() => null)
     if (!settings) return false
     return Boolean(settings.serverKey || settings.apiKey)
   }
@@ -513,18 +513,19 @@ export function useWritingAgent(options = {}) {
     ) {
       lastReceipt.value = null
     }
-    const fingerprint = createWritingRequestFingerprint(input, input.cursorPos)
-    if (requesting.value && activeFingerprint === fingerprint) return
-    if (suggestion.value || requesting.value) cancel('superseded')
     if (!shouldTriggerWritingAgent({
       ...input,
       enabled: enabled.value,
       composing: composing.value || input.composing,
       coolingDown: hasActiveCooldown()
     })) {
-      clearPendingTimer()
-      if (SUPPRESSED_INPUT_TYPES.has(input.inputType) || input.composing) cancel('suppressed')
+      if (timer || requesting.value || suggestion.value) cancel('suppressed')
       return
+    }
+    const fingerprint = createWritingRequestFingerprint(input, input.cursorPos)
+    if (requesting.value || suggestion.value) {
+      if (activeFingerprint === fingerprint) return
+      cancel('superseded')
     }
     if (timer && pendingFingerprint === fingerprint
       && !(pendingInputType === 'cursor' && input.inputType !== 'cursor')) return

@@ -32,8 +32,12 @@ import {
 } from '../services/writing/writingRecovery.js'
 import { normalizeWritingAnnotations } from '../services/writing/writingAnnotations.js'
 import { buildWritingBlockHistoryEntries } from '../../shared/writingBlockHistoryContract.js'
+import { requireWorkspace } from '../services/storage/workspaceBinding.js'
+import { desktopManuscript, originalManuscriptHeading, originalManuscriptLayout } from '../services/writing/desktopManuscript.js'
+import { createWritingDocument } from '../services/writing/writingDocumentSchema.js'
 
 export function useAuthoringHistoryWorkflow(host) {
+  const native = requireWorkspace().storage === 'data-kernel'
   const editorRecovery = createEditorRecoverySession(host.bookId)
   const snapshots = ref([])
   const blockHistory = ref([])
@@ -44,6 +48,22 @@ export function useAuthoringHistoryWorkflow(host) {
   const intervalOptions = WRITING_HISTORY_INTERVAL_OPTIONS
   const recentSnapshots = computed(() => snapshots.value.slice(0, 3))
   const recentBlockHistory = computed(() => blockHistory.value.slice(0, 4))
+
+  function kernelSnapshots(action, chapterId, snapshotLabel) {
+    const result = desktopManuscript({ action, bookId: host.bookId(), chapterId, label: snapshotLabel })
+    return result.rows.flatMap(row => {
+      const file = { ...result.chapter, originalNewline: result.chapter.layout.newline, projectId: host.bookId(),
+        text: row.text.replace(/\r\n?/gu, '\n') }
+      const heading = originalManuscriptHeading(file)
+      const format = originalManuscriptLayout(file, heading)
+      const markdown = format ? file.text.slice(format.source.headingLine.length) : file.text
+      const snapshot = createWritingSnapshot({
+        chapterId, chapterTitle: result.chapter.title, markdown, document: format?.document || createWritingDocument(markdown),
+        label: row.label || '保存前版本', reason: row.label ? 'manual' : 'auto'
+      })
+      return snapshot ? [{ ...snapshot, id: row.id, createdAt: row.createdAt }] : []
+    })
+  }
 
   function updatePreference(patch = {}) {
     const result = saveWritingHistoryPreferences({ ...preferences.value, ...patch })
@@ -62,6 +82,7 @@ export function useAuthoringHistoryWorkflow(host) {
   }
 
   function recordAutomatic(payload = {}) {
+    if (native) return { ok: true, recorded: false }
     const plan = planWritingMilestoneSnapshot({
       ...payload,
       persisted: true,
@@ -76,13 +97,19 @@ export function useAuthoringHistoryWorkflow(host) {
   }
 
   function refreshSnapshots(chapterId = host.chapterId()) {
-    snapshots.value = chapterId ? listWritingSnapshots(chapterId) : []
+    try {
+      snapshots.value = chapterId
+        ? (native ? kernelSnapshots('snapshot.list', chapterId) : listWritingSnapshots(chapterId))
+        : []
+    } catch {
+      snapshots.value = []
+    }
     return snapshots.value
   }
 
   function load(chapterId = host.chapterId()) {
-    snapshots.value = chapterId ? listWritingSnapshots(chapterId) : []
-    blockHistory.value = chapterId ? listWritingBlockHistory(chapterId) : []
+    refreshSnapshots(chapterId)
+    refreshBlockHistory(chapterId)
     recoveryDraft.value = null
     for (const draft of chapterId ? listWritingRecoveryDrafts(chapterId, host.bookId?.()) : []) {
       const guard = getWritingSnapshotRestoreGuard(draft, {
@@ -117,6 +144,18 @@ export function useAuthoringHistoryWorkflow(host) {
     if (!host.persistCurrent()) {
       status.value = '当前正文保存失败，未创建快照。'
       return null
+    }
+    if (native) {
+      try {
+        const [snapshot] = kernelSnapshots('snapshot.capture', chapterId, snapshotLabel || '手动快照')
+        refreshSnapshots(chapterId)
+        label.value = ''
+        if (snapshot && !quiet) status.value = `已保存「${snapshot.label}」`
+        return snapshot || null
+      } catch (error) {
+        status.value = error.message
+        return null
+      }
     }
     const snapshot = createWritingSnapshot({
       chapterId,
@@ -173,6 +212,17 @@ export function useAuthoringHistoryWorkflow(host) {
     }
     document.revision = Math.max(Number(host.document()?.revision || 0), Number(document.revision || 0)) + 1
     document.meta = { ...(document.meta || {}), historyRestoreEpoch: `restore-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}` }
+    if (native) {
+      if (!host.persistKernelSnapshot({ chapterId: chapter.id, title: chapter.title, markdown: snapshot.markdown, document })) {
+        status.value = '恢复失败：无法写回原稿。'
+        return false
+      }
+      host.selectChapter(chapter.id)
+      if (dualShowsChapter) host.reloadDual({ sourceKind: 'chapter', sourceId: chapter.id, title: chapter.title, document, markdown: snapshot.markdown })
+      status.value = `已恢复「${snapshot.label}」`
+      host.markSaved()
+      return true
+    }
     chapter.editorDocument = document
     chapter.editorDocumentSchemaVersion = document.schemaVersion
     chapter.content = snapshot.markdown
@@ -239,7 +289,12 @@ export function useAuthoringHistoryWorkflow(host) {
 
   function remove(snapshot) {
     if (!snapshot?.id || !host.confirmDelete(snapshot)) return false
-    const result = deleteWritingSnapshot(snapshot.id)
+    let result
+    try {
+      result = native
+        ? { ok: desktopManuscript({ action: 'snapshot.delete', bookId: host.bookId(), chapterId: snapshot.chapterId, id: snapshot.id }).deleted }
+        : deleteWritingSnapshot(snapshot.id)
+    } catch { result = { ok: false } }
     if (!result.ok) {
       status.value = '删除快照失败。'
       return false
@@ -250,6 +305,10 @@ export function useAuthoringHistoryWorkflow(host) {
   }
 
   function recordProtection(payload = {}) {
+    if (native) {
+      try { return { ok: Boolean(kernelSnapshots('snapshot.capture', payload.chapterId, '操作前保护')[0]) } }
+      catch { return { ok: false } }
+    }
     const result = recordWritingProtectionSnapshot(payload)
     if (result.ok && String(payload.chapterId || '') === String(host.chapterId() || '')) refreshSnapshots(payload.chapterId)
     return result
@@ -257,7 +316,7 @@ export function useAuthoringHistoryWorkflow(host) {
 
   function recordBlockChanges(payload = {}) {
     const entries = buildWritingBlockHistoryEntries(payload)
-    if (entries.length) appendWritingBlockHistory(entries)
+    appendBlockEntries(entries)
     if (String(payload.chapterId || '') === String(host.chapterId() || '')) {
       blockHistory.value = listWritingBlockHistory(payload.chapterId)
     }
@@ -265,7 +324,10 @@ export function useAuthoringHistoryWorkflow(host) {
   }
 
   function appendBlockEntries(entries = []) {
-    if (entries.length) appendWritingBlockHistory(entries)
+    if (entries.length && !appendWritingBlockHistory(entries).ok) {
+      status.value = '片段历史未能保存。'
+      return 0
+    }
     return entries.length
   }
 
@@ -301,9 +363,11 @@ export function useAuthoringHistoryWorkflow(host) {
   }
 
   function removeChapter(chapterId) {
-    deleteWritingSnapshotsForChapter(chapterId)
     deleteWritingBlockHistoryForChapter(chapterId)
-    clearWritingRecoveryDraft(chapterId, host.bookId?.())
+    if (!native) {
+      deleteWritingSnapshotsForChapter(chapterId)
+      clearWritingRecoveryDraft(chapterId, host.bookId?.())
+    }
     if (String(chapterId || '') === String(host.chapterId() || '')) {
       snapshots.value = []
       blockHistory.value = []

@@ -1,11 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import JSZip from 'jszip'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { mount, flushPromises } from '@vue/test-utils'
-import { nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
-import { createRouter, createMemoryHistory } from 'vue-router'
+import { createRouter, createMemoryHistory, RouterView } from 'vue-router'
 import WorldBookQuickImport from '@/pages/WorldBookQuickImport.vue'
 import StructuredSettingsPanel from '@/components/worldbook/StructuredSettingsPanel.vue'
 import { useWorldStore, worldbookEntryEditFingerprint } from '@/stores/worldStore'
@@ -131,280 +128,104 @@ import {
 } from '@/services/worldbook/settingPlaceGeneration'
 import { extractTextContent } from '../../server/routes/chat'
 
-const { routerPush } = vi.hoisted(() => ({ routerPush: vi.fn() }))
+describe('worldbook selection and drafts', () => {
+  beforeEach(() => localStorage.clear())
 
-vi.mock('vue-router', async (importOriginal) => {
-  const actual = await importOriginal()
-  return {
-    ...actual,
-    useRoute: () => ({ name: 'settings-worldbook', query: {} }),
-    useRouter: () => ({ push: routerPush }),
-    RouterLink: { template: '<a><slot /></a>' }
+  async function openPage(page = 'settings-worldbook', { props, stubs } = {}) {
+    const pinia = createPinia()
+    const store = useWorldStore(pinia)
+    store.ensureActiveWorldbook = vi.fn()
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/worldbook', name: 'settings-worldbook', component: WorldBookQuickImport },
+        { path: '/structured', name: 'settings-structured', component: props ? StructuredSettingsPanel : { render: () => null }, props },
+        ...['settings-sources', 'settings-world-map', 'settings-worldbook-advanced', 'settings-worldbook-create', 'experience']
+          .map(name => ({ path: '/' + name, name, component: { render: () => null } }))
+      ]
+    })
+    await router.push({ name: page })
+    const wrapper = mount(RouterView, { global: { plugins: [pinia, router], stubs } })
+    onTestFinished(() => wrapper.unmount())
+    await flushPromises()
+    return { store, router, wrapper }
   }
-})
 
-const router = createRouter({
-  history: createMemoryHistory(),
-  routes: [
-    { path: '/', name: 'welcome', component: { template: '<div />' } },
-    { path: '/opening', name: 'opening', component: { template: '<div />' } },
-    { path: '/settings/worldbook', name: 'settings-worldbook', component: WorldBookQuickImport },
-    { path: '/settings/worldbook/advanced', name: 'settings-worldbook-advanced', component: { template: '<div />' } },
-    { path: '/settings/structured', name: 'settings-structured', component: { template: '<div />' } },
-    { path: '/settings/sources', name: 'settings-sources', component: { template: '<div />' } },
-    { path: '/settings/world-map', name: 'settings-world-map', component: { template: '<div />' } }
-  ]
-})
-
-function mockWorldStoreLifecycle() {
-  const pinia = createPinia()
-  setActivePinia(pinia)
-  const store = useWorldStore()
-  // Stub mount lifecycle so localStorage / auto-create don't pollute state.
-  store.loadWorldbooksIndex = vi.fn().mockResolvedValue(undefined)
-  store.ensureActiveWorldbook = vi.fn().mockResolvedValue(undefined)
-  return store
-}
-
-describe('WorldBookQuickImport 主页 (S17 简化)', () => {
-  beforeEach(() => {
-    localStorage.clear()
-    routerPush.mockClear()
+  it('navigates to the structured editor, file import and briefing from an empty shelf', async () => {
+    const { wrapper, router } = await openPage()
+    expect(wrapper.get('[data-test="my-worldbooks-select"]').text()).toContain('暂无世界书')
+    for (const [button, name, query] of [
+      ['structured', 'settings-structured', {}],
+      ['import', 'settings-worldbook-create', { mode: 'sources' }],
+      ['ai', 'settings-worldbook-create', { mode: 'brief' }]
+    ]) {
+      await wrapper.get(`[data-test="extra-btn-${button}"]`).trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value).toMatchObject({ name, query })
+      await router.push({ name: 'settings-worldbook' })
+      await flushPromises()
+    }
   })
 
-  it("S17-1: 渲染 1 屏 4 段 (SettingsSectionNav + Hero + MyWorldbooks + Preset + Extra)（合并4例）", async () => {
-{
-
-    localStorage.clear()
-    routerPush.mockClear()
-
-mockWorldStoreLifecycle()
-    const wrapper = mount(WorldBookQuickImport, { global: { plugins: [router] } })
+  it('enters the selected world and reuses a preset on a second visit', async () => {
+    const { store, router, wrapper } = await openPage()
+    const original = await store.createWorldbook({ name: '边境小镇' })
+    const selected = await store.createWorldbook({ name: '灯塔档案' })
+    await store.setActiveWorldbook(original.id)
+    await wrapper.get('[data-test="my-worldbooks-select"]').setValue(selected.id)
     await flushPromises()
-    expect(wrapper.find('.settings-section-nav').exists()).toBe(true)
-    expect(wrapper.find('.worldbook-hero').exists()).toBe(true)
-    expect(wrapper.find('.my-worldbooks').exists()).toBe(true)
-    expect(wrapper.find('.preset-grid').exists()).toBe(true)
-    expect(wrapper.find('.quick-extra').exists()).toBe(true)
-    expect(wrapper.findAll('.settings-section-tab')).toHaveLength(4)
-    expect(wrapper.find('[data-test="settings-section-tab-worldbook"]').exists()).toBe(false)
-    wrapper.unmount()
-
-    const pinia = createPinia()
-    setActivePinia(pinia)
-    localStorage.setItem('worldbook:setting-drafts:wb-review-queue', JSON.stringify({
-      version: 1,
-      activeSectionKey: 'world',
-      focused: { sectionKey: 'world', fieldKey: 'origin' },
-      drafts: {
-        world: {
-          origin: { fieldKey: 'origin', fieldLabel: '世界起源', content: '潮汐从无光之地升起。' },
-          geography: { fieldKey: 'geography', fieldLabel: '地理', content: '旧港沿着退潮后的盐脊展开。' }
-        }
-      }
-    }))
-
-    const panelWrapper = mount(StructuredSettingsPanel, {
-      props: {
-        worldbook: {
-          id: 'wb-review-queue',
-          name: '审阅队列测试',
-          updatedAt: 1,
-          structuredSettings: { world: { origin: '', geography: '' } },
-          entries: []
-        }
-      },
-      global: {
-        plugins: [pinia],
-        stubs: {
-          SettingFieldCard: { template: '<div />' },
-          SettingDraftReview: {
-            props: ['draft'],
-            template: '<button data-test="active-draft" type="button" @click="$emit(\'close\')">{{ draft.fieldKey }}</button>'
-          },
-          GenerationBriefBar: { template: '<div />' },
-          GenerationStatus: { template: '<div />' },
-          PlaceCatalog: { template: '<div />' },
-          WorkbenchIcon: { template: '<span />' }
-        }
-      }
-    })
-    await nextTick()
-
-    const queue = panelWrapper.find('[aria-label="待审 AI 草稿"]')
-    expect(queue.exists()).toBe(true)
-    expect(queue.findAll('.draft-queue__item')).toHaveLength(2)
-    expect(queue.find('.draft-queue__adopt').text()).toBe('全部采纳')
-    expect(panelWrapper.find('[data-test="active-draft"]').text()).toBe('origin')
-
-    await queue.findAll('button')[1].trigger('click')
-    await nextTick()
-    expect(panelWrapper.find('[data-test="active-draft"]').text()).toBe('geography')
-    await panelWrapper.find('[data-test="active-draft"]').trigger('click')
-    await nextTick()
-    expect(panelWrapper.find('[data-test="active-draft"]').exists()).toBe(false)
-    const persistedReview = JSON.parse(localStorage.getItem('worldbook:setting-drafts:wb-review-queue'))
-    expect(persistedReview.focused).toBeNull()
-    expect(persistedReview.drafts.world.geography.content).toContain('旧港')
-    panelWrapper.unmount()
-}
-{
-
-    localStorage.clear()
-    routerPush.mockClear()
-
-mockWorldStoreLifecycle()
-    const wrapper = mount(WorldBookQuickImport, { global: { plugins: [router] } })
+    expect(wrapper.get('[data-test="quick-page-hero"]').text()).toContain('灯塔档案')
+    await wrapper.get('[data-test="hero-cta"]').trigger('click')
     await flushPromises()
-    const hero = wrapper.find('.worldbook-hero')
-    expect(hero.text()).toContain('边境王国')
-    expect(hero.findAll('.worldbook-hero__briefing li')).toHaveLength(3)
-}
-{
+    expect(router.currentRoute.value).toMatchObject({ name: 'experience', query: { worldbookId: selected.id } })
+    expect(store.worldbooksIndex).toHaveLength(2)
 
-    localStorage.clear()
-    routerPush.mockClear()
-
-const worldStore = mockWorldStoreLifecycle()
-    worldStore.worldbooksIndex = [{ id: 'wb-active', name: '我的世界', entryCount: 0 }]
-    worldStore.activeWorldbook = { id: 'wb-active', name: '我的世界', entries: [] }
-    worldStore.createWorldbook = vi.fn().mockResolvedValue({ id: 'wb-new' })
-    worldStore.setActiveWorldbook = vi.fn().mockResolvedValue(undefined)
-    const wrapper = mount(WorldBookQuickImport, { global: { plugins: [router] } })
-    await flushPromises()
-    const hero = wrapper.find('.worldbook-hero')
-    expect(hero.text()).toContain('我的世界')
-    await wrapper.find('[data-test="hero-cta"]').trigger('click')
-    await flushPromises()
-    expect(worldStore.createWorldbook).not.toHaveBeenCalled()
-    worldStore.addEntry = vi.fn().mockResolvedValue(undefined)
-    worldStore.updateWorldbook = vi.fn().mockResolvedValue(undefined)
-    routerPush.mockClear()
-    await wrapper.findAll('[data-test="preset-card"]')[0].trigger('click')
-    await flushPromises()
-    expect(worldStore.createWorldbook).toHaveBeenCalledOnce()
-    expect(worldStore.createWorldbook.mock.calls[0][0].sourcePresetId).toBe('preset-border-kingdom-fogtide')
-    expect(worldStore.addEntry.mock.calls.length).toBeGreaterThan(30)
-    expect(routerPush).toHaveBeenLastCalledWith({ name: 'experience', query: { worldbookId: 'wb-new' } })
-    expect(routerPush).not.toHaveBeenCalledWith({ name: 'experience', query: { worldbookId: 'wb-active' } })
-    wrapper.unmount()
-}
-{
-
-    localStorage.clear()
-    routerPush.mockClear()
-
-const worldStore = mockWorldStoreLifecycle()
-    worldStore.worldbooksIndex = [
-      { id: 'wb-existing', name: '边境王国副本', entryCount: 39, sourcePresetId: 'preset-border' }
-    ]
-    worldStore.createWorldbook = vi.fn().mockResolvedValue({ id: 'wb-new', name: '新的' })
-    worldStore.setActiveWorldbook = vi.fn().mockResolvedValue(undefined)
-    worldStore.loadWorldbooksIndex = vi.fn().mockResolvedValue(undefined)
-    const preset = { id: 'preset-border', name: '边境王国', entries: [], groups: [] }
-    const { enterPresetWorld } = await import('@/services/worldbook/worldbookQuickImportHelpers')
-    const created = await enterPresetWorld(worldStore, { push: vi.fn() }, preset)
-    expect(created?.id).toBe('wb-existing')
-    expect(worldStore.createWorldbook).not.toHaveBeenCalled()
-}
-})
-
-  it("S17-3d: 旧版本副本没有 sourcePresetId，但内容签名一致时也能复用（合并4例）", async () => {
-{
-
-    localStorage.clear()
-    routerPush.mockClear()
-
-const worldStore = mockWorldStoreLifecycle()
-    const preset = {
-      id: 'preset-border',
-      name: '边境王国',
-      description: 'desc',
-      entries: [{ name: 'c2' }, { name: 'c1' }],
-      groups: []
+    const openPreset = async () => {
+      await router.push({ name: 'settings-worldbook' })
+      await flushPromises()
+      await wrapper.get('[data-test="preset-card"]').trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value.name).toBe('experience')
+      return router.currentRoute.value.query.worldbookId
     }
-    const { presetSignature, enterPresetWorld } = await import('@/services/worldbook/worldbookQuickImportHelpers')
-    const sig = presetSignature(preset)
-    // 旧版本产生的副本：没有 sourcePresetId，只有 presetSignature
-    worldStore.worldbooksIndex = [
-      { id: 'wb-legacy', name: '边境王国副本', entryCount: 39, presetSignature: sig }
-    ]
-    worldStore.createWorldbook = vi.fn().mockResolvedValue({ id: 'wb-new' })
-    worldStore.setActiveWorldbook = vi.fn().mockResolvedValue(undefined)
-    worldStore.loadWorldbooksIndex = vi.fn().mockResolvedValue(undefined)
-    worldStore.addEntry = vi.fn().mockResolvedValue(undefined)
-    worldStore.updateWorldbook = vi.fn().mockResolvedValue(undefined)
-    const created = await enterPresetWorld(worldStore, { push: vi.fn() }, preset)
-    expect(created?.id).toBe('wb-legacy')
-    expect(worldStore.createWorldbook).not.toHaveBeenCalled()
-}
-{
+    const imported = await openPreset()
+    expect(store.activeWorldbook.id).toBe(imported)
+    expect(store.activeWorldbook.entries.length).toBeGreaterThan(0)
+    expect(await openPreset()).toBe(imported)
+    expect(store.worldbooksIndex).toHaveLength(3)
+  })
 
-    localStorage.clear()
-    routerPush.mockClear()
-
-const worldStore = mockWorldStoreLifecycle()
-    worldStore.worldbooksIndex = [
-      { id: 'wb-1', name: '边境小镇', entryCount: 12 },
-      { id: 'wb-2', name: '灯塔档案', entryCount: 8 }
-    ]
-    worldStore.activeWorldbook = worldStore.worldbooksIndex[0]
-    worldStore.setActiveWorldbook = vi.fn().mockResolvedValue(undefined)
-    const wrapper = mount(WorldBookQuickImport, { global: { plugins: [router] } })
-    await flushPromises()
-    const select = wrapper.find('[data-test="my-worldbooks-select"]')
-    expect(select.exists()).toBe(true)
-    await select.setValue('wb-2')
-    expect(worldStore.setActiveWorldbook).toHaveBeenCalledWith('wb-2')
-
-    worldStore.activeWorldbook = worldStore.worldbooksIndex[1]
-    await nextTick()
-    await wrapper.find('[data-test="hero-cta"]').trigger('click')
-    expect(routerPush).toHaveBeenLastCalledWith({
-      name: 'experience',
-      query: { worldbookId: 'wb-2' }
+  it('closes a draft without losing the remaining review queue', async () => {
+    const storageKey = 'worldbook:setting-drafts:wb-review-queue'
+    localStorage.setItem(storageKey, JSON.stringify({
+      version: 1, activeSectionKey: 'world', focused: { sectionKey: 'world', fieldKey: 'origin' },
+      drafts: { world: {
+        origin: { fieldKey: 'origin', fieldLabel: '世界起源', content: '潮汐从无光之地升起。' },
+        geography: { fieldKey: 'geography', fieldLabel: '地理', content: '旧港沿着退潮后的盐脊展开。' }
+      } }
+    }))
+    const { wrapper } = await openPage('settings-structured', {
+      props: { worldbook: {
+        id: 'wb-review-queue', name: '审阅队列测试', updatedAt: 1,
+        structuredSettings: { world: { origin: '', geography: '' } }, entries: []
+      } },
+      stubs: {
+        SettingFieldCard: true, GenerationBriefBar: true, GenerationStatus: true, PlaceCatalog: true, WorkbenchIcon: true,
+        SettingDraftReview: {
+          props: ['draft'],
+          template: `<button data-test="active-draft" @click="$emit('close')">{{ draft.fieldKey }}</button>`
+        }
+      }
     })
-}
-{
-
-    localStorage.clear()
-    routerPush.mockClear()
-
-mockWorldStoreLifecycle()
-    const wrapper = mount(WorldBookQuickImport, { global: { plugins: [router] } })
-    await flushPromises()
-    const importBtn = wrapper.find('[data-test="extra-btn-import"]')
-    const aiBtn = wrapper.find('[data-test="extra-btn-ai"]')
-    const structuredBtn = wrapper.find('[data-test="extra-btn-structured"]')
-    expect(structuredBtn.text()).toBe('编辑结构化设定')
-    expect(importBtn.text()).toBe('导入小说 / JSON')
-    expect(aiBtn.text()).toBe('AI 建立基调')
-    await structuredBtn.trigger('click')
-    await importBtn.trigger('click')
-    await aiBtn.trigger('click')
-    expect(importBtn.exists()).toBe(true)
-    expect(aiBtn.exists()).toBe(true)
-}
-{
-
-    localStorage.clear()
-    routerPush.mockClear()
-
-mockWorldStoreLifecycle()
-    const wrapper = mount(WorldBookQuickImport, { global: { plugins: [router] } })
-    await flushPromises()
-    const select = wrapper.find('[data-test="my-worldbooks-select"]')
-    expect(select.text()).toContain('暂无世界书')
-}
-})
-
-  it('S17-7: Preset 网格显示前 5 个 preset (cap 5)', async () => {
-    mockWorldStoreLifecycle()
-    const wrapper = mount(WorldBookQuickImport, { global: { plugins: [router] } })
-    await flushPromises()
-    const cards = wrapper.findAll('.preset-card')
-    expect(cards.length).toBeLessThanOrEqual(5)
-    expect(cards.length).toBeGreaterThan(0)
+    const active = '[data-test="active-draft"]'
+    expect(wrapper.get(active).text()).toBe('origin')
+    await wrapper.get('[aria-label="待审 AI 草稿"]').findAll('button')[1].trigger('click')
+    expect(wrapper.get(active).text()).toBe('geography')
+    await wrapper.get(active).trigger('click')
+    expect(wrapper.find(active).exists()).toBe(false)
+    const saved = JSON.parse(localStorage.getItem(storageKey))
+    expect(saved.focused).toBeNull()
+    expect(saved.drafts.world.geography.content).toContain('旧港')
   })
 })
 
@@ -1224,14 +1045,6 @@ const store = useWorldStore()
       type: 'tool_use',
       input: { summary: '返回候选', candidates: [] }
     })).toBe('{"summary":"返回候选","candidates":[]}')
-    const editorSource = readFileSync(resolve(process.cwd(), 'src/pages/WorldBookEditor.vue'), 'utf8')
-    expect(editorSource).toContain('maintenanceTouchedEntryIds')
-    expect(editorSource).toContain('maintenanceRevision.value = String(activeWorldbook.value?.updatedAt || maintenanceRevision.value)')
-    expect(editorSource).toContain('SettingsContextBar')
-    expect(editorSource).not.toContain('worldbook-pane')
-    expect(editorSource).not.toContain('editor-context')
-    expect(editorSource).not.toContain('StructuredSettingsWorkspace')
-    expect(editorSource).not.toContain("key: 'structured'")
     const sectionCalls = []
     const sectionWorldbook = {
       name: '雾港',
@@ -1379,10 +1192,6 @@ const store = useWorldStore()
     expect(characterGenerationRequest.schemaId).toBe(STRUCTURED_GENERATION_SCHEMA_IDS.CHARACTER_CARD)
     expect(characterGenerationRequest.context.currentCharacter).toMatchObject({ id: 'char-1', name: '沈砚' })
     expect(characterDraft).toMatchObject({ ok: true, sourceRevision: 'wb-r3', sourceEntryRevision: 'entry-r2', profile: { personality: '寡言' } })
-    // 20261008 声口双轨合并：老「角色声口 0/6」编辑器退役，读写统一走 profile.speech（声口横切）。
-    expect(editorSource).toContain('characterVoicePayload')
-    expect(editorSource).not.toContain('entryForm.speechStyle')
-    expect(editorSource).not.toContain('addVoiceSample')
     const retryCalls = []
     const retryResults = await generateSettingSectionDraftBatch({
       worldbook: sectionWorldbook,

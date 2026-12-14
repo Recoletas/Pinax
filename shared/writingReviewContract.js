@@ -1,3 +1,5 @@
+import { verifyReviewSource } from './reviewEvidenceValidator.mjs'
+
 export const AUTHORING_REVIEW_SCHEMA_VERSION = 1
 
 const REVIEW_KINDS = new Set(['proofing', 'consistency'])
@@ -211,7 +213,7 @@ function normalizedBlocksFrom(blocks, defaults = {}) {
     .filter((block) => block.nodeId)
 }
 
-function rawRange(raw = {}) {
+function rawRange(raw = {}, strict = false) {
   const target = raw.target && typeof raw.target === 'object' ? raw.target : {}
   const start = raw.start || raw.startBlock || {}
   const end = raw.end || raw.endBlock || {}
@@ -222,11 +224,13 @@ function rawRange(raw = {}) {
     || text(target.endNodeId).trim()
     || nodeIdOf({ nodeId: raw.endNodeId || raw.endBlockId })
     || startNodeId
+  const startOffset = start.offset ?? target.startOffset ?? raw.startOffset
+  const endOffset = end.offset ?? target.endOffset ?? raw.endOffset
   return {
     startNodeId,
     endNodeId,
-    startOffset: integer(start.offset ?? target.startOffset ?? raw.startOffset),
-    endOffset: integer(end.offset ?? target.endOffset ?? raw.endOffset, Number.NaN),
+    startOffset: strict ? startOffset : integer(startOffset),
+    endOffset: strict ? endOffset : integer(endOffset, Number.NaN),
     exact: raw.exact ?? target.exact
   }
 }
@@ -295,6 +299,7 @@ export function normalizeWritingReviewFindings(rawFindings, {
   documentRevision = '',
   allowedEvidenceRefs = null,
   source = 'model',
+  requireEvidence = false,
   preserveStatus = false
 } = {}) {
   const normalizedBlocks = normalizedBlocksFrom(blocks, {
@@ -305,6 +310,15 @@ export function normalizeWritingReviewFindings(rawFindings, {
     documentRevision
   })
   const nodeIndex = new Map(normalizedBlocks.map((block, index) => [block.nodeId, { ...block, index }]))
+  const reviewText = requireEvidence ? normalizedBlocks.map(block => block.text).join('\n') : ''
+  const blockOffsets = []
+  if (requireEvidence) {
+    let offset = 0
+    for (const block of normalizedBlocks) {
+      blockOffsets.push(offset)
+      offset += block.text.length + 1
+    }
+  }
   const allowedRefs = new Set([
     ...normalizedBlocks.flatMap((block) => block.sourceRefs),
     ...(Array.isArray(allowedEvidenceRefs) ? allowedEvidenceRefs.map((ref) => text(ref).trim()).filter(Boolean) : [])
@@ -318,10 +332,14 @@ export function normalizeWritingReviewFindings(rawFindings, {
     const reason = text(raw.reason || raw.body || raw.message || raw.issue || raw.rationale).trim()
     if (!issue || !reason || reason.length > 500 || WEAK_REVIEW_PATTERNS.some((pattern) => pattern.test(reason))) continue
 
-    const range = rawRange(raw)
+    const range = rawRange(raw, requireEvidence)
     const start = nodeIndex.get(range.startNodeId)
     const end = nodeIndex.get(range.endNodeId)
     if (!start || !end || start.index > end.index) continue
+    if (requireEvidence && (
+      !Number.isSafeInteger(range.startOffset) || range.startOffset < 0 || range.startOffset >= start.text.length
+      || !Number.isSafeInteger(range.endOffset) || range.endOffset < 1 || range.endOffset > end.text.length
+    )) continue
     const startOffset = clamp(range.startOffset, 0, start.text.length)
     const endOffset = Number.isFinite(range.endOffset)
       ? clamp(range.endOffset, 0, end.text.length)
@@ -331,7 +349,9 @@ export function normalizeWritingReviewFindings(rawFindings, {
 
     const exact = exactForRange(normalizedBlocks, start.index, end.index, startOffset, endOffset)
     if (!exact || exact.length > 1200) continue
-    if (range.exact != null && text(range.exact) !== exact) continue
+    if (requireEvidence) {
+      if (range.exact !== exact || !verifyReviewSource(reviewText, { offset: blockOffsets[start.index] + startOffset, quote: range.exact })) continue
+    } else if (range.exact != null && text(range.exact) !== exact) continue
 
     const rawReplacement = Object.prototype.hasOwnProperty.call(raw, 'replacement')
       ? raw.replacement

@@ -3,6 +3,8 @@ import { getItem, getTextItem, setItem, removeItem } from '../../composables/use
 import { sha256HexOfText } from './backupHash.js'
 import { ownsWritingBooksLock, withWritingBooksLock } from './writingBooksLock.js'
 
+import { requireWorkspace, workspaceBinding } from './workspaceBinding.js'
+
 const journalKey = 'pinax_assistant_edit_journal'
 const ports = { getItem, setItem, removeItem, hashText: sha256HexOfText, journalKey }
 const journal = createJournaledWriteStore(ports)
@@ -53,17 +55,21 @@ function withJournalOwnership(action) {
 }
 
 export function withAssistantJournalLock(action) {
+  const owner = requireWorkspace()
+  if (owner.storage === 'data-kernel') return action()
   return withJournalOwnership(() => {
+    requireWorkspace(owner)
     if (!committing) journal.recover()
     return action()
   })
 }
 
 export function recoverAssistantEditsBeforeOpen() {
-  if (committing || !getTextItem(journalKey)) return
+  const owner = workspaceBinding()
+  if (!['browser', 'desktop'].includes(owner.storage) || committing || !getTextItem(journalKey)) return
   if (ownsLock()) { journal.recover(); return }
   if (!recovery) {
-    recovery = Promise.resolve(withJournalOwnership(() => journal.recover()))
+    recovery = Promise.resolve(withJournalOwnership(() => { requireWorkspace(owner); return journal.recover() }))
       .finally(() => { recovery = null })
   }
   return recovery
@@ -73,7 +79,7 @@ export function recoverAssistantEditsBeforeOpen() {
 // crash recovery behind that writer. Readers use the committed projection below.
 export function recoverAssistantEdits() {
   const pending = recoverAssistantEditsBeforeOpen()
-  pending?.catch(() => {}) // data and journal remain available for the next retry
+  pending?.catch(error => globalThis.reportError(error))
 }
 
 function pendingWrite(key) {
@@ -135,6 +141,9 @@ export function removeCommittedItem(key) {
 }
 
 export function persistAssistantEdits(...args) {
+  if (requireWorkspace().storage === 'data-kernel') {
+    throw Object.assign(new Error('请通过当前作品的改稿事务保存。'), { code: 'KERNEL_ASSISTANT_WRITE_UNAVAILABLE' })
+  }
   return withAssistantJournalLock(() => {
     committing = true
     try { return journal.commit(...args) }

@@ -216,7 +216,10 @@ export async function requestAdvisorTask({
   })
 
   try {
-    const apiSettings = settingsSnapshot || await getResolvedApiSettings()
+    const task = built.taskType.includes('review') ? 'review'
+      : built.taskType.includes('rehearsal') ? 'rehearsal'
+        : built.taskType === 'authoring.complete.inline' ? 'inline' : 'utility'
+    const apiSettings = settingsSnapshot || await getResolvedApiSettings(task)
     const providerOptions = buildAdvisorProviderOptions(apiSettings, frozenOptions)
     const response = await api.post('/advisor/task', buildAdvisorRequestPayload({
       envelope: built.envelope,
@@ -235,6 +238,7 @@ export async function requestAdvisorTask({
       ...traceBase,
       status: 'completed',
       completedAt: Date.now(),
+      model: response.data?.meta?.model || apiSettings.model,
       server: response.data?.meta || null
     })
     return normalizeAdvisorResult(response.data, built.taskType, requestId)

@@ -1,5 +1,5 @@
 import { validateAssistantChanges } from './assistantEditProposal.js'
-import { assertAssistantPermission } from './assistantPermission.js'
+import { evaluateAssistantProposal } from './assistantPermission.js'
 
 // Only an unanswered author question carries unfinished candidates forward.
 // Completed proposals belong to their frontend adoption receipts.
@@ -14,7 +14,7 @@ export function restoreAssistantProposal(req, snapshot, options = {}) {
     row.kind === change.kind && row.targetId === change.targetId && row.field === change.field &&
     row.operation === change.operation && row.before === change.before && row.after === change.after &&
     ['adopted', 'discarded', 'undone'].includes(row.status)))
-  assertAssistantPermission(req.assistantPolicy, pending, req.bookId)
+  evaluateAssistantProposal(req.assistantPolicy, pending, req.bookId)
   for (const change of pending) {
     const domain = { chapter: 'manuscript', worldbook: 'world_lookup', outline: 'outline' }[change.kind]
     const target = snapshot.domains[domain]?.find(item => item.id === change.targetId)

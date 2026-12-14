@@ -1,6 +1,6 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { effectScope, ref } from 'vue'
-import { nextTick } from 'vue'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { mount } from '@vue/test-utils'
+import { effectScope, nextTick, ref } from 'vue'
 import { createAuthoringProjectAdapter } from '../services/agents/authoring/authoringProjectAdapter.js'
 import { createAuthoringTextWorkflow } from '../services/agents/authoring/authoringTextWorkflow.js'
 import {
@@ -34,7 +34,7 @@ import {
   selectAuthoringEvidenceEnvelope,
   sourceRefForAuthoringEvidenceLocator
 } from '../services/agents/authoring/authoringKnowledgeAnswerContract.js'
-import { useAuthoringKnowledgeAssistant, recordKnowledgeSeamFocus } from '../composables/useAuthoringKnowledgeAssistant.js'
+import { createAuthoringKnowledgeAssistant, useAuthoringKnowledgeAssistant, recordKnowledgeSeamFocus } from '../composables/useAuthoringKnowledgeAssistant.js'
 import { createAuthoringKnowledgeQuerySession } from '../services/agents/authoring/authoringKnowledgeQuerySession.js'
 import { applyAuthoringSearchEditorTransaction } from '../composables/useAuthoringSearchWorkflow.js'
 import { useAuthoringBlockWorkflow } from '../composables/useAuthoringBlockWorkflow.js'
@@ -50,6 +50,18 @@ import { createWritingDocument } from '../services/writing/writingDocumentSchema
 vi.mock('../services/advisorTaskService', () => ({
   requestAdvisorTask: vi.fn(async () => ({ advice: ['续写的下一句。'] }))
 }))
+
+function mountAgent(composable, options) {
+  let agent
+  const wrapper = mount({
+    setup() {
+      agent = composable(options)
+      return () => null
+    }
+  })
+  onTestFinished(() => wrapper.unmount())
+  return agent
+}
 
 describe('inline writing suggestion trigger', () => {
   it('triggers after substantive text at either input or a settled cursor position', () => {
@@ -82,16 +94,18 @@ describe('inline writing suggestion trigger', () => {
     try {
       const { requestAdvisorTask } = await import('../services/advisorTaskService')
       requestAdvisorTask.mockClear()
+      requestAdvisorTask.mockResolvedValueOnce({ advice: ['门闩动了一下。', '窗外又响起了雨声。'] })
+      const shown = vi.fn()
+      const content = '门后的雨声停了。\n\n潮水漫过台阶，林昭停下脚步，听见门后传来很轻的呼吸。屋里的人竖起耳朵。'
       const snapshot = {
-        content: '潮水漫过台阶，林昭停下脚步，听见门后传来很轻的呼吸。',
-        cursorPos: 27,
+        content, cursorPos: content.indexOf('屋里'),
+        nodeTarget: { unitId: 'u1', nodeId: 'n1' }, documentRevision: 'r1',
         documentId: 'ch-dedupe',
         chapterId: 'ch-dedupe'
       }
-      snapshot.content = '门后的雨声停了。\n\n' + snapshot.content + '屋里的人竖起耳朵。'
-      snapshot.cursorPos = snapshot.content.indexOf('屋里')
-      const createAgent = () => useWritingAgent({
+      const createAgent = () => mountAgent(useWritingAgent, {
         debounceMs: 20,
+        onCandidateShown: shown,
         resolveProviderCredential: async () => true,
         getContext: () => snapshot,
         getSnapshot: () => snapshot
@@ -110,10 +124,10 @@ describe('inline writing suggestion trigger', () => {
       expect(initiallyOff.setEnabled(true)).toBe(true)
       const agent = createAgent()
       expect(agent.enabled.value).toBe(true)
-      agent.onInput(input)
+      agent.onInput({ ...input, inputType: 'input' })
       agent.onInput(input)
       await vi.advanceTimersByTimeAsync(25)
-      expect(requestAdvisorTask).toHaveBeenCalledTimes(1)
+      expect(agent.suggestion.value).toBe('门闩动了一下。')
 
       agent.onInput(input)
       await vi.advanceTimersByTimeAsync(25)
@@ -121,21 +135,18 @@ describe('inline writing suggestion trigger', () => {
       const scene = requestAdvisorTask.mock.calls[0][0].envelope.blocks.find(block => block.kind === 'scene')
       expect(scene.content.text).toContain('【光标前】\n门后的雨声停了。\n\n潮水')
       expect(scene.content.text).toContain('【光标后】\n屋里的人竖起耳朵。')
+      expect(agent.cycleSuggestion(1)).toBe(true)
+      expect(shown.mock.lastCall[0]).toMatchObject({
+        text: '窗外又响起了雨声。', cursorPos: snapshot.cursorPos,
+        documentRevision: 'r1', nodeTarget: snapshot.nodeTarget
+      })
+      agent.onInput({ ...input, composing: true })
+      expect(agent.visible.value).toBe(false)
       agent.setEnabled(false)
       expect(createAgent().enabled.value).toBe(false)
     } finally {
       vi.useRealTimers()
     }
-  })
-
-  it('keeps the generation target metadata when cycling alternatives', async () => {
-    const { readFileSync } = await import('node:fs')
-    const { resolve } = await import('node:path')
-    const source = readFileSync(resolve(__dirname, '../composables/useWritingAgent.js'), 'utf8')
-    const cycleBody = source.slice(source.indexOf('function cycleSuggestion'), source.indexOf('function undoLastApply'))
-    expect(cycleBody).toContain('...(activeCandidateContext || {})')
-    expect(source).toContain('activeCandidateContext = Object.freeze({')
-    expect(source).toContain("snapshot.documentRole === 'exploration' && snapshot.documentId")
   })
 })
 
@@ -452,7 +463,7 @@ describe('authoring project adapter', () => {
     const draftTarget = { projectId: 'stream-book', documentId: 'stream-chapter' }
     const streamingWorkflow = useAuthoringBlockWorkflow({
       selectedBookId: ref('stream-book'), selectedChapterId: ref('stream-chapter'),
-      getTurnContext: () => ({ worldbookReady: true }), defaultTarget: () => draftTarget,
+      getTurnContext: () => ({ worldbookReady: true }), getDocumentTarget: () => draftTarget, defaultTarget: () => ({ nodeId: 'cursor' }),
       clearPendingDraft: () => {}, notify: vi.fn(),
       runTask: (_, options) => { updateDraft = options.onDraftUpdate; return new Promise(resolve => { finishDraft = resolve }) }
     })
@@ -587,7 +598,7 @@ describe('authoring project adapter', () => {
       const cited = (refs.filter((ref) => ref.startsWith('node:')).concat(refs)).slice(0, 2)
       return { result: { knowledgeAnswer: { answer: '已找到相关资料。', claims: cited.map((ref) => ({ text: '引用 ' + ref, confidence: 'supported', evidenceRefs: [ref] })), missingInformation: [], calculations: [] } } }
     })
-    const seamStopAssistant = useAuthoringKnowledgeAssistant({
+    const seamStopAssistant = mountAgent(useAuthoringKnowledgeAssistant, {
       projectId: 'book-query',
       querySession: createAuthoringKnowledgeQuerySession({ repositories: queryRepositories, maxEvidence: 12 }),
       executeQuery: seamStopExecute
@@ -659,7 +670,7 @@ describe('authoring project adapter', () => {
       const cited = (refs.filter((ref) => ref.startsWith('worldbook-entry:')).concat(refs)).slice(0, 2)
       return { result: { knowledgeAnswer: { answer: '收到。', claims: cited.map((ref) => ({ text: '引用 ' + ref, confidence: 'supported', evidenceRefs: [ref] })), missingInformation: [], calculations: [] } } }
     })
-    const focusProbeAssistant = useAuthoringKnowledgeAssistant({
+    const focusProbeAssistant = mountAgent(useAuthoringKnowledgeAssistant, {
       projectId: 'book-query',
       querySession: createAuthoringKnowledgeQuerySession({ repositories: queryRepositories, maxEvidence: 12 }),
       executeQuery: focusProbeExecute
@@ -699,7 +710,7 @@ describe('authoring project adapter', () => {
       return { result: { knowledgeAnswer: { answer: '收到。', claims: cited.map((ref) => ({ text: '引用 ' + ref, confidence: 'supported', evidenceRefs: [ref] })), missingInformation: [], calculations: [] } } }
     })
     const cancelSession = createAuthoringKnowledgeQuerySession({ repositories: queryRepositories, maxEvidence: 12 })
-    const cancelAssistant = useAuthoringKnowledgeAssistant({
+    const cancelAssistant = mountAgent(useAuthoringKnowledgeAssistant, {
       projectId: 'book-query',
       querySession: cancelSession,
       executeQuery: cancelProbeExecute
@@ -710,7 +721,7 @@ describe('authoring project adapter', () => {
     const cancelController = new AbortController()
     cancelController.abort()
     const cancellingSession = createAuthoringKnowledgeQuerySession({ repositories: queryRepositories, maxEvidence: 12 })
-    useAuthoringKnowledgeAssistant({
+    mountAgent(useAuthoringKnowledgeAssistant, {
       projectId: 'book-query',
       querySession: cancellingSession,
       executeQuery: cancelProbeExecute
@@ -741,7 +752,7 @@ describe('authoring project adapter', () => {
       resume: vi.fn(async input => { agentCalls.push(input); return { ok: true, finalContent: '续接候选', trace: { taskId: input.taskId } } }),
       adopt: vi.fn(async () => ({ ok: false, error: '保存失败' }))
     }
-    const agentAssistant = useAuthoringKnowledgeAssistant({ projectId: agentProject, agentEngine })
+    const agentAssistant = mountAgent(useAuthoringKnowledgeAssistant, { projectId: agentProject, agentEngine })
     const pendingAgent = agentAssistant.ask({ intent: 'agent', question: '写一段开场' })
     expect(agentAssistant.busy.value).toBe(true)
     agentProject.value = 'agent-book-b'
@@ -764,7 +775,7 @@ describe('authoring project adapter', () => {
     agentEngine.adopt.mockResolvedValue({ ok: true, unitId: 'unit-agent' })
     expect(await agentAssistant.adoptAgentAnswer(candidateId)).toBe(true)
     expect(agentAssistant.messages.value.at(-1).adopted).toBe(true)
-    const restoredAgent = useAuthoringKnowledgeAssistant({ projectId: agentProject, agentEngine })
+    const restoredAgent = mountAgent(useAuthoringKnowledgeAssistant, { projectId: agentProject, agentEngine })
     expect(restoredAgent.messages.value.at(-1)).toMatchObject({ kind: 'agent', adopted: true, text: '续接候选' })
     const existingSession = agentAssistant.sessions.value[0].sessionId
     expect(agentAssistant.newConversation()).toBe(true)
@@ -789,6 +800,9 @@ describe('authoring project adapter', () => {
     expect(agentAssistant.renameConversation(existingSession, '故事讨论')).toBe(true)
     expect(agentAssistant.conversationDetails(existingSession)).toMatchObject({ title: '故事讨论', storageKey: 'authoring_assistant_conversation:agent-book-a' })
     expect(agentAssistant.newConversation()).toBe(true)
+    expect(agentAssistant.sessions.value.some(session => session.active)).toBe(false)
+    expect(agentAssistant.newConversation()).toBe(true)
+    expect(await agentAssistant.ask({ question: '这一轮用于归档' })).toBe(true)
     const archiveId = agentAssistant.sessions.value.find(session => session.active).sessionId
     expect(agentAssistant.archiveConversation(archiveId)).toBe(true)
     expect(agentAssistant.sessions.value.find(session => session.sessionId === archiveId)).toMatchObject({ archived: true, active: false })
@@ -860,7 +874,7 @@ describe('authoring project adapter', () => {
         return { ok: true, finalContent: '已保留独立调用记录。', finalToolResults: [failedToolResult, ...completedToolResults] }
       })
     }
-    const toolAssistant = toolScope.run(() => useAuthoringKnowledgeAssistant({ projectId: ref('tool-status-book'), agentEngine: toolEngine }))
+    const toolAssistant = toolScope.run(() => createAuthoringKnowledgeAssistant({ projectId: ref('tool-status-book'), agentEngine: toolEngine }))
     try {
       expect(await toolAssistant.ask({ question: '继续推演' })).toBe(true)
       const completedTools = toolAssistant.messages.value.at(-1)
@@ -917,7 +931,7 @@ describe('authoring project adapter', () => {
       expect(await cancelledToolTurn).toBe(false)
       expect(toolAssistant.messages.value.at(-1)).toMatchObject({ status: 'cancelled', tools: [{ callId: 'cancelled-draft', status: 'cancelled' }] })
       expect(toolAssistant.messages.value.at(-1).proposal).toBeUndefined()
-      const restoredTools = toolScope.run(() => useAuthoringKnowledgeAssistant({ projectId: ref('tool-status-book'), agentEngine: toolEngine }))
+      const restoredTools = toolScope.run(() => createAuthoringKnowledgeAssistant({ projectId: ref('tool-status-book'), agentEngine: toolEngine }))
       expect(restoredTools.messages.value.at(-1).tools[0].status).toBe('cancelled')
     } finally { toolScope.stop() }
 
@@ -969,7 +983,7 @@ describe('authoring project adapter', () => {
         return { ok: true }
       })
     }
-    const retainedAssistant = retainedScope.run(() => useAuthoringKnowledgeAssistant({ projectId: ref('retained-book'), agentEngine: retainedEngine }))
+    const retainedAssistant = retainedScope.run(() => createAuthoringKnowledgeAssistant({ projectId: ref('retained-book'), agentEngine: retainedEngine }))
     try {
       await retainedAssistant.setAgentPermission({ mode: 'auto' })
       const retainedTurn = retainedAssistant.ask({ question: '续写并整理设定' })
@@ -1004,10 +1018,11 @@ describe('authoring project adapter', () => {
       retainedAssistant.cancel()
       await vi.waitFor(() => expect(retainedAssistant.agentState.value.stopPending).toBe(false))
       expect(retainedEngine.cancel).toHaveBeenCalledTimes(2)
-      expect(await retainedAssistant.applyAgentProposal()).toBe(true)
+      expect(retainedMessage.proposal.actionConfirmation.level).toBe('high-impact-write')
+      expect(await retainedAssistant.decideAction(retainedMessage, true)).toBe(true)
       expect(retainedBook.chapters[0].content).toBe(`原正文。\n\n${completeDraft}`)
       expect(retainedWorld.entries[0].content).toBe('新设定。')
-      const restoredRetained = retainedScope.run(() => useAuthoringKnowledgeAssistant({ projectId: ref('retained-book'), agentEngine: retainedEngine }))
+      const restoredRetained = retainedScope.run(() => createAuthoringKnowledgeAssistant({ projectId: ref('retained-book'), agentEngine: retainedEngine }))
       expect(restoredRetained.messages.value.at(-1).proposal.changes[1].after).toBe(completeDraft)
 
       // Tool callbacks are not awaited by the stream. Drain accepted batches
@@ -1095,11 +1110,11 @@ describe('authoring project adapter', () => {
       run: vi.fn(async () => ({ ok: true, finalContent: '这次更新哪一处？', trace: { taskId: 'input-task' }, finalToolResults: [{ toolName: 'request_user_input', result: { content: [{ type: 'text', text: JSON.stringify({ ok: true, intent: 'mixed', outcome: 'needs_input', message: '这次更新哪一处？', questions }) }] } }] })),
       resume: vi.fn(async input => ({ ok: true, finalContent: '已按回答继续', trace: { taskId: input.taskId }, finalToolResults: [{ toolName: 'complete_assistant_task', result: { content: [{ type: 'text', text: JSON.stringify({ ok: true, intent: 'answer', outcome: 'answer', message: '已继续' }) }] } }] }))
     }
-    const inputAssistant = useAuthoringKnowledgeAssistant({ projectId: inputProject, agentEngine: inputEngine })
+    const inputAssistant = mountAgent(useAuthoringKnowledgeAssistant, { projectId: inputProject, agentEngine: inputEngine })
     expect(await inputAssistant.ask({ question: '给我更新' })).toBe(true)
     const inputMessage = inputAssistant.messages.value.at(-1)
     expect(inputMessage).toMatchObject({ status: 'needs_input', questions, taskId: 'input-task' })
-    const restoredInput = useAuthoringKnowledgeAssistant({ projectId: inputProject, agentEngine: inputEngine })
+    const restoredInput = mountAgent(useAuthoringKnowledgeAssistant, { projectId: inputProject, agentEngine: inputEngine })
     expect(restoredInput.messages.value.at(-1).questions).toEqual(questions)
     expect(restoredInput.answerQuestions(inputMessage.id, {})).toBe(false)
     const inputSession = restoredInput.sessions.value.find(item => item.active).sessionId
@@ -1128,7 +1143,7 @@ describe('authoring project adapter', () => {
         .mockResolvedValueOnce({ ok: true, finalContent: '已按你的选择完成修改。', trace: { taskId: 'continuation-task' }, finalToolResults: [], proposalChanges: inheritedChanges,
           delivery: { intent: 'edit', outcome: 'proposal', message: '修改已经准备好。' } })
     }
-    const continuationAssistant = continuationScope.run(() => useAuthoringKnowledgeAssistant({ projectId: ref('continuation-book'), agentEngine: continuationEngine, onReviewProposal: continuationReview }))
+    const continuationAssistant = continuationScope.run(() => createAuthoringKnowledgeAssistant({ projectId: ref('continuation-book'), agentEngine: continuationEngine, onReviewProposal: continuationReview }))
     try {
       await continuationAssistant.setAgentPermission({ mode: 'auto', scope: 'book', worldbook: true, outline: true })
       expect(await continuationAssistant.ask({ question: '先完善人物，遇到方向不明再问我' })).toBe(true)
@@ -1191,7 +1206,7 @@ describe('authoring project adapter', () => {
       resume: async () => ({ ok: true, finalContent: '已整理人物和地点的修改。', trace: { taskId: 'baseline-task' }, proposalChanges: revisedChanges,
         delivery: { intent: 'edit', outcome: 'proposal', message: '修改已准备好。' } })
     }
-    const baselineAssistant = baselineScope.run(() => useAuthoringKnowledgeAssistant({ projectId: ref(baselineBook.id), agentEngine: baselineEngine }))
+    const baselineAssistant = baselineScope.run(() => createAuthoringKnowledgeAssistant({ projectId: ref(baselineBook.id), agentEngine: baselineEngine }))
     try {
       expect(await baselineAssistant.ask({ question: '先整理人物和地点，方向不明时问我' }), baselineAssistant.error.value).toBe(true)
       const originalWaiting = baselineAssistant.messages.value.at(-1)
@@ -1245,7 +1260,7 @@ describe('authoring project adapter', () => {
     let releaseQueueRun
     let queueChapter = 'input-chapter'
     const queueEngine = { ...inputEngine, destination: () => ({ chapterId: queueChapter }), run: vi.fn(async input => { input.callbacks.onChunk({ content: '已读' }); input.callbacks.onTask({ taskId: 'queued-task', bookId: 'queue-book' }); return new Promise(resolve => { releaseQueueRun = resolve }) }), resume: vi.fn(inputEngine.resume.getMockImplementation()) }
-    const queueAssistant = useAuthoringKnowledgeAssistant({ projectId: ref('queue-book'), agentEngine: queueEngine })
+    const queueAssistant = mountAgent(useAuthoringKnowledgeAssistant, { projectId: ref('queue-book'), agentEngine: queueEngine })
     const firstQueueTurn = queueAssistant.ask({ question: '先读章节' })
     await vi.waitFor(() => expect(releaseQueueRun).toBeTypeOf('function'))
     queueAssistant.draft.value = '然后检查人物'
@@ -1298,7 +1313,7 @@ describe('authoring project adapter', () => {
     expect(queueAssistant.removeQueuedMessage(lateId)).toBe(true)
     releaseHeldTurn({ ok: false })
     expect(await heldTurn).toBe(false)
-    const queueRestored = useAuthoringKnowledgeAssistant({ projectId: ref('queue-book'), agentEngine: queueEngine })
+    const queueRestored = mountAgent(useAuthoringKnowledgeAssistant, { projectId: ref('queue-book'), agentEngine: queueEngine })
     const callsAtRestore = queueEngine.run.mock.calls.length + queueEngine.resume.mock.calls.length
     expect(queueRestored.pendingMessages.value.map(item => item.question)).toEqual(['待恢复的消息'])
     await nextTick()
@@ -1547,31 +1562,23 @@ describe('authoring project adapter', () => {
 })
 
 describe('authoring text workflow', () => {
-  {
-const casesK2 = [
-    ['authoring.insert', 'insert', 'direct-text'],
-    ['authoring.rewrite', 'rewrite', 'review-draft'],
-    ['authoring.expand', 'expand', 'review-draft'],
-    ['authoring.shorten', 'shorten', 'review-draft'],
-    ['authoring.complete.inline', 'completeInline', 'ephemeral'],
-    ['authoring.review.selection', 'reviewSelection', 'review-only'],
-    ['authoring.review.chapter', 'reviewChapter', 'review-only']
-  ]
-it('maps %s to %s with %s policy' + '（参数组合并）', async () => {
-  const failuresK2 = []
-  for (const [caseIndexK2, caseValueK2] of casesK2.entries()) {
-    const rowK2 = Array.isArray(caseValueK2) ? caseValueK2 : [caseValueK2]
-    try { await (async (taskId, method, effectPolicy) => {
-    const services = Object.fromEntries(['insert', 'rewrite', 'expand', 'shorten', 'completeInline', 'reviewSelection', 'reviewChapter'].map((name) => [name, vi.fn(async () => ({ text: name }))]))
-    const workflow = createAuthoringTextWorkflow(services)
-    const result = await workflow.run({ task: { id: taskId, effectPolicy }, request: { target: { revision: 'r1' }, intent: {} }, context: { envelope: {} } })
-    expect(services[method]).toHaveBeenCalledOnce()
-    expect(result.effectPolicy).toBe(effectPolicy)
-  })(...rowK2) } catch (errorK2) { failuresK2.push('#' + caseIndexK2 + ': ' + (errorK2 && errorK2.message)) }
-  }
-  if (failuresK2.length) throw new Error(failuresK2.join('\n'))
-})
-}
+  it('routes writing tasks with their requested edit policy', async () => {
+    for (const [taskId, method, effectPolicy] of [
+      ['authoring.insert', 'insert', 'direct-text'],
+      ['authoring.rewrite', 'rewrite', 'review-draft'],
+      ['authoring.expand', 'expand', 'review-draft'],
+      ['authoring.shorten', 'shorten', 'review-draft'],
+      ['authoring.complete.inline', 'completeInline', 'ephemeral'],
+      ['authoring.review.selection', 'reviewSelection', 'review-only'],
+      ['authoring.review.chapter', 'reviewChapter', 'review-only']
+    ]) {
+      const services = Object.fromEntries(['insert', 'rewrite', 'expand', 'shorten', 'completeInline', 'reviewSelection', 'reviewChapter'].map((name) => [name, vi.fn(async () => ({ text: name }))]))
+      const workflow = createAuthoringTextWorkflow(services)
+      const result = await workflow.run({ task: { id: taskId, effectPolicy }, request: { target: { revision: 'r1' }, intent: {} }, context: { envelope: {} } })
+      expect(services[method], taskId).toHaveBeenCalledOnce()
+      expect(result.effectPolicy).toBe(effectPolicy)
+    }
+  })
 
   it('keeps review and ephemeral results as suggestions without direct text actions', async () => {
     const { useAuthoringReviewWorkflow } = await import('../composables/useAuthoringReviewWorkflow.js')
@@ -1658,108 +1665,101 @@ describe('authoring task dispatcher', () => {
 })
 
 describe('narrative scene workflow', () => {
-  {
-const casesK3 = [
-    ['authoring.continue', 'continue'],
-    ['authoring.advance', 'advance'],
-    ['authoring.simulate.character', 'character'],
-    ['authoring.simulate.scene', 'scene'],
-    ['authoring.trigger', 'trigger']
-  ]
-it('runs %s through one isolated NarrativeKernel turn' + '（参数组合并）', async () => {
-  const current = { projectId: 'draft-book', chapterId: 'draft-chapter', markdown: '',
-    document: createWritingDocument(''), revision: 'draft-r1' }
-  const pendingDraft = '雨下到亥时才停了一阵。'
-  let narrativeProgress
-  const receivedDrafts = vi.fn()
-  const runTurn = vi.fn(async ({ onDraftUpdate }) => {
-    narrativeProgress = onDraftUpdate
-    onDraftUpdate?.({ phase: 'plan', text: '不能展示的规划' })
-    onDraftUpdate?.({ phase: 'write', text: ':::narration\n晚钟响过' })
-    onDraftUpdate?.({ phase: 'write', text: '' })
-    onDraftUpdate?.({ phase: 'write', text: ':::narration\n晚钟响过，雷米' })
-    return { text: '晚钟响过，雷米收起契约。' }
+  it('runs scene tasks as isolated narrative turns', async () => {
+    const current = { projectId: 'draft-book', chapterId: 'draft-chapter', markdown: '',
+      document: createWritingDocument(''), revision: 'draft-r1' }
+    const pendingDraft = '雨下到亥时才停了一阵。'
+    let narrativeProgress
+    const receivedDrafts = vi.fn()
+    const runTurn = vi.fn(async ({ onDraftUpdate }) => {
+      narrativeProgress = onDraftUpdate
+      onDraftUpdate?.({ phase: 'plan', text: '不能展示的规划' })
+      onDraftUpdate?.({ phase: 'write', text: ':::narration\n晚钟响过' })
+      onDraftUpdate?.({ phase: 'write', text: '' })
+      onDraftUpdate?.({ phase: 'write', text: ':::narration\n晚钟响过，雷米' })
+      return { text: '晚钟响过，雷米收起契约。' }
+    })
+    const resolveContext = vi.fn(async () => ({}))
+    const result = await generateAssistantNarrative({
+      request: { operation: 'append', instruction: '按西幻背景重写开篇。', draftAction: 'revise',
+        pendingChanges: [{ targetId: 'draft-chapter', after: pendingDraft }] },
+      prepared: { bookId: 'draft-book', currentChapterId: 'draft-chapter', authorQuestion: '按本书设定修改。', onNarrativeDraftUpdate: receivedDrafts, methods: [{ id: 'world-design' }],
+        pinnedRefs: [{ id: 'reference-book', type: 'source', title: '参考书', summary: '过短的预览' }],
+        writingReferences: [{ id: 'chunk-ref', type: 'source', title: '参考书', sourceDocumentId: 'reference-book', chunkId: 'chunk-1', contentHash: 'hash-1', sourceRefs: ['source:reference-book:chunk-1'], text: '她把砚台放在桌上。\n\n墨汁还没有干。' }],
+        editBaseline: { book: { chapters: [{ id: 'draft-chapter', content: '' }] } } }
+    }, { readCurrent: () => current, resolveTarget: target => target,
+      readNarrative: () => ({ resolveContext, runTurn }) })
+    const instruction = runTurn.mock.calls[0][0].turn.instruction
+    expect(instruction).toContain(pendingDraft)
+    expect(instruction).toContain('【代笔续写】')
+    expect(instruction).toContain('她把砚台放在桌上。\n\n墨汁还没有干。')
+    expect(instruction).toContain('source:reference-book:chunk-1')
+    expect(instruction).toContain('不是本书事实')
+    expect(instruction).not.toContain('过短的预览')
+    expect(instruction).not.toContain('【世界设定】')
+    expect(instruction).not.toContain('按西幻背景重写开篇。')
+    expect(instruction.endsWith('作者本轮原话（本次写作以此为准）：\n按本书设定修改。')).toBe(true)
+    expect(runTurn.mock.calls[0][0].turn.planning).toBe('direct')
+    expect(instruction).toContain('不是既定设定')
+    expect(instruction).toContain('其余沿用作品背景与规则')
+    expect(instruction).not.toContain('与旧资料冲突时以这些明确修改为准')
+    expect(result.text).toBe('晚钟响过，雷米收起契约。')
+    expect(receivedDrafts.mock.calls.map(([update]) => update)).toEqual([
+      { phase: 'write', text: '晚钟响过' }, { phase: 'write', text: '' }, { phase: 'write', text: '晚钟响过，雷米' }
+    ])
+    current.chapterId = 'other-chapter'
+    narrativeProgress({ phase: 'write', text: '换章后的迟到文本' })
+    expect(receivedDrafts).toHaveBeenCalledTimes(3)
+    current.chapterId = 'draft-chapter'
+    await generateAssistantNarrative({
+      request: { operation: 'append', instruction: '接着这份草稿写。', draftAction: 'extend',
+        pendingChanges: [{ targetId: 'draft-chapter', after: pendingDraft }] },
+      prepared: { bookId: 'draft-book', currentChapterId: 'draft-chapter', authorQuestion: '接着草稿写。', authorConversation: '作者：选第二种，回宿舍找弟弟。', authorAmendments: ['用弟弟的视角。'],
+        editBaseline: { book: { chapters: [{ id: 'draft-chapter', content: '' }] } } }
+    }, { readCurrent: () => current, resolveTarget: target => target,
+      readNarrative: () => ({ resolveContext, runTurn }) })
+    expect(runTurn.mock.calls.at(-1)[0].turn.instruction).toContain('接在本轮未采用草稿的最后一句之后')
+    expect(runTurn.mock.calls.at(-1)[0].turn.instruction).not.toContain('从当前章节末尾接续')
+    expect(runTurn.mock.calls.at(-1)[0].turn.instruction).toContain('作者：选第二种，回宿舍找弟弟。')
+    expect(runTurn.mock.calls.at(-1)[0].turn.instruction).toContain('用弟弟的视角。')
+    const savedOpening = '雷米已经交还了旧册。他穿过庭院。马夫招呼他上车。'
+    const range = '正文中段。'.repeat(1800)
+    const savedEnding = '马车停在学院门前。他还没有见到院长。'
+    current.markdown = `${savedOpening}\n\n${range}\n\n${savedEnding}`
+    current.document = createWritingDocument(current.markdown)
+    const revisedParagraph = '雷米在车上读完了信。他将信折好。这件事明天再问。'
+    runTurn.mockResolvedValue({ text: `:::narration\n${revisedParagraph}\n\n另起一段。` })
+    const longRevision = await generateAssistantNarrative({
+      request: { operation: 'replace', before: range, instruction: '改写这一段，接好前后文。' },
+      prepared: { bookId: 'draft-book', currentChapterId: 'draft-chapter', authorQuestion: '改写中段。',
+        editBaseline: { book: { chapters: [{ id: 'draft-chapter', content: current.markdown }] } } }
+    }, { readCurrent: () => current, resolveTarget: target => target,
+      readNarrative: () => ({ resolveContext, runTurn }) })
+    const revisionTurn = runTurn.mock.calls.at(-1)[0].turn
+    expect(revisionTurn.rewriteText).toBe(range)
+    expect(revisionTurn.instruction).toContain('【局部润色】')
+    expect(revisionTurn.planning).toBe('direct')
+    expect(revisionTurn.instruction).toContain(`位置前的相邻正式原文（用于衔接，保留原样）：\n${savedOpening}`)
+    expect(revisionTurn.instruction).toContain(`位置后的相邻正式原文（保留原样，生成内容需接到这里；不是此刻已发生的事件）：\n${savedEnding}`)
+    expect(longRevision.text).toBe(`${revisedParagraph}\n\n另起一段。`)
+    expect(current.markdown).toBe(`${savedOpening}\n\n${range}\n\n${savedEnding}`)
+
+    for (const [taskId, intentMode] of [
+      ['authoring.continue', 'continue'],
+      ['authoring.advance', 'advance'],
+      ['authoring.simulate.character', 'character'],
+      ['authoring.simulate.scene', 'scene'],
+      ['authoring.trigger', 'trigger']
+    ]) {
+      const runTurn = vi.fn(async () => ({ text: '林昭推开门。', trace: { planningTranscript: 'discarded' } }))
+      const workflow = createNarrativeSceneWorkflow({ runTurn })
+      const narrativeContext = { messages: [{ role: 'assistant', content: '旧港仍在涨潮。' }], sceneSummary: null }
+      const result = await workflow.run({ task: { id: taskId }, request: { target: { revision: 'r3' }, intent: { narrativeContext } }, context: { envelope: {} } })
+      expect(runTurn, taskId).toHaveBeenCalledWith(expect.objectContaining({ intentMode, narrativeContext }))
+      expect(result.actions).toEqual([expect.objectContaining({ type: 'text-insert', content: '林昭推开门。' })])
+      expect(JSON.stringify(result)).not.toContain('planningTranscript')
+    }
   })
-  const resolveContext = vi.fn(async () => ({}))
-  const result = await generateAssistantNarrative({
-    request: { operation: 'append', instruction: '按西幻背景重写开篇。', draftAction: 'revise',
-      pendingChanges: [{ targetId: 'draft-chapter', after: pendingDraft }] },
-    prepared: { bookId: 'draft-book', currentChapterId: 'draft-chapter', authorQuestion: '按本书设定修改。', onNarrativeDraftUpdate: receivedDrafts, methods: [{ id: 'world-design' }],
-      pinnedRefs: [{ id: 'reference-book', type: 'source', title: '参考书', summary: '过短的预览' }],
-      writingReferences: [{ id: 'chunk-ref', type: 'source', title: '参考书', sourceDocumentId: 'reference-book', chunkId: 'chunk-1', contentHash: 'hash-1', sourceRefs: ['source:reference-book:chunk-1'], text: '她把砚台放在桌上。\n\n墨汁还没有干。' }],
-      editBaseline: { book: { chapters: [{ id: 'draft-chapter', content: '' }] } } }
-  }, { readCurrent: () => current, resolveTarget: target => target,
-    readNarrative: () => ({ resolveContext, runTurn }) })
-  const instruction = runTurn.mock.calls[0][0].turn.instruction
-  expect(instruction).toContain(pendingDraft)
-  expect(instruction).toContain('【代笔续写】')
-  expect(instruction).toContain('她把砚台放在桌上。\n\n墨汁还没有干。')
-  expect(instruction).toContain('source:reference-book:chunk-1')
-  expect(instruction).toContain('不是本书事实')
-  expect(instruction).not.toContain('过短的预览')
-  expect(instruction).not.toContain('【世界设定】')
-  expect(instruction).not.toContain('按西幻背景重写开篇。')
-  expect(instruction.endsWith('作者本轮原话（本次写作以此为准）：\n按本书设定修改。')).toBe(true)
-  expect(runTurn.mock.calls[0][0].turn.planning).toBe('direct')
-  expect(instruction).toContain('不是既定设定')
-  expect(instruction).toContain('其余沿用作品背景与规则')
-  expect(instruction).not.toContain('与旧资料冲突时以这些明确修改为准')
-  expect(result.text).toBe('晚钟响过，雷米收起契约。')
-  expect(receivedDrafts.mock.calls.map(([update]) => update)).toEqual([
-    { phase: 'write', text: '晚钟响过' }, { phase: 'write', text: '' }, { phase: 'write', text: '晚钟响过，雷米' }
-  ])
-  current.chapterId = 'other-chapter'
-  narrativeProgress({ phase: 'write', text: '换章后的迟到文本' })
-  expect(receivedDrafts).toHaveBeenCalledTimes(3)
-  current.chapterId = 'draft-chapter'
-  await generateAssistantNarrative({
-    request: { operation: 'append', instruction: '接着这份草稿写。', draftAction: 'extend',
-      pendingChanges: [{ targetId: 'draft-chapter', after: pendingDraft }] },
-    prepared: { bookId: 'draft-book', currentChapterId: 'draft-chapter', authorQuestion: '接着草稿写。', authorConversation: '作者：选第二种，回宿舍找弟弟。', authorAmendments: ['用弟弟的视角。'],
-      editBaseline: { book: { chapters: [{ id: 'draft-chapter', content: '' }] } } }
-  }, { readCurrent: () => current, resolveTarget: target => target,
-    readNarrative: () => ({ resolveContext, runTurn }) })
-  expect(runTurn.mock.calls.at(-1)[0].turn.instruction).toContain('接在本轮未采用草稿的最后一句之后')
-  expect(runTurn.mock.calls.at(-1)[0].turn.instruction).not.toContain('从当前章节末尾接续')
-  expect(runTurn.mock.calls.at(-1)[0].turn.instruction).toContain('作者：选第二种，回宿舍找弟弟。')
-  expect(runTurn.mock.calls.at(-1)[0].turn.instruction).toContain('用弟弟的视角。')
-  const savedOpening = '雷米已经交还了旧册。他穿过庭院。马夫招呼他上车。'
-  const range = '正文中段。'.repeat(1800)
-  const savedEnding = '马车停在学院门前。他还没有见到院长。'
-  current.markdown = `${savedOpening}\n\n${range}\n\n${savedEnding}`
-  current.document = createWritingDocument(current.markdown)
-  const revisedParagraph = '雷米在车上读完了信。他将信折好。这件事明天再问。'
-  runTurn.mockResolvedValue({ text: `:::narration\n${revisedParagraph}\n\n另起一段。` })
-  const longRevision = await generateAssistantNarrative({
-    request: { operation: 'replace', before: range, instruction: '改写这一段，接好前后文。' },
-    prepared: { bookId: 'draft-book', currentChapterId: 'draft-chapter', authorQuestion: '改写中段。',
-      editBaseline: { book: { chapters: [{ id: 'draft-chapter', content: current.markdown }] } } }
-  }, { readCurrent: () => current, resolveTarget: target => target,
-    readNarrative: () => ({ resolveContext, runTurn }) })
-  const revisionTurn = runTurn.mock.calls.at(-1)[0].turn
-  expect(revisionTurn.rewriteText).toBe(range)
-  expect(revisionTurn.instruction).toContain('【局部润色】')
-  expect(revisionTurn.planning).toBe('direct')
-  expect(revisionTurn.instruction).toContain(`位置前的相邻正式原文（用于衔接，保留原样）：\n${savedOpening}`)
-  expect(revisionTurn.instruction).toContain(`位置后的相邻正式原文（保留原样，生成内容需接到这里；不是此刻已发生的事件）：\n${savedEnding}`)
-  expect(longRevision.text).toBe(`${revisedParagraph}\n\n另起一段。`)
-  expect(current.markdown).toBe(`${savedOpening}\n\n${range}\n\n${savedEnding}`)
-  const failuresK3 = []
-  for (const [caseIndexK3, caseValueK3] of casesK3.entries()) {
-    const rowK3 = Array.isArray(caseValueK3) ? caseValueK3 : [caseValueK3]
-    try { await (async (taskId, intentMode) => {
-    const runTurn = vi.fn(async () => ({ text: '林昭推开门。', trace: { planningTranscript: 'discarded' } }))
-    const workflow = createNarrativeSceneWorkflow({ runTurn })
-    const narrativeContext = { messages: [{ role: 'assistant', content: '旧港仍在涨潮。' }], sceneSummary: null }
-    const result = await workflow.run({ task: { id: taskId }, request: { target: { revision: 'r3' }, intent: { narrativeContext } }, context: { envelope: {} } })
-    expect(runTurn).toHaveBeenCalledWith(expect.objectContaining({ intentMode, narrativeContext }))
-    expect(result.actions).toEqual([expect.objectContaining({ type: 'text-insert', content: '林昭推开门。' })])
-    expect(JSON.stringify(result)).not.toContain('planningTranscript')
-  })(...rowK3) } catch (errorK3) { failuresK3.push('#' + caseIndexK3 + ': ' + (errorK3 && errorK3.message)) }
-  }
-  if (failuresK3.length) throw new Error(failuresK3.join('\n'))
-})
-}
 
   it('rejects unknown narrative tasks without invoking the kernel turn', async () => {
     const runTurn = vi.fn()
@@ -1771,28 +1771,20 @@ it('runs %s through one isolated NarrativeKernel turn' + '（参数组合并）'
 })
 
 describe('authoring auxiliary workflow', () => {
-  {
-const casesK4 = [
-    ['authoring.next-actions', 'nextActions'],
-    ['authoring.dialogue-options', 'dialogueOptions'],
-    ['authoring.emergence', 'emergence'],
-    ['authoring.context.compact', 'compactContext'],
-    ['authoring.asset.summarize', 'summarizeAsset']
-  ]
-it('routes %s to %s without narrative agent looping' + '（参数组合并）', async () => {
-  const failuresK4 = []
-  for (const [caseIndexK4, caseValueK4] of casesK4.entries()) {
-    const rowK4 = Array.isArray(caseValueK4) ? caseValueK4 : [caseValueK4]
-    try { await (async (taskId, method) => {
-    const services = Object.fromEntries(['nextActions', 'dialogueOptions', 'emergence', 'compactContext', 'summarizeAsset'].map((name) => [name, vi.fn(async () => ({ value: name }))]))
-    const workflow = createAuthoringAuxiliaryWorkflow(services)
-    await workflow.run({ task: { id: taskId }, request: { target: { revision: 'r1' }, intent: {} }, context: { envelope: {} } })
-    expect(services[method]).toHaveBeenCalledOnce()
-  })(...rowK4) } catch (errorK4) { failuresK4.push('#' + caseIndexK4 + ': ' + (errorK4 && errorK4.message)) }
-  }
-  if (failuresK4.length) throw new Error(failuresK4.join('\n'))
-})
-}
+  it('routes auxiliary tasks directly to their services', async () => {
+    for (const [taskId, method] of [
+      ['authoring.next-actions', 'nextActions'],
+      ['authoring.dialogue-options', 'dialogueOptions'],
+      ['authoring.emergence', 'emergence'],
+      ['authoring.context.compact', 'compactContext'],
+      ['authoring.asset.summarize', 'summarizeAsset']
+    ]) {
+      const services = Object.fromEntries(['nextActions', 'dialogueOptions', 'emergence', 'compactContext', 'summarizeAsset'].map((name) => [name, vi.fn(async () => ({ value: name }))]))
+      const workflow = createAuthoringAuxiliaryWorkflow(services)
+      await workflow.run({ task: { id: taskId }, request: { target: { revision: 'r1' }, intent: {} }, context: { envelope: {} } })
+      expect(services[method], taskId).toHaveBeenCalledOnce()
+    }
+  })
 
   it('normalizes auxiliary outputs to typed suggestions, candidates, derived upserts and asset drafts', async () => {
     const services = {
@@ -2170,28 +2162,20 @@ const insertText = vi.fn(async () => { throw new Error('persist-failed') })
 })
 
 describe('memory trigger boundaries', () => {
-  {
-const casesK5 = [
-    ['prose-commit', true],
-    ['boundary', true],
-    ['explicit', true],
-    ['keystroke', false],
-    ['cursor-move', false]
-  ]
-it('handles %s with derive=%s' + '（参数组合并）', async () => {
-  const failuresK5 = []
-  for (const [caseIndexK5, caseValueK5] of casesK5.entries()) {
-    const rowK5 = Array.isArray(caseValueK5) ? caseValueK5 : [caseValueK5]
-    try { await (async (type, shouldDerive) => {
-    const calls = []
-    const triggers = createMemoryTriggers({ derive: (payload) => calls.push(payload) })
-    await triggers.handle({ type, projectId: 'p1', sourceRefs: ['chapter:1'], revision: 'r1' })
-    expect(calls.length > 0).toBe(shouldDerive)
-  })(...rowK5) } catch (errorK5) { failuresK5.push('#' + caseIndexK5 + ': ' + (errorK5 && errorK5.message)) }
-  }
-  if (failuresK5.length) throw new Error(failuresK5.join('\n'))
-})
-}
+  it('derives memory on committed changes and explicit requests only', async () => {
+    for (const [type, shouldDerive] of [
+      ['prose-commit', true],
+      ['boundary', true],
+      ['explicit', true],
+      ['keystroke', false],
+      ['cursor-move', false]
+    ]) {
+      const derive = vi.fn()
+      const triggers = createMemoryTriggers({ derive })
+      await triggers.handle({ type, projectId: 'p1', sourceRefs: ['chapter:1'], revision: 'r1' })
+      expect(derive, type).toHaveBeenCalledTimes(shouldDerive ? 1 : 0)
+    }
+  })
 
   it('forwards the edited-node delta without falling back to the whole chapter', async () => {
     const derive = vi.fn()
@@ -2442,50 +2426,28 @@ describe('inline suggestion provider credential gate', () => {
     vi.clearAllMocks()
   })
 
-  it('skips passive generation without provider credential（合并3例）', async () => {
+  it('only explains missing credentials on a manual request and releases the editor on failure', async () => {
     const { requestAdvisorTask } = await import('../services/advisorTaskService')
-    {
-      // 被动联想：无凭据 → 不发请求、不弹错、不产生请求指标。
-      const agent = useWritingAgent({ enabled: true, resolveProviderCredential: async () => false })
-      await agent.generate(SNAPSHOT, 16, false)
-      expect(requestAdvisorTask).not.toHaveBeenCalled()
-      expect(agent.error.value).toBe('')
-      expect(agent.generating.value).toBe(false)
-    }
-    {
-      // 手动触发：无凭据 → 给出可操作提示而不是 provider 报错。
-      const agent = useWritingAgent({ enabled: true, resolveProviderCredential: async () => false })
-      await agent.generate(SNAPSHOT, 16, true)
-      expect(requestAdvisorTask).not.toHaveBeenCalled()
-      expect(agent.error.value).toContain('配置模型服务')
-    }
-    {
-      // 对照：有凭据时请求照常发出（防过度拦截）。
-      const agent = useWritingAgent({ enabled: true, resolveProviderCredential: async () => true })
-      await agent.generate(SNAPSHOT, 16, true)
-      expect(requestAdvisorTask).toHaveBeenCalledTimes(1)
-    }
-    {
-      // 上下文编译发生在网络请求之前；即使同步抛错，请求 owner 和 spinner
-      // 也必须在同一个 finally 中释放，不能把编辑器永久锁在“正在续写”。
-      const brokenSnapshot = { ...SNAPSHOT }
-      Object.defineProperty(brokenSnapshot, 'contextCandidates', {
-        get() {
-          throw new Error('context compiler boom')
-        }
-      })
-      const agent = useWritingAgent({ enabled: true, resolveProviderCredential: async () => true })
-      await agent.generate(brokenSnapshot, 16, true)
-      expect(requestAdvisorTask).toHaveBeenCalledTimes(1)
-      expect(agent.requesting.value).toBe(false)
-      expect(agent.generating.value).toBe(false)
-      expect(agent.error.value).toContain('context compiler boom')
-    }
+    const offline = mountAgent(useWritingAgent, { enabled: true, resolveProviderCredential: async () => false })
+    await offline.generate(SNAPSHOT, 16, false)
+    expect(offline.error.value).toBe('')
+    await offline.generate(SNAPSHOT, 16, true)
+    expect(offline.error.value).toContain('配置模型服务')
+    expect(requestAdvisorTask).not.toHaveBeenCalled()
+
+    const agent = mountAgent(useWritingAgent, { enabled: true, resolveProviderCredential: async () => true })
+    await agent.generate({
+      ...SNAPSHOT, get contextCandidates() { throw new Error('context compiler boom') }
+    }, 16, true)
+    expect(requestAdvisorTask).not.toHaveBeenCalled()
+    expect(agent.requesting.value).toBe(false)
+    expect(agent.generating.value).toBe(false)
+    expect(agent.error.value).toContain('context compiler boom')
   })
 
-  it('keeps one editor owner: refuses manual trigger and drops late results（合并2例）', async () => {
+  it('ignores suggestions when another editor tool takes over', async () => {
     const { requestAdvisorTask } = await import('../services/advisorTaskService')
-    const agent = useWritingAgent({
+    const agent = mountAgent(useWritingAgent, {
       enabled: true,
       resolveProviderCredential: async () => true,
       getContext: () => SNAPSHOT,
@@ -2501,7 +2463,7 @@ describe('inline suggestion provider credential gate', () => {
     requestAdvisorTask.mockImplementationOnce(() => new Promise((resolve) => { resolveRequest = resolve }))
     let canPresent = true
     const onCandidateShown = vi.fn()
-    const lateAgent = useWritingAgent({
+    const lateAgent = mountAgent(useWritingAgent, {
       enabled: true,
       resolveProviderCredential: async () => true,
       getSnapshot: () => ({ ...SNAPSHOT, cursorPos: 16 }),
@@ -2522,56 +2484,24 @@ describe('inline suggestion provider credential gate', () => {
     expect(lateAgent.requesting.value).toBe(false)
   })
 
-    it('re-arms temporary cancellations (cursor/scope/tool) without suppressing later dwell; user rejection still suppresses', async () => {
+  it('allows a new suggestion after temporary interruptions but respects dismissal', async () => {
     vi.useFakeTimers()
     try {
       const { requestAdvisorTask } = await import('../services/advisorTaskService')
-      const snapshot = {
-        content: '潮水漫过台阶，林昭停下脚步，听见门后传来一阵很轻的呼吸。',
-        cursorPos: 30,
-        documentId: 'ch-cursor-rearm',
-        chapterId: 'ch-cursor-rearm',
-        editorFocused: true
-      }
-      const createAgent = () => useWritingAgent({
-        enabled: true,
-        debounceMs: 20,
-        resolveProviderCredential: async () => true,
-        getContext: () => snapshot,
-        getSnapshot: () => snapshot
-      })
-      const input = {
-        ...snapshot,
-        inputType: 'cursor',
-        currentNodeEmpty: false,
-        interactionOwner: WRITING_INTERACTION_OWNER.EDITOR
-      }
-
-      const cursorMoved = createAgent()
-      await cursorMoved.generate(snapshot, snapshot.cursorPos, true)
-      expect(cursorMoved.suggestion.value).toBeTruthy()
-      cursorMoved.cancel('cursor-move')
-      cursorMoved.onInput(input)
-      await vi.advanceTimersByTimeAsync(25)
-      expect(requestAdvisorTask).toHaveBeenCalledTimes(2)
-
-      requestAdvisorTask.mockClear()
-      const dismissed = createAgent()
-      await dismissed.generate(snapshot, snapshot.cursorPos, true)
-      dismissed.cancel('user')
-      dismissed.onInput(input)
-      await vi.advanceTimersByTimeAsync(25)
-      expect(requestAdvisorTask).toHaveBeenCalledTimes(1)
-
-      // 作用域切换与工具接管同为临时取消:回原落笔处可重新触发。
-      for (const reason of ['scope-change', 'tool-takeover']) {
+      const input = { ...SNAPSHOT, cursorPos: 16, editorFocused: true, inputType: 'cursor' }
+      for (const reason of ['cursor-move', 'scope-change', 'tool-takeover', 'user']) {
         requestAdvisorTask.mockClear()
-        const agent = createAgent()
-        await agent.generate(snapshot, snapshot.cursorPos, true)
+        const agent = mountAgent(useWritingAgent, {
+          enabled: true, debounceMs: 20, resolveProviderCredential: async () => true,
+          getContext: () => input, getSnapshot: () => input
+        })
+        agent.onInput(input)
+        await vi.advanceTimersByTimeAsync(25)
+        expect(agent.suggestion.value, reason).toBeTruthy()
         agent.cancel(reason)
         agent.onInput(input)
         await vi.advanceTimersByTimeAsync(25)
-        expect(requestAdvisorTask).toHaveBeenCalledTimes(2)
+        expect(requestAdvisorTask, reason).toHaveBeenCalledTimes(reason === 'user' ? 1 : 2)
       }
     } finally {
       vi.useRealTimers()
@@ -2725,7 +2655,7 @@ describe('inline writing agent page host', () => {
       requestAdvisorTask.mockImplementation(() => new Promise((resolve) => { resolveLate = resolve }))
       try {
         const live = { content: '潮水漫过台阶，林昭停下脚步，听见门后传来一阵很轻的呼吸。', cursorPos: 16, documentId: 'ch-a17-late', chapterId: 'ch-a17-late', editorFocused: true }
-        const agent = useWritingAgent({
+        const agent = mountAgent(useWritingAgent, {
           enabled: true,
           resolveProviderCredential: async () => true,
           getContext: () => live,
@@ -2824,7 +2754,7 @@ describe('ghost adoption consume after editor insert', () => {
       // 复现：编辑器插入同步推进快照正文后，consume 的二次 revision 校验
       // 把刚插入的内容判为“落笔处已变化”而返回空串（页面随即回滚）。
       let live = { content: '守卫在门口停下脚步，他握紧了手里的提灯。', cursorPos: 20, documentId: 'ch-1', chapterId: 'ch-1' }
-      const agent = useWritingAgent({
+      const agent = mountAgent(useWritingAgent, {
         enabled: true,
         resolveProviderCredential: async () => true,
         getSnapshot: () => live,
@@ -2843,7 +2773,7 @@ describe('ghost adoption consume after editor insert', () => {
     {
       // 守卫仍需生效：快照在插入之外被改变时，默认 consume 依旧拒绝。
       let live = { content: '潮水漫过台阶，林昭站在岸边看着灯。', cursorPos: 16, documentId: 'ch-1', chapterId: 'ch-1' }
-      const agent = useWritingAgent({
+      const agent = mountAgent(useWritingAgent, {
         enabled: true,
         resolveProviderCredential: async () => true,
         getSnapshot: () => live,

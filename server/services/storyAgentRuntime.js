@@ -5,6 +5,7 @@
 import { spawn } from 'node:child_process'
 import { preserveStoryAgentJournals } from './storyAgentJournals.js'
 import { existsSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { KIT_TASK_PLANE_ENDPOINT } from '../../shared/kitTaskPlane.js'
 
@@ -24,7 +25,8 @@ export async function startStoryAgentRuntime(env = process.env) {
   if (env.PINAX_STORYAGENT_ENABLED === '0') return null
   const endpoint = env.PINAX_ADAPTER_ENDPOINT || KIT_TASK_PLANE_ENDPOINT
   const configPath = env.PINAX_ADAPTER_CONFIG
-    || path.resolve(process.cwd(), 'adapters', 'pinax-adapter', '.external', 'pinax-adapter.json')
+    ? path.resolve(env.PINAX_ADAPTER_CONFIG)
+    : fileURLToPath(new URL('../storyagent.config.json', import.meta.url))
   const nextPackage = path.resolve(process.cwd(), '.runtime', 'storyagent-next')
   let nextReady = false
   try { nextReady = JSON.parse(readFileSync(path.join(nextPackage, 'runtime-source.json'), 'utf8')).assistantProtocolVersion === 2 } catch { /* no candidate */ }

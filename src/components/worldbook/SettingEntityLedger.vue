@@ -1,14 +1,12 @@
 <script setup>
 import { computed, ref, shallowRef, watch } from 'vue'
-import { liveQuery } from 'dexie'
+import { entityLedger, knowledgeChannels as channels, knowledgeBeliefs as attitudes } from '../../services/worldbook/ledgerPerspective.js'
 import WorldFactPassages from '../authoring/WorldFactPassages.vue'
 import { tr } from '../../i18n'
 import { worldbookEntityKey } from '../../services/project/knowledgeReadModel/identity'
-import { openLedgerDb } from '../../services/memory/ledger/ledgerDb'
 import { worldClaimLabel } from '../../services/memory/ledger/worldClaimLabel'
-import { readWorldFacts, readWorldPerspective } from '../../services/memory/ledger/worldModelWorkspace'
 
-const props = defineProps({ book: Object, worldbook: Object, busy: Boolean, entry: Object, scene: Object })
+const props = defineProps({ book: Object, worldbook: Object, busy: Boolean, entry: Object, scene: Object, chapterId: String })
 const emit = defineEmits(['entry', 'locate'])
 const sourceId = ref('')
 const view = ref('facts')
@@ -25,47 +23,39 @@ const opened = ref(true)
 const sceneTime = ref(true)
 const limit = ref(12)
 const result = shallowRef(null)
-const error = ref(false)
+const error = ref('')
 const dated = computed(() => Number.isSafeInteger(props.scene?.storyAt))
 const key = computed(() => worldbookEntityKey(props.worldbook.id, props.entry.id))
-const channels = { witnessed: '亲眼所见', heard: '听说', inferred: '推断', 'author-granted': '作者指定' }
-const attitudes = { active: '相信', confirmed: '已证实', disputed: '存疑', disproved: '已推翻', forgotten: '已遗忘' }
 
-watch([opened, key, () => props.book.id, () => props.entry.type,
-  () => sceneTime.value && dated.value ? props.scene.storyAt : null,
-  () => props.scene?.storyClock?.timelineId, () => props.scene?.storyClock?.eraId
-], async ([show, entityRef, bookId, kind, storyAt, timelineId, eraId], _, cleanup) => {
-  sourceId.value = ''; result.value = null; error.value = false; limit.value = 12
-  if (!show) return
-  let active = true, db, subscription
-  cleanup(() => { active = false; subscription?.unsubscribe(); db?.close() })
-  const openedDb = await openLedgerDb({ openTimeoutMs: 1500 })
-  if (!active) { openedDb.db?.close(); return }
-  if (!openedDb.ok) { error.value = true; return }
-  db = openedDb.db
-  const input = { scope: { domain: 'book', bookId }, storyAt, storyClock: timelineId ? { timelineId, eraId } : null }
-  subscription = liveQuery(() => db.transaction('r', ['factVersions', 'factDecisions', 'ledgerMeta', 'worldClaims', 'knowledgeEvents', 'evidenceSnapshots'], async () => {
-    const [facts, knowledge] = await Promise.all([readWorldFacts(db, { ...input, entityRef }), kind === 'character' ? readWorldPerspective(db, { ...input, actorKey: entityRef }) : null])
-    const ids = [...new Set((facts.items || []).flatMap(row => row.evidenceIds || []))]
-    const evidence = await db.evidenceSnapshots.bulkGet(ids)
-    const sources = new Map(evidence.filter(row => row && row.scope?.bookId === bookId && entities.value.get(row.sourceId)?.type === 'source').map(row => [row.id, row]))
-    return [facts, knowledge, sources]
-  })).subscribe({
-    next([facts, knowledge, sources]) {
-      if (!active) return
-      error.value = !facts.ok || (knowledge && !knowledge.ok)
-      result.value = error.value ? null : { facts, knowledge, sources }
-    },
-    error() { if (active) { error.value = true; result.value = null } }
-  })
-}, { flush: 'sync', immediate: true })
+const chapterTitle = source => props.book.chapters.find(row => row.id === source.chapterId)?.title || source.chapterId
+function locateSource(source) {
+  emit('locate', { chapterId: source.chapterId, contentHash: source.sourceRevision, start: source.offset, end: source.offset + source.quote.length, term: source.quote })
+}
+watch([opened, () => props.entry, () => props.book, () => props.scene, sceneTime, () => props.chapterId],
+  ([show, entry, book, scene, atScene, chapterId], _, cleanup) => {
+    sourceId.value = ''; result.value = null; error.value = ''; limit.value = 12
+    if (!show) return
+    const onError = cause => {
+      error.value = cause.message || tr('暂时无法读取本书的记录。')
+      result.value = null
+    }
+    try {
+      cleanup(entityLedger()({
+        book, entry, worldbook: props.worldbook,
+        // 关闭时点筛选只取消截止日期，人物经历仍按本场历法排序。
+        storyAt: atScene && dated.value ? scene.storyAt : null, storyClock: scene?.storyClock ?? null,
+        chapterId: atScene ? chapterId : undefined
+      }, value => { result.value = value; error.value = '' }, onError))
+    } catch (cause) { onError(cause) }
+  }, { immediate: true })
 </script>
 
 <template>
   <details class="entity-ledger" :open="opened" @toggle.self="opened = $event.currentTarget.open">
     <summary>{{ tr('本书世界模型') }}</summary>
     <label v-if="dated"><input v-model="sceneTime" type="checkbox" /> {{ tr('按本章末段的故事时点') }} · {{ scene.time || scene.storyClock?.eraId }} {{ scene.storyAt }}</label>
-    <p v-if="error" role="status">{{ tr('暂时无法读取本书的记录。') }}</p>
+    <label v-else-if="chapterId && result?.supportsChapterScope"><input v-model="sceneTime" type="checkbox" /> {{ tr('只看截至本章的记录') }}</label>
+    <p v-if="error" role="alert">{{ error }}</p>
     <p v-else-if="!result" role="status">{{ tr('加载中…') }}</p>
     <template v-else>
       <nav v-if="result.knowledge" class="ledger-views" :aria-label="tr('记录类型')">
@@ -88,7 +78,9 @@ watch([opened, key, () => props.book.id, () => props.entry.type,
         </div>
         <template v-if="sourceId === row.id">
           <blockquote v-for="source in (row.evidenceIds || []).map(id => result.sources.get(id)).filter(Boolean)" :key="source.id">
-            <strong>{{ entities.get(source.sourceId)?.name }}</strong><p>{{ source.quote }}</p>
+            <button v-if="source.chapterId" type="button" :disabled="busy" @click="locateSource(source)">{{ chapterTitle(source) }} ›</button>
+            <strong v-else>{{ entities.get(source.sourceId)?.name }}</strong>
+            <p>{{ source.quote }}</p>
           </blockquote>
         </template>
         <WorldFactPassages v-if="sourceId === row.id && !(row.evidenceIds || []).every(id => result.sources.has(id))" :book="book" :worldbook-id="worldbook.id" :scope="scope" :fact-version-id="row.factVersionId" :disabled="busy" @locate="locate" />
@@ -99,11 +91,16 @@ watch([opened, key, () => props.book.id, () => props.entry.type,
       <template v-else>
         <p v-if="result.knowledge.status === 'unknown'">{{ tr('当前记录不足以完整判断人物所知。') }}</p>
         <ul v-else-if="result.knowledge.items.length"><li v-for="row in result.knowledge.items.slice(0, limit)" :key="row.id">
-          {{ worldClaimLabel(row) }} <small>{{ tr(channels[row.channel] || '渠道未登记') }}{{ row.speaker ? ' · ' + row.speaker.label : '' }} · {{ tr(attitudes[row.belief] || '未表态') }}</small>
+          {{ worldClaimLabel(row) }} <small>{{ tr(channels[row.channel] || '渠道未登记') }}{{ row.speaker ? ' · ' + row.speaker.label : '' }}<template v-if="row.knownAt != null"> · {{ tr('故事时点') }} {{ row.knownAt }}</template> · {{ tr(attitudes[row.belief] || '未表态') }}</small>
+          <div v-if="row.source" class="entity-actions">
+            <button type="button" :disabled="busy" :title="row.source.quote" @click="locateSource(row.source)">{{ chapterTitle(row.source) }} ›</button>
+            <button v-if="row.attitudeSource" type="button" :disabled="busy" :title="row.attitudeSource.quote" @click="locateSource(row.attitudeSource)">{{ tr('态度变化') }} ›</button>
+          </div>
         </li></ul>
         <p v-else>{{ tr('此时没有已记录的获知。') }}</p>
         <p v-if="result.knowledge.dateUnknown || result.knowledge.incomparable">{{ tr('有些经历日期未定或历法无法比较。') }}</p>
       </template>
+      <p v-if="(view === 'knowledge' && result.knowledge ? result.knowledge : result.facts).recheck">{{ tr('部分原句已变化，请到章回结算复核。') }}</p>
       <button v-if="(view === 'knowledge' ? result.knowledge?.items.length : result.facts.items.length) > limit" type="button" @click="limit += 12">{{ tr('显示更多') }}</button>
     </template>
   </details>

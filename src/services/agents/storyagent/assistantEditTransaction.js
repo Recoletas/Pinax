@@ -11,11 +11,42 @@ const engine = createAssistantProposalEngine({
   parseCharacterEntryProfile,
   idFactory: () => `assistant-${globalThis.crypto.randomUUID()}`
 })
-export const { prepareAssistantProposal, selectAssistantProposalChanges, applyAssistantProposal } = engine
+export const { selectAssistantProposalChanges, applyAssistantProposal } = engine
+
+export function prepareAssistantProposal(input, options) {
+  const change = input.changes?.length === 1 && input.changes[0]
+  if (change?.kind === 'chapter' && change.field === 'content' && ['replace', 'delete'].includes(change.operation)) {
+    const refs = options.selections?.filter(ref => ref.sourceDocumentId === change.targetId && ref.text === change.before)
+    if (refs?.length === 1) {
+      const chapter = options.book.chapters.find(row => String(row.id) === change.targetId)
+      const match = /^(\d+)-(\d+)$/u.exec(refs[0].sourceLocator)
+      const body = chapter && documents.getChapterMarkdown(chapter)
+      if (!match || !body || body.slice(Number(match[1]), Number(match[2])) !== change.before) throw new Error('原文已变，请重新核对')
+      const raw = manuscriptText(chapter).replace(/^\uFEFF/u, '')
+      const offset = raw.length - body.length + Number(match[1])
+      return prepareLocatedDesktopEdits([{ ...change, source: { hash: sha256HexOfText(raw), offset } }], options)
+    }
+  }
+  return engine.prepareAssistantProposal(input, options)
+}
 
 // Desktop edit offsets were verified against the normalized file by the main
 // process. Translate them to the editor's body, which can omit its TXT title.
-export function prepareLocatedDesktopEdits(changes, { book, runId }) {
+export function prepareLocatedDesktopEdits(changes, { book, runId, worldbook }) {
+  const structured = changes.filter(change => !change.source)
+  if (structured.length) {
+    const result = engine.prepareAssistantProposal({ changes: structured }, { book, runId, worldbook })
+    const located = changes.filter(change => change.source)
+    if (!located.length) return result
+    const body = prepareLocatedDesktopEdits(located, { book, runId })
+    let i = 0, j = 0
+    result.changes = changes.map((change, index) => {
+      const row = change.source ? body.changes[i++] : result.changes[j++]
+      const changeId = 'change-' + (index + 1)
+      return { ...row, changeId, groupId: change.groupId || changeId }
+    })
+    return result
+  }
   const validated = validateAssistantChanges({ changes })
   const ranges = new Map()
   const chapterTexts = new Map()

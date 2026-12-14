@@ -1,4 +1,5 @@
 <script setup>
+import { workspaceLayoutStorage } from '../../services/workspace/workspaceLayoutStorage.js'
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { loadWritingBooks } from '../../services/writing/writingBooksRepository.js'
@@ -17,7 +18,6 @@ function chapterNameParts(title) {
 }
 import { isMachineLedgerEntry } from '../../services/worldbook/entryTableColumns.js'
 import WorkbenchIcon from './WorkbenchIcon.vue'
-import { listComicPages, createComicPage, saveComicPage } from '../../services/media/comicPageStore.js'
 
 const props = defineProps({ bookId: { type: String, required: true }, chapters: { type: Array, default: () => [] }, ideas: { type: Array, default: () => [] }, worldbook: { type: Object, default: null }, activeChapterId: { type: String, default: '' }, activeChapterTitle: { type: String, default: '' }, deleteChapters: { type: Function, default: null }, reorderChapters: { type: Function, default: null }, activeIdeaId: { type: String, default: '' }, beforeOpen: { type: Function, default: null }, createResource: { type: Function, default: null }, refreshWorldbook: { type: Function, default: null } })
 const emit = defineEmits(['manage-worldbook', 'import-chapter'])
@@ -60,9 +60,8 @@ const toolsPanel = ref(null)
 const toolsPosition = ref({})
 let toolsTrigger = null
 const viewStorageKey = () => `pinax-directory-view:v1:${props.bookId}`
-const comics = ref([])
 const assets = ref([])
-const reloadAssets = () => { comics.value = listComicPages({ projectId: props.bookId }); assets.value = listNarrativeAssets({ projectId: props.bookId }) }
+const reloadAssets = () => { assets.value = listNarrativeAssets({ projectId: props.bookId }) }
 const unsubscribe = subscribeNarrativeAssets(reloadAssets)
 const resource = (type, id, extra = {}) => ({ type, id: String(id), bookId: props.bookId, worldbookId: ['entry', 'source'].includes(type) ? String(props.worldbook?.id || '') : '', ...extra })
 const sourceMirror = source => (props.worldbook?.entries || []).find(entry => entry.type === 'source' && String(entry.metadata?.sourceDocumentId || entry.id) === String(source.id))
@@ -73,7 +72,6 @@ const catalog = computed(() => [
   ...props.ideas.map(item => ({ title: item.title || '未命名构思', label: '构思', icon: 'idea', folder: 'ideas', resource: resource('exploration', item.id) })),
   ...(props.worldbook?.entries || []).filter(item => !isMachineLedgerEntry(item) && !(item.type === 'source' && (props.worldbook?.sourceDocuments || []).some(source => String(source.id) === String(item.metadata?.sourceDocumentId || item.id)))).map(item => ({ title: item.name || item.title || '未命名设定', settingType: item.type, label: ({ character: '人物', location: '地点', organization: '组织', event: '事件', rule: '规则', item: '物品', lore: '背景', style: '文风', source: '来源' })[item.type] || '设定', icon: ({ character: 'character-file', location: 'location-file', organization: 'organization-file', event: 'event-file', source: 'source-file' })[item.type] || 'setting-file', folder: item.type === 'source' ? 'sources' : 'settings', readonly: item.type === 'source', resource: resource('entry', item.id) })),
   ...(props.worldbook?.sourceDocuments || []).map(item => ({ aliases: sourceMirror(item) ? [directoryResourceKey(resource('entry', sourceMirror(item).id))] : [], title: sourceMirror(item)?.name || item.title || '未命名资料', label: '资料', icon: 'source-file', folder: 'sources', readonly: true, resource: resource('source', item.id, { contentHash: item.contentHash || '' }) })),
-  ...comics.value.map(item => ({ title: item.title, label: '漫画', icon: 'comics', folder: 'comics', resource: resource('comic', item.id) })),
   ...assets.value.map(item => ({ title: item.title || '未命名素材', label: item.kind === 'reference-image' || item.mediaAssetId ? '图片' : '素材', icon: 'image', folder: 'assets', readonly: true, resource: resource('asset', item.id) }))
 ])
 const rows = computed(() => directoryRows(directory.value, catalog.value, { worldbook: props.worldbook }))
@@ -118,7 +116,6 @@ const destinations = computed(() => rows.value.filter(row => {
 const activeKey = computed(() => {
   const active = host?.state.hidden ? null : host?.state.views.find(view => view.id === host.state.mainModuleId)
   if (active?.resource?.type === 'settings-editor' && active.resource.entryId) return directoryResourceKey(resource('entry', active.resource.entryId))
-  if (active?.resource.type === 'comic-editor' && active.resource.pageId) return directoryResourceKey(resource('comic', active.resource.pageId))
   if (active?.resource.type === 'home') return ''
   if (active && !['chapter', 'exploration'].includes(active.resource.type)) return directoryResourceKey(active.resource)
   return directoryResourceKey(resource(props.activeIdeaId ? 'exploration' : 'chapter', props.activeIdeaId || props.activeChapterId))
@@ -137,7 +134,7 @@ watch(() => props.bookId, () => { query.value = ''; filter.value = ''; filterOpe
 watch(chosen, row => { rename.value = row?.title || ''; destination.value = ownerParent(row?.parentId || ''); linkTarget.value = ''; linkQuery.value = '' })
 function restoreView() {
   try {
-    const value = JSON.parse(localStorage.getItem(viewStorageKey()))
+    const value = JSON.parse(workspaceLayoutStorage().getItem(viewStorageKey()))
     knownCategories = new Set(Array.isArray(value?.categoryGroups) ? value.categoryGroups : [])
     const saved = Array.isArray(value?.closed) ? value.closed.filter(id => typeof id === 'string' && (id.startsWith('worldbook-category:') || rows.value.some(folder => folder.folder && folder.id === id))) : []
     closed.value = new Set([...saved, ...(!value?.groupedDefault ? rows.value.filter(folder => folder.folder && folder.id !== 'manuscript').map(folder => folder.id) : [])])
@@ -152,7 +149,7 @@ function initializeCategories(items) {
 }
 watch(rows, initializeCategories, { flush: 'sync' })
 watch(closed, value => {
-  try { localStorage.setItem(viewStorageKey(), JSON.stringify({ groupedDefault: true, closed: [...value], categoryGroups: [...knownCategories] })) } catch { /* Directory content uses its own explicit save errors. */ }
+  try { workspaceLayoutStorage().setItem(viewStorageKey(), JSON.stringify({ groupedDefault: true, closed: [...value], categoryGroups: [...knownCategories] })) } catch { /* Directory content uses its own explicit save errors. */ }
 }, { deep: true, flush: 'sync' })
 async function showTools(row, event) {
   if (opening.value) return
@@ -204,11 +201,10 @@ window.addEventListener('keydown', dismissTools)
 window.addEventListener('resize', closeTools)
 window.addEventListener('scroll', scrollTools, true)
 onBeforeUnmount(() => { window.removeEventListener('pointerdown', outsideTools); window.removeEventListener('keydown', dismissTools); window.removeEventListener('resize', closeTools); window.removeEventListener('scroll', scrollTools, true); endDrag() })
-function changed(event) { if (event.detail?.bookId === props.bookId || event.key === DIRECTORY_PREFIX + props.bookId || event.type === 'pinax-comic-pages-changed' || event.key === 'comic_pages_v1') reload() }
-window.addEventListener('pinax-comic-pages-changed', changed)
+function changed(event) { if (event.detail?.bookId === props.bookId || event.key === DIRECTORY_PREFIX + props.bookId) reload() }
 window.addEventListener('pinax-project-directory-changed', changed)
 window.addEventListener('storage', changed)
-onBeforeUnmount(() => { unsubscribe(); window.removeEventListener('pinax-comic-pages-changed', changed); window.removeEventListener('pinax-project-directory-changed', changed); window.removeEventListener('storage', changed) })
+onBeforeUnmount(() => { unsubscribe(); window.removeEventListener('pinax-project-directory-changed', changed); window.removeEventListener('storage', changed) })
 function mutate(next) {
   if (loadFailed.value) return false
   const previous = directory.value
@@ -300,7 +296,7 @@ async function open(row, group = 'main') {
   try {
     if (props.beforeOpen && await props.beforeOpen() === false || !await host.prepareOpen(group)) { error.value = host.state.notice || '请先处理当前文稿的保存或待确认内容。'; return }
     if (props.bookId !== bookId || !rows.value.some(item => item.key === row.key)) return
-    const ref = row.resource.type === 'comic' ? { type: 'comic-editor', bookId, pageId: row.resource.id } : row.resource.type === 'entry' && !row.readonly ? { ...row.resource, type: 'settings-editor', id: '', entryId: row.resource.id, settingsView: 'detail', settingsCategory: '', focusEntry: true, entryRequestId: crypto.randomUUID() } : row.resource
+    const ref = row.resource.type === 'entry' && !row.readonly ? { ...row.resource, type: 'settings-editor', id: '', entryId: row.resource.id, settingsView: 'detail', settingsCategory: '', focusEntry: true, entryRequestId: crypto.randomUUID() } : row.resource
     if (!await host.openAt(ref, group)) error.value = host.state.notice || '未能打开，请先处理当前修改。'
     else { host.state.directoryOpen = false; closeTools() }
   } catch (cause) { error.value = cause.message || '未能打开，当前内容已保留。' }
@@ -318,17 +314,15 @@ async function requestChapterImport() {
 }
 
 async function createContent(type) {
-  if (opening.value || (type !== 'comic' && !props.createResource)) return
+  if (opening.value || !props.createResource) return
   const bookId = props.bookId
-  const parentId = creationParent(type === 'comic' ? 'comics' : type === 'chapter' ? 'manuscript' : 'ideas')
+  const parentId = creationParent(type === 'chapter' ? 'manuscript' : 'ideas')
   closeTools()
   opening.value = true
   try {
     if (props.beforeOpen && await props.beforeOpen() === false || !await host.prepareOpen('main')) { error.value = host.state.notice || '请先保存当前修改。'; return }
     if (props.bookId !== bookId) return
-    const page = type === 'comic' ? saveComicPage(createComicPage({ projectId: bookId, title: '新漫画页', panels: Array.from({ length: 4 }, (_, index) => ({ order: index + 1, visual: '' })) })) : null
-    if (page) reloadAssets()
-    const ref = page ? resource('comic', page.id) : await props.createResource(type)
+    const ref = await props.createResource(type)
     if (props.bookId !== bookId) return
     if (!ref) { error.value = '未能新建，请先处理当前文稿。'; return }
     await nextTick()
@@ -338,8 +332,7 @@ async function createContent(type) {
       select(row); reveal(rows.value.find(item => item.key === row.key) || row)
       if (!saved) error.value = `内容已新建，但归档未成功。${error.value}`
     }
-    if (type === 'comic') { if (!await host.openAt({ type: 'comic-editor', bookId, pageId: ref.id }, 'main')) error.value = '漫画页已保存，可从目录重新打开。' }
-    else host.showPrimary()
+    host.showPrimary()
     host.state.directoryOpen = false
   } catch (cause) { error.value = cause.message || '未能新建，请重试。' } finally { opening.value = false }
 }
@@ -579,7 +572,7 @@ function drop(event, row = null) {
 <template>
   <section class="project-directory" aria-label="作品文件目录" data-test="project-directory">
     <div class="directory-project"><WorkbenchIcon name="project" :size="15" /><select :value="bookId" :disabled="opening" :aria-label="tr('切换作品')" @change="selectProject"><option v-for="project in projects" :key="project.id" :value="String(project.id)">{{ project.title || tr('未命名作品') }}</option></select><div class="directory-heading-actions">
-      <details class="directory-create"><summary :aria-label="tr('新建内容')" :title="tr('新建内容')"><WorkbenchIcon name="plus" :size="17" /></summary><div @click="$event.currentTarget.closest('details').open = false"><button type="button" @click="createContent('chapter')">{{ tr('章节') }}</button><button type="button" @click="requestChapterImport">{{ tr('导入章节…') }}</button><button type="button" @click="createContent('exploration')">{{ tr('构思') }}</button><button type="button" @click="createContent('comic')">{{ tr('漫画页') }}</button><button type="button" @click="startCreation('entry')">{{ tr('设定') }}</button><button type="button" @click="startCreation('import')">{{ tr('导入资料') }}</button><button type="button" @click="beginFolder">{{ tr('文件夹') }}</button></div></details>
+      <details class="directory-create"><summary :aria-label="tr('新建内容')" :title="tr('新建内容')"><WorkbenchIcon name="plus" :size="17" /></summary><div @click="$event.currentTarget.closest('details').open = false"><button type="button" @click="createContent('chapter')">{{ tr('章节') }}</button><button type="button" @click="requestChapterImport">{{ tr('导入章节…') }}</button><button type="button" @click="createContent('exploration')">{{ tr('构思') }}</button><button type="button" @click="startCreation('entry')">{{ tr('设定') }}</button><button type="button" @click="startCreation('import')">{{ tr('导入资料') }}</button><button type="button" @click="beginFolder">{{ tr('文件夹') }}</button></div></details>
       <button type="button" :title="tr('筛选类型')" :aria-label="tr('筛选类型')" :aria-expanded="filterOpen || Boolean(filter)" :class="{ 'is-filtered': filter }" @click="filterOpen = !filterOpen"><WorkbenchIcon name="filter" :size="14" /></button>
       <button type="button" :title="tr('刷新目录')" :aria-label="tr('刷新目录')" @click="reload"><WorkbenchIcon name="refresh" :size="14" /></button>
     </div></div>
@@ -588,7 +581,7 @@ function drop(event, row = null) {
       <div class="directory-search"><WorkbenchIcon name="search" :size="13" /><input v-model="query" type="search" :placeholder="tr('搜索本书内容')" :aria-label="tr('搜索本书内容')" /></div>
       <button v-if="!batchMode && chapters.length > 1" type="button" class="directory-multi" :title="tr('多选章节')" :aria-label="tr('多选章节')" @click="enterBatchMode"><WorkbenchIcon name="list-checks" :size="15" /></button>
     </div>
-    <div v-if="filterOpen || filter" class="directory-controls"><select v-model="filter" :aria-label="tr('按类型筛选')"><option value="">{{ tr('全部类型') }}</option><option value="chapter">{{ tr('章节') }}</option><option value="exploration">{{ tr('构思') }}</option><option value="entry">{{ tr('设定') }}</option><option value="source">{{ tr('资料 · 只读') }}</option><option value="sources">{{ tr('项目文档 · 只读') }}</option><option value="map-editor">{{ tr('地图') }}</option><option value="comic">{{ tr('漫画') }}</option><option value="asset">{{ tr('素材') }}</option></select><button type="button" :aria-label="tr('清除类型筛选')" @click="filter = ''; filterOpen = false"><WorkbenchIcon name="close" :size="14" /></button></div>
+    <div v-if="filterOpen || filter" class="directory-controls"><select v-model="filter" :aria-label="tr('按类型筛选')"><option value="">{{ tr('全部类型') }}</option><option value="chapter">{{ tr('章节') }}</option><option value="exploration">{{ tr('构思') }}</option><option value="entry">{{ tr('设定') }}</option><option value="source">{{ tr('资料 · 只读') }}</option><option value="sources">{{ tr('项目文档 · 只读') }}</option><option value="map-editor">{{ tr('地图') }}</option><option value="asset">{{ tr('素材') }}</option></select><button type="button" :aria-label="tr('清除类型筛选')" @click="filter = ''; filterOpen = false"><WorkbenchIcon name="close" :size="14" /></button></div>
     <div v-if="filtering" class="directory-filter-summary"><span>{{ tr('{count} 项', { count: visible.length }) }}</span><button type="button" @click="query = ''; filter = ''">{{ tr('清除筛选') }}</button></div>
     <p v-if="error" class="directory-notice" role="alert">{{ tr(error) }}</p>
     <div ref="tree" role="tree" aria-multiselectable="true" :aria-label="tr('文件目录')" :aria-busy="opening" class="directory-tree" @dragleave="dragLeave">
@@ -615,7 +608,6 @@ function drop(event, row = null) {
               <button type="button" role="menuitem" :disabled="opening" @click="requestChapterImport">{{ tr('导入章节…') }}</button>
               <button type="button" role="menuitem" :disabled="!createResource || opening" @click="createContent('exploration')">{{ tr('构思') }}</button>
               <button type="button" role="menuitem" :disabled="opening" @click="startCreation('entry')">{{ tr('设定…') }}</button>
-              <button type="button" role="menuitem" :disabled="opening" @click="createContent('comic')">{{ tr('漫画页') }}</button>
               <button type="button" role="menuitem" :disabled="opening" @click="startCreation('import')">{{ tr('导入资料…') }}</button>
             </div>
           </div>

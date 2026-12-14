@@ -1,13 +1,16 @@
 <script setup>
 import { computed, defineAsyncComponent, nextTick, reactive, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { tr } from '../../i18n/index.js'
-import { useWorldStore, worldbookEntryEditFingerprint } from '../../stores/worldStore.js'
+import { useWorldStore, worldbookEntryEditFingerprint, entryWriteOptions } from '../../stores/worldStore.js'
 import { buildGraph, entryCatDirOf, CAT_DIRS } from '../../services/worldbook/entryBrowserModel.js'
 import { isMachineLedgerEntry } from '../../services/worldbook/entryTableColumns.js'
 import { applyRelationRows, relationRowsFromEntry } from '../../services/worldbook/entryRelations.js'
 import { renameEntryKeys } from '../../services/worldbook/entryProfileTemplates.js'
 import { readEntryPanelDraft, saveEntryPanelDraft, clearEntryPanelDraft } from '../../services/worldbook/entryPanelDraft.js'
 import { useWorldbookKnowledgeSearch } from '../../composables/useWorldbookKnowledgeSearch.js'
+import { useKernelObjectEditor, objectSections, objectStatuses } from '../../composables/useKernelObjectEditor.js'
+import { kernelRequest } from '../../services/writing/kernelWritingBook.js'
+import KernelObjectFilters from './KernelObjectFilters.vue'
 import EntryProfileEditor from './EntryProfileEditor.vue'
 import SettingUsagePanel from './SettingUsagePanel.vue'
 import SettingContextPanel from './SettingContextPanel.vue'
@@ -55,6 +58,15 @@ const pendingRelation = ref(null)
 const relationTarget = ref('')
 const busy = ref(false)
 const draft = reactive({ id: '', worldbookId: '', name: '', content: '', fingerprint: '' })
+const objectEditor = useKernelObjectEditor(props, draft, notice)
+const { enabled: kernel, text: bodyText, section, filters } = objectEditor
+const kernelHits = ref(null)
+watch(query, () => { kernelHits.value = null })
+watch(section, () => nextTick(resizeBody))
+function changeFilter(key, value) {
+  if (key) filters[key] = value
+  else for (const name of Object.keys(filters)) filters[name] = ''
+}
 const baseEditor = ref(null)
 const table = ref(null)
 const ledger = ref(null)
@@ -74,14 +86,15 @@ function profileChanged(value, scope) {
 async function saveProfile(value) {
   if (busy.value || composing || !current.value || value.entryId !== draft.id || value.scopeKey !== draft.worldbookId) return
   const worldbookId = draft.worldbookId, entryId = draft.id
-  if (worldbookEntryEditFingerprint(current.value) !== profileBaseline.value) { notice.value = tr('设定已有新版本，属性输入已保留。请载入最新内容后再整理。'); return }
+  if (!kernel.value && worldbookEntryEditFingerprint(current.value) !== profileBaseline.value) { notice.value = tr('设定已有新版本，属性输入已保留。请载入最新内容后再整理。'); return }
   if (!await save()) return
   if (draft.worldbookId !== worldbookId || draft.id !== entryId) return
   busy.value = true; profileSaving.value = true
   try {
-    const saved = await store.updateEntry(worldbookId, entryId, { profile: value.profile, ...(value.overwrite ? { content: value.content } : {}) }, { expectedFingerprint: draft.fingerprint })
+    const saved = await store.updateEntry(worldbookId, entryId, { profile: value.profile, ...(value.overwrite ? { content: value.content } : {}) }, entryWriteOptions(current.value, profileBaseline.value))
     if (draft.worldbookId !== worldbookId || draft.id !== entryId) return
     draft.fingerprint = worldbookEntryEditFingerprint(saved)
+    if (kernel.value) objectEditor.expectedHash.value = saved.kernelSourceHash
     if (value.overwrite) draft.content = saved.content
     profileBaseline.value = draft.fingerprint
     profileDraft.value = null; retainedProfile.value = null
@@ -93,11 +106,14 @@ async function saveProfile(value) {
 }
 let composing = false
 let pendingSave = null
-const entries = computed(() => (props.worldbook.entries || []).filter(entry => !isMachineLedgerEntry(entry)))
+const entries = computed(() => [...(props.worldbook.entries || []).filter(entry => !isMachineLedgerEntry(entry)), ...objectEditor.extra.value])
 const categories = computed(() => [...new Set([...CAT_DIRS.filter(item => item !== '资料'), ...entries.value.map(entryCatDirOf)])])
 const knowledge = useWorldbookKnowledgeSearch({ bookId: () => props.bookId, worldbook: () => props.worldbook, query, category })
 const { searching, result: searchResult, error: searchError, hitIds, relatedIds, missingCount } = knowledge
 const visible = computed(() => {
+  if (kernel.value) return entries.value.filter(entry => kernelHits.value
+    ? kernelHits.value.has(entry.id) && objectEditor.matches(entry, '')
+    : (!category.value || entryCatDirOf(entry) === category.value) && objectEditor.matches(entry, query.value.trim()))
   if (searchResult.value) {
     const byId = new Map(entries.value.map(entry => [String(entry.id), entry]))
     return [...knowledge.visibleIds.value].map(id => byId.get(id)).filter(Boolean)
@@ -105,7 +121,7 @@ const visible = computed(() => {
   return entries.value.filter(entry => (!category.value || entryCatDirOf(entry) === category.value) && (!query.value || `${entry.name || ''}\n${entry.content || ''}`.toLocaleLowerCase().includes(query.value.toLocaleLowerCase())))
 })
 const current = computed(() => entries.value.find(entry => entry.id === selectedId.value))
-const dirty = computed(() => Boolean(draft.id && (draft.name !== String(current.value?.name || '') || draft.content !== String(current.value?.content || ''))))
+const dirty = computed(() => Boolean(draft.id && (objectEditor.dirty.value || draft.name !== String(current.value?.name || '') || draft.content !== String(current.value?.content || ''))))
 const graph = computed(() => buildGraph(props.worldbook))
 const inspectorGraph = computed(() => {
   if (graphScope.value === 'all' || !selectedId.value) return graph.value
@@ -138,6 +154,7 @@ const chips = computed(() => {
 const effectiveMode = computed(() => mode.value)
 
 function loadDraft(entry) {
+  if (draft.id !== (entry?.id || '')) section.value = 'canonical_facts'
   if (draft.id !== (entry?.id || '')) managementDraft.value = null
   if (draft.id !== (entry?.id || '') || draft.worldbookId !== props.worldbook.id) {
     const retained = entry && readEntryPanelDraft(props.worldbook.id, entry.id, 'workspace-profile')
@@ -152,6 +169,7 @@ function loadDraft(entry) {
   draft.content = String(entry?.content || '')
   draft.fingerprint = entry ? worldbookEntryEditFingerprint(entry) : ''
   const retained = entry && readEntryPanelDraft(props.worldbook.id, entry.id, 'workspace')
+  objectEditor.load(entry, retained?.kernel)
   if (retained?.draft) {
     draft.name = retained.draft.name; draft.content = retained.draft.content; draft.fingerprint = retained.baseline
     if (retained.baseline !== worldbookEntryEditFingerprint(entry)) notice.value = tr('条目已有新版本，保留了上次输入。')
@@ -164,6 +182,13 @@ function resizeBody() {
   node.style.height = 'auto'
   node.style.height = `${Math.max(120, node.scrollHeight)}px`
 }
+function retainDraft() {
+  const ok = saveEntryPanelDraft(draft.worldbookId, draft.id, 'workspace', {
+    baseline: draft.fingerprint, draft: { name: draft.name, content: draft.content },
+    ...(kernel.value ? { kernel: objectEditor.snapshot() } : {})
+  })
+  if (kernel.value && !ok) notice.value = tr('设定草稿未能保存，当前输入已保留。')
+}
 async function save() {
   if (pendingSave) return pendingSave
   if (composing) return false
@@ -171,18 +196,25 @@ async function save() {
   if (!draft.name.trim()) { notice.value = tr('请填写名称，输入已保留。'); return false }
   const entry = current.value
   if (!entry || entry.id !== draft.id || props.worldbook.id !== draft.worldbookId) { notice.value = tr('条目已失效，输入已保留。'); return false }
+  const sections = objectEditor.snapshot()
+  if (sections && !sections.expectedHash) { notice.value = tr('设定文件已在外部修改，请先重新载入。'); return false }
   const target = { ...draft }
   busy.value = true
   pendingSave = (async () => {
     try {
-      const saved = await store.updateEntry(target.worldbookId, target.id, { name: target.name.trim(), content: target.content, keys: renameEntryKeys({ keys: entry.keys, previousName: entry.name, nextName: target.name.trim() }) }, { expectedFingerprint: target.fingerprint })
+      const saved = await store.updateEntry(target.worldbookId, target.id, {
+        name: target.name.trim(), content: target.content,
+        keys: renameEntryKeys({ keys: entry.keys, previousName: entry.name, nextName: target.name.trim() }),
+        ...(sections ? { kernelSections: sections.changes } : {})
+      }, entryWriteOptions(entry, sections?.expectedHash ?? target.fingerprint))
       // Keep edits typed while an earlier save was in flight.
       if (draft.id === target.id && draft.worldbookId === target.worldbookId) {
+        objectEditor.saved(saved, sections)
         if (profileBaseline.value === target.fingerprint) profileBaseline.value = worldbookEntryEditFingerprint(saved)
         draft.fingerprint = worldbookEntryEditFingerprint(saved)
         if (draft.name === target.name) draft.name = saved.name
-        if (draft.name === saved.name && draft.content === target.content) clearEntryPanelDraft(target.worldbookId, target.id, 'workspace')
-        else saveEntryPanelDraft(target.worldbookId, target.id, 'workspace', { baseline: draft.fingerprint, draft: { name: draft.name, content: draft.content } })
+        if (draft.name === saved.name && draft.content === target.content && !objectEditor.dirty.value) clearEntryPanelDraft(target.worldbookId, target.id, 'workspace')
+        else retainDraft()
       }
       notice.value = ''
       return true
@@ -224,6 +256,13 @@ async function searchRelations(event) {
   const scope = { bookId: props.bookId, worldbookId: props.worldbook.id, query: query.value, category: category.value }
   if (!await flushAll()) return
   if (scope.bookId !== props.bookId || scope.worldbookId !== props.worldbook.id || scope.query !== query.value || scope.category !== category.value) return
+  if (kernel.value) {
+    try {
+      const hits = kernelRequest('assistant.findSettings', { query: scope.query, review: true }, scope.worldbookId)
+      kernelHits.value = new Set(hits.map(hit => hit.id))
+    } catch (error) { notice.value = error.message }
+    return
+  }
   await knowledge.run()
 }
 async function chooseCategory(value) {
@@ -252,10 +291,11 @@ async function confirmRelation() {
   if (!entries.value.some(entry => entry.id === pending.toId)) { notice.value = tr('关联对象已不存在，请取消这次关联。'); return }
   busy.value = true
   try {
-    const rows = relationRowsFromEntry(pending.from)
-    if (!rows.some(row => row.to === pending.toId)) rows.push({ to: pending.toId, type: '', stance: '', covert: false, weight: 2, src: 'declared' })
-    await store.updateEntry(pending.worldbookId, pending.from.id, applyRelationRows(pending.from, rows), { expectedFingerprint: worldbookEntryEditFingerprint(pending.from) })
+    const rows = kernel.value ? [...(pending.from.relations || [])] : relationRowsFromEntry(pending.from)
+    if (!rows.some(row => row.to === pending.toId)) rows.push(kernel.value ? { to: pending.toId, type: 'related_to' } : { to: pending.toId, type: '', stance: '', covert: false, weight: 2, src: 'declared' })
+    await store.updateEntry(pending.worldbookId, pending.from.id, kernel.value ? { relations: rows } : applyRelationRows(pending.from, rows), entryWriteOptions(pending.from))
     pendingRelation.value = null; relationTarget.value = ''; notice.value = ''
+    await nextTick()
     if (current.value?.id === pending.from.id && !dirty.value) loadDraft(current.value)
   } catch (error) { notice.value = String(error.message || error) }
   finally { busy.value = false }
@@ -279,12 +319,13 @@ async function created(resources) {
 async function saveManagement() {
   const pending = managementDraft.value
   if (!pending || busy.value || !current.value || pending.entryId !== draft.id) return
-  if (worldbookEntryEditFingerprint(current.value) !== pending.baseline) { notice.value = tr('设定已有新版本，管理输入已保留。'); return }
+  if (!kernel.value && worldbookEntryEditFingerprint(current.value) !== pending.baseline) { notice.value = tr('设定已有新版本，管理输入已保留。'); return }
   const worldbookId = props.worldbook.id, entryId = draft.id
+  const previousVersion = draft.fingerprint
   if (!await save() || props.worldbook.id !== worldbookId || draft.id !== entryId) return
   busy.value = true
   try {
-    const saved = await store.updateEntry(worldbookId, entryId, pending.updates, { expectedFingerprint: draft.fingerprint })
+    const saved = await store.updateEntry(worldbookId, entryId, pending.updates, entryWriteOptions(current.value, pending.baseline === previousVersion ? draft.fingerprint : pending.baseline))
     if (props.worldbook.id !== worldbookId || draft.id !== entryId) return
     managementDraft.value = null; management.value?.reset(saved)
     loadDraft(saved); category.value = entryCatDirOf(saved); notice.value = ''
@@ -317,7 +358,7 @@ async function confirmDelete() {
   if (!target || busy.value || target.worldbookId !== props.worldbook.id) return
   busy.value = true
   try {
-    await store.deleteEntry(target.worldbookId, target.entry.id, { expectedFingerprint: worldbookEntryEditFingerprint(target.entry), expectedWorldbookRevision: target.revision })
+    await store.deleteEntry(target.worldbookId, target.entry.id, entryWriteOptions(target.entry, undefined, target.revision))
     if (target.worldbookId !== props.worldbook.id) return
     clearEntryPanelDraft(target.worldbookId, target.entry.id, 'workspace'); clearEntryPanelDraft(target.worldbookId, target.entry.id, 'workspace-profile')
     deleteDialog.value?.close(); deleteRequest.value = null; managementDraft.value = null
@@ -336,7 +377,8 @@ async function selectGraphEntry(entry) { if (await selectEntry(entry)) { inspect
 async function locateUsage(hit) {
   const bookId = props.bookId, worldbookId = props.worldbook.id
   if (!host || !await flushAll() || bookId !== props.bookId || worldbookId !== props.worldbook.id) return
-  await host.openAt({ type: 'chapter', bookId, id: hit.chapterId, nodeId: hit.nodeId, start: hit.start, end: hit.end, matchText: hit.term }, 'main')
+  await host.openAt({ type: 'chapter', bookId, id: hit.chapterId, nodeId: hit.nodeId, contentHash: hit.contentHash,
+    start: hit.start, end: hit.end, matchText: hit.term }, 'main')
 }
 async function openContextMap(target = {}) {
   const bookId = props.bookId, worldbookId = props.worldbook.id
@@ -368,11 +410,12 @@ watch(() => props.entryRequestId, async id => {
 watch(() => props.initialEntryId, id => { if (id && id !== selectedId.value) void selectEntry(entries.value.find(entry => entry.id === id)) })
 watch(() => current.value, (entry, previous) => {
   if (!entry) { if (!draft.id) loadDraft(null); return }
+  if (kernel.value && (busy.value || objectEditor.dirty.value)) return
   if (entry.id === draft.id && draft.name === String(previous?.name || '') && draft.content === String(previous?.content || '')) loadDraft(entry)
 })
 watch([selectedId, mode, category], () => emit('navigation', { entryId: selectedId.value, settingsView: mode.value, settingsCategory: category.value }))
-watch(() => [draft.name, draft.content], () => {
-  if (draft.id && dirty.value) saveEntryPanelDraft(draft.worldbookId, draft.id, 'workspace', { baseline: draft.fingerprint, draft: { name: draft.name, content: draft.content } })
+watch(() => [draft.name, draft.content, objectEditor.changed.value], () => {
+  if (draft.id && dirty.value) retainDraft()
 }, { flush: 'post' })
 async function refreshFromStorage() {
   await props.reload?.()
@@ -415,15 +458,20 @@ defineExpose({ flushAll })
       </header>
     <main class="setting-content-main">
       <div v-if="pendingRelation" class="setting-relation-confirm" role="status"><span>{{ pendingRelation.from.name }} → {{ pendingRelation.toName }}</span><button type="button" :disabled="busy" @click="confirmRelation">{{ tr('添加关联') }}</button><button type="button" :disabled="busy" @click="pendingRelation = null; notice = ''">{{ tr('取消') }}</button></div>
-      <p v-if="notice" class="setting-save-notice" role="alert">{{ notice }}<button v-if="dirty" type="button" @click="save">{{ tr('重试保存') }}</button><button v-if="(dirty || profileDraft || managementDraft) && reload" type="button" @click="reloadEntry">{{ tr('载入最新') }}</button></p>
+      <p v-if="notice" class="setting-save-notice" role="alert">{{ notice }}<button v-if="dirty" type="button" @click="save">{{ tr('重试保存') }}</button><button v-if="(kernel || dirty || profileDraft || managementDraft) && reload" type="button" @click="reloadEntry">{{ tr('载入最新') }}</button></p>
       <StructuredSettingsWorkspace v-show="category === 'base'" ref="baseEditor" :worldbook="worldbook" :compact="compact" embedded />
-      <ForeshadowLedgerTable v-show="category === 'foreshadow'" ref="ledger" :worldbook="worldbook" @reload="refreshFromStorage" />
+      <ForeshadowLedgerTable v-if="category === 'foreshadow'" ref="ledger" :worldbook="worldbook" @reload="refreshFromStorage" />
       <div v-show="!['base', 'foreshadow'].includes(category)" class="setting-entity-workspace">
         <div v-show="effectiveMode === 'detail'" class="setting-details-layout">
           <article v-if="draft.id" class="setting-entry-document">
             <input ref="titleInput" v-model="draft.name" :readonly="profileSaving" data-test="setting-entry-name" class="setting-entry-title" :aria-label="tr('设定名称')" @blur="save" @keydown.enter.prevent="bodyInput?.focus()" @compositionstart="composing = true" @compositionend="composing = false" />
-            <textarea ref="bodyInput" v-model="draft.content" :readonly="profileSaving" data-test="setting-entry-content" :aria-label="tr('设定正文')" :placeholder="tr('写下这项设定…')" @input="resizeBody" @blur="save" @keydown.ctrl.s.prevent="save" @keydown.meta.s.prevent="save" @compositionstart="composing = true" @compositionend="composing = false"></textarea>
-            <details :open="profileOpen" class="setting-entry-properties" @toggle="profileOpen = $event.target.open">
+            <div v-if="kernel" class="setting-sections" role="group" :aria-label="tr('知识分区')">
+              <button v-for="(item, key) in objectSections" :key="key" type="button" :aria-pressed="key === section"
+                @click="!composing && (section = key)">{{ tr(item.label) }}</button>
+              <span v-if="current?.kernelStatus && current.kernelStatus !== 'canon'">{{ tr(objectStatuses[current.kernelStatus]) }}</span>
+            </div>
+            <textarea ref="bodyInput" v-model="bodyText" :readonly="profileSaving || (kernel && !objectEditor.expectedHash.value)" data-test="setting-entry-content" :aria-label="tr(kernel ? objectSections[section].label : '设定正文')" :placeholder="tr(objectSections[section].placeholder)" @input="resizeBody" @blur="save" @keydown.ctrl.s.prevent="save" @keydown.meta.s.prevent="save" @compositionstart="composing = true" @compositionend="composing = false"></textarea>
+            <details v-show="section === 'canonical_facts'" :open="profileOpen" class="setting-entry-properties" @toggle="profileOpen = $event.target.open">
               <summary><WorkbenchIcon name="chevron-down" :size="14" />{{ tr('属性') }}<small v-if="profileDraft"> · {{ tr('未保存') }}</small></summary>
               <EntryProfileEditor v-if="current" v-show="profileOpen" :key="`${worldbook.id}:${draft.id}`" ref="profileEditor" :entry="current" :content="draft.content" :initial-profile="retainedProfile" :scope-key="worldbook.id" :saving="busy" compact-fields :free-fields="(current.kind || current.type) !== 'character'" @change="profileChanged" @save="saveProfile" />
               <button v-if="profileDraft" type="button" @click="cancelProfile">{{ tr('取消属性修改') }}</button>
@@ -441,8 +489,10 @@ defineExpose({ flushAll })
         <div class="setting-search"><WorkbenchIcon name="search" :size="16" /><input v-model="query" type="search" :placeholder="tr('查找设定…')" :aria-label="tr('查找设定')" @keydown.enter="searchRelations" /></div>
         <button v-if="query.trim() || searching" type="button" class="setting-search-go" :disabled="searching || busy || !query.trim()" @click="searchRelations"><WorkbenchIcon name="search" :size="14" />{{ searching ? tr('检索中…') : tr('检索关联') }}</button>
         <div v-if="searchResult || searchError" class="setting-search-status" :role="searchError ? 'alert' : 'status'"><span>{{ searchError ? searchErrorText : tr('找到 {count} 项', { count: visible.length }) }}</span><small v-if="missingCount">{{ tr('有 {count} 项不在当前设定中，请同步后重新检索。', { count: missingCount }) }}</small><button type="button" @click="knowledge.reset">{{ tr('清除检索') }}</button></div>
-        <nav class="setting-entry-list" :aria-label="tr('同类设定')"><button v-for="entry in visible" :key="entry.id" type="button" :class="{ active: entry.id === selectedId }" :aria-current="entry.id === selectedId ? 'true' : undefined" @pointerdown.prevent @click="selectEntry(entry, $event)"><span>{{ entry.name || tr('未命名条目') }}<small v-if="relatedIds.has(String(entry.id))"> · {{ tr('关联') }}</small></span><small v-if="entry.content?.trim()">{{ entry.content.split('\n').find(line => line.trim())?.slice(0, 64) }}</small></button><p v-if="!visible.length">{{ tr('暂无匹配设定') }}</p></nav>
-        <button type="button" class="setting-browse-new" :disabled="busy" @click="addEntry"><WorkbenchIcon name="plus" :size="16" />{{ tr('新建{type}', { type: settingCategoryLabel(category) }) }}</button>
+        <KernelObjectFilters v-if="kernel" :entries="entries" :filters="filters" @change="changeFilter" />
+        <div v-if="kernelHits" class="setting-search-status" role="status"><span>{{ tr('找到 {count} 项', { count: visible.length }) }}</span><button type="button" @click="kernelHits = null">{{ tr('清除检索') }}</button></div>
+        <nav class="setting-entry-list" :aria-label="tr('同类设定')"><button v-for="entry in visible" :key="entry.id" type="button" :class="{ active: entry.id === selectedId }" :aria-current="entry.id === selectedId ? 'true' : undefined" @pointerdown.prevent @click="selectEntry(entry, $event)"><span>{{ entry.name || tr('未命名条目') }}<small v-if="entry.kernelStatus && entry.kernelStatus !== 'canon'"> · {{ tr(objectStatuses[entry.kernelStatus]) }}</small><small v-if="relatedIds.has(String(entry.id))"> · {{ tr('关联') }}</small></span><small v-if="entry.content?.trim()">{{ entry.content.split('\n').find(line => line.trim())?.slice(0, 64) }}</small></button><p v-if="!visible.length">{{ tr('暂无匹配设定') }}</p></nav>
+        <button type="button" class="setting-browse-new" :disabled="busy" @click="addEntry"><WorkbenchIcon name="plus" :size="16" />{{ category ? tr('新建{type}', { type: settingCategoryLabel(category) }) : tr('新建设定') }}</button>
       </div>
       <SettingContextPanel v-if="current && inspectorTab === 'context'" :key="`${worldbook.id}:${current.id}`" :book-id="bookId" :worldbook="worldbook" :entry="current" :chapter-id="insertionTarget?.id || ''" :busy="busy" @locate="locateUsage" @entry="selectContextEntry" @map="openContextMap" />
       <p v-else-if="inspectorTab === 'context'" class="setting-inspector-empty">{{ tr('选一项设定查看场景与经历。') }}</p>
@@ -483,6 +533,11 @@ defineExpose({ flushAll })
 .setting-entry-document { padding: 40px clamp(24px, 4vw, 56px); min-width: 0; }
 .setting-entry-title { width: 100%; box-sizing: border-box; display: block; margin: 0 0 24px; padding: 0; border: 0; background: transparent; color: var(--text-primary); font: 600 25px/1.5 var(--font-sans); }
 .setting-entry-document textarea { width: 100%; box-sizing: border-box; min-height: 120px; padding: 0; resize: none; overflow: hidden; border: 0; background: transparent; color: var(--text-primary); font: 16px/1.9 var(--font-sans); }
+.setting-sections { display: flex; align-items: center; flex-wrap: wrap; gap: 0 22px; margin: -11px 0 22px; border-bottom: 1px solid var(--hairline-soft); }
+.setting-sections button { padding: 8px 0 10px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent; color: var(--text-secondary); font: 13px/1.5 var(--font-sans); cursor: pointer; }
+.setting-sections button:is(:hover,[aria-pressed="true"]) { color: var(--text-primary); }
+.setting-sections button[aria-pressed="true"] { border-color: var(--accent); font-weight: 600; }
+.setting-sections span { margin-left: auto; color: var(--text-muted); font-size: 12px; }
 .setting-entry-properties { margin-top: 24px; padding-top: 14px; border-top: 1px solid var(--hairline-soft); }
 .setting-entry-properties summary { color: var(--text-secondary); font-size: 13px; cursor: pointer; }
 .setting-entry-properties :deep(.entry-profile-editor) { border-top: 0; }

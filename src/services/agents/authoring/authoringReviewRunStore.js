@@ -11,6 +11,7 @@ function keyOf(value = {}) { return [value.projectId, value.pane, value.document
 function safeBatch(batch = {}) {
   return {
     windowId: text(batch.windowId),
+    discardedFindings: Math.max(0, Number(batch.discardedFindings) || 0),
     findings: (Array.isArray(batch.findings) ? batch.findings : []).slice(0, 16).map((finding) => ({ ...finding }))
   }
 }

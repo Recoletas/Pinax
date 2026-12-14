@@ -10,8 +10,6 @@ import {
   restoreBackup
 } from '../utils/backupExport'
 import { readStoredText, writeStoredText } from '../services/storage/writingStorageCodec.js'
-import { getMirrorReceipt, updateMirrorReceipt } from '../services/localMirrorSettings.js'
-import { mirrorEpochKey } from '../services/storage/mirrorReceiptEpoch.js'
 import { STORAGE_KEYS } from '../composables/useStorage'
 import { buildBetaDiagnosticReport } from '../utils/betaDiagnosticExport.js'
 import { sha256HexOfBytes, sha256HexOfText } from '../services/storage/backupHash'
@@ -295,26 +293,13 @@ localStorage.setItem(STORAGE_KEYS.API_SETTINGS, '"x"')
 
     localStorage.clear()
 
-for (const v of Object.values(STORAGE_KEYS)) {
-      if (v === STORAGE_KEYS.LOCAL_MIRROR_RECEIPTS) expect(PINAX_BACKUP_KEYS).not.toContain(v)
-      else expect(PINAX_BACKUP_KEYS).toContain(v)
-    }
-    const receipt = STORAGE_KEYS.LOCAL_MIRROR_RECEIPTS
-    localStorage.setItem(receipt, 'current-device')
-    expect(buildBackup().keys[receipt]).toBeUndefined()
-    const result = restoreBackup({ app: 'Pinax', version: 2, keys: { [receipt]: 'foreign-device' } })
-    expect(result.success).toBe(true)
-    expect(localStorage.getItem(receipt)).toBe('current-device')
-
+    expect(PINAX_BACKUP_KEYS).toEqual(expect.arrayContaining(Object.values(STORAGE_KEYS)))
     const shelf = STORAGE_KEYS.WRITING_BOOKS
     const other = { id: 'other', title: '同一作品' }
     const newer = JSON.stringify([{ id: 'a', title: '在盘新版' }, other])
     const older = JSON.stringify([{ title: '同一作品', id: 'other' }, { id: 'a', title: '备份旧版' }])
     localStorage.setItem(shelf, newer)
-    updateMirrorReceipt('p', 'a', { revision: 8 })
-    updateMirrorReceipt('q', 'other', { revision: 6 })
-    const originalEpoch = getMirrorReceipt('p', 'a').epoch
-    const restore = { app: 'Pinax', version: 2, keys: { [shelf]: older, [mirrorEpochKey('a')]: 'foreign' } }
+    const restore = { app: 'Pinax', version: 2, keys: { [shelf]: older } }
     const preview = createRestorePlan(restore, localStorage, { review: true })
     const newDraft = JSON.stringify([{ id: 'a', title: '预览后编辑' }, other])
     localStorage.setItem(shelf, newDraft)
@@ -324,7 +309,6 @@ for (const v of Object.values(STORAGE_KEYS)) {
     expect(stale.plan.reviewRevision).not.toBe(preview.reviewRevision)
     localStorage.setItem(shelf, newer)
     expect(restoreBackup(restore, { overwrite: false }).written).toEqual([])
-    expect(getMirrorReceipt('p', 'a').revision).toBe(8)
 
     const failing = (duringFailure = () => {}) => ({
       getItem: key => localStorage.getItem(key),
@@ -339,26 +323,16 @@ for (const v of Object.values(STORAGE_KEYS)) {
     localStorage.setItem('blocked', 'initial')
     expect(restoreBackup(interrupted, { storage: failing() })).toMatchObject({ success: false, rolledBack: true })
     expect(localStorage.getItem(shelf)).toBe(newer)
-    expect(getMirrorReceipt('p', 'a').revision).toBe(8)
 
     expect(restoreBackup(restore).written).toEqual([shelf])
-    expect(getMirrorReceipt('p', 'a').revision).toBe(0)
-    updateMirrorReceipt('p', 'a', { revision: 9 }, originalEpoch)
-    expect(getMirrorReceipt('p', 'a').revision).toBe(0)
-    expect(getMirrorReceipt('q', 'other').revision).toBe(6)
-    expect(buildBackup().keys[mirrorEpochKey('a')]).toBeUndefined()
-    localStorage.setItem(mirrorEpochKey('a'), 'pending:interrupted')
+    expect(localStorage.getItem(shelf)).toBe(older)
     expect(restoreBackup(restore).written).toEqual([])
-    expect(getMirrorReceipt('p', 'a').epoch).not.toMatch(/^pending:/)
 
     localStorage.setItem(shelf, newer)
-    updateMirrorReceipt('p', 'a', { revision: 11 })
     const concurrent = JSON.stringify([{ id: 'a', title: '另一页刚刚保存的内容' }, other])
     const raced = restoreBackup(interrupted, { storage: failing(() => localStorage.setItem(shelf, concurrent)) })
     expect(raced).toMatchObject({ success: false, rolledBack: false, rollbackFailed: true })
     expect(localStorage.getItem(shelf)).toBe(concurrent)
-    expect(getMirrorReceipt('p', 'a').revision).toBe(0)
-    expect(getMirrorReceipt('q', 'other').revision).toBe(6)
 
 }
 {

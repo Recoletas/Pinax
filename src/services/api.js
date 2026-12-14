@@ -122,12 +122,8 @@ export async function getState(gameId) {
  * 直连退役后不再读取 provider 字段, 内容一律由内核生成。
  * 返回形状与旧版一致 ({ provider, baseUrl, apiKey, model, format }), 消费方零改动。
  */
-export async function getResolvedApiSettings() {
-  const settings = toResolvedTextApiSettings(resolveSelectedTextProviderConfig())
-
-
-
-  return settings
+export async function getResolvedApiSettings(task = 'utility') {
+  return toResolvedTextApiSettings(resolveSelectedTextProviderConfig({ task }))
 }
 
 

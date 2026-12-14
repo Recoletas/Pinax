@@ -1,6 +1,0 @@
-import { STORAGE_KEYS } from '../../composables/useStorage'
-import { normalizeSourceRefs } from './narrativeAssets'
-import { getMediaAssetDataUrl, listMediaAssets } from './mediaAssetStore'
-import { createComicPageRepository } from '@pinax/core/media/comicPageStore'
-
-export const { COMIC_PAGE_SCHEMA_VERSION, COMIC_PRODUCTION_STAGES, setComicStagePendingRequest, clearComicStagePendingRequest, setComicPanelPendingGeneration, clearComicPanelPendingGeneration, listComicPagesInOrder, adoptComicPageProject, createComicPage, listComicPages, findComicPageBySources, saveComicPage, saveComicPageDraft, saveComicPages, listComicSequencePages, buildComicPageManifest, updateComicPanel, updateComicPanelStage, addComicPanelStageArtifact, selectComicPanelStageArtifact, approveComicPanelStageArtifact, updateComicVisualBible, updateComicPageColorMode, updateComicPageStyleBible, updateComicPageComposition, updateComicSequenceVisualBible, confirmComicSequenceVisualBible, canBatchGenerateComicPage, addComicPanelTake, hydrateComicPageTakes, normalizeComicPanelDirection } = createComicPageRepository({ storageKeys: STORAGE_KEYS, normalizeSourceRefs, getMediaAssetDataUrl, listMediaAssets, getStorage: () => globalThis.localStorage, emitChanged: () => { if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('pinax-comic-pages-changed')) } })

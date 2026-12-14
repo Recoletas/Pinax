@@ -5,7 +5,8 @@
       <button type="button" class="authoring-run-log__refresh" :aria-label="tr('刷新列表')" :title="tr('刷新列表')" @click="refresh"><WorkbenchIcon name="refresh" :size="14" /></button>
     </div>
 
-    <p v-if="!entries.length" class="authoring-run-log__empty" data-test="authoring-run-log-empty">{{ tr('暂无运行记录') }}</p>
+    <p v-if="logError" role="alert" class="authoring-run-log__error">{{ logError }}</p>
+    <p v-else-if="!entries.length" class="authoring-run-log__empty" data-test="authoring-run-log-empty">{{ tr('暂无运行记录') }}</p>
 
     <ol v-else class="authoring-run-log__list">
       <li v-for="entry in entries" :key="entry.requestId">
@@ -18,9 +19,11 @@
             <time :title="fullTime(entry.startedAt)">{{ formatClock(entry.startedAt) }}</time>
           </summary>
 
+            <p v-if="entry.toolReceipt" class="authoring-run-log__meta">{{ tr(entry.toolReceipt.summary) }} · {{ tr('{count} 处', { count: entry.toolReceipt.changedRange.length }) }}</p>
           <div v-if="kindOf(entry) === 'advisor'" class="authoring-run-log__detail">
             <button v-if="entry.promptSnapshotKey" type="button" class="authoring-run-log__prompt" @click="showPrompt(entry.promptSnapshotKey)">{{ tr('查看本轮提示词') }}</button>
-            <p v-if="entry.taskType" class="authoring-run-log__meta">{{ tr('任务类型 {type}', { type: entry.taskType }) }}</p>
+            <p v-if="entry.taskType && !entry.toolReceipt" class="authoring-run-log__meta">{{ tr('任务类型 {type}', { type: entry.taskType }) }}</p>
+            <p v-if="entry.model" class="authoring-run-log__meta">{{ tr('模型 {model}', { model: entry.model }) }}</p>
             <p v-if="entry.context?.budget" class="authoring-run-log__meta">{{ tr('上下文用量') }} · {{ tr('{used} / {max} 字符', { used: entry.context.budget.usedChars || 0, max: entry.context.budget.maxChars || 0 }) }}</p>
             <ul v-if="entry.context?.blocks?.length" class="authoring-run-log__blocks">
               <li v-for="block in entry.context.blocks" :key="block.order + ':' + block.kind">
@@ -89,15 +92,20 @@ const props = defineProps({
 })
 
 const entries = ref([])
+const logError = ref('')
 const previewKey = ref('')
 function showPrompt(key) { previewKey.value = key; openPromptPreview(key) }
 
-function refresh() {
+function refresh(event) {
   previewKey.value = ''
+  logError.value = event?.detail?.message || ''
   const wanted = String(props.projectId || '')
-  entries.value = wanted
-    ? getAgentRequestTraces().filter((trace) => String(trace?.projectId || '') === wanted)
-    : []
+  try {
+    entries.value = wanted ? getAgentRequestTraces().filter(trace => String(trace?.projectId || '') === wanted) : []
+  } catch (error) {
+    entries.value = []
+    logError.value = error.message
+  }
 }
 
 onMounted(() => { refresh(); window.addEventListener('pinax-agent-trace', refresh) })
@@ -114,6 +122,7 @@ function statusLabel(trace) {
 }
 
 const TASK_LABELS = {
+  'authoring.edit.receipt': '助手改稿',
   'authoring.knowledge.query': '资料问答',
   'authoring.rewrite': '改写',
   'authoring.review.selection': '选段检查',

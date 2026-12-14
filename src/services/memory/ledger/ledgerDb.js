@@ -1,7 +1,7 @@
 import Dexie from 'dexie'
 import { materializeLegacyWorldClaims } from '@pinax/core/memory/ledger/worldClaims'
 import { MEMORY_HISTORY_DB } from '@pinax/core/memory/ledgerSchema'
-import { LEDGER_SCHEMA_VERSION } from './ledgerContract'
+import { LEDGER_SCHEMA_VERSION } from './ledgerContract.js'
 
 // The fact ledger lives in the SAME controlled Dexie database as the v1
 // revision history: one browser database, cross-table transactions stay real.

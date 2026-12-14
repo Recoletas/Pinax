@@ -1,4 +1,4 @@
-import { createBrowserStorageRepository } from '../../storage/browserStorageRepository.js'
+import { createAssistantSessionStorage as createBrowserStorageRepository } from './assistantSessionStorage.js'
 
 export async function sendAssistantLiveInput(taskId, input) {
   const token = createBrowserStorageRepository().getText('pinax_agent_client_capability') || ''

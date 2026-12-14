@@ -4,29 +4,30 @@
       <b class="flt-title">{{ tr('伏笔台账') }}</b>
       <span class="flt-sub">{{ tr('记录伏笔的埋下位置与回收进度') }}</span>
       <button
-        v-if="ledgerEntry"
+        v-if="ledger?.exists"
         type="button"
         class="primary-btn small"
         data-test="flt-add"
-        :disabled="Boolean(draft)"
+        :disabled="Boolean(draft) || saving || failed"
         @click="startDraft"
       >{{ tr('＋ 登记一条伏笔') }}</button>
     </header>
 
+    <p v-if="loadError" class="flt-notice is-error" role="alert">{{ loadError }} <button type="button" @click="load">{{ tr('重新载入') }}</button></p>
     <p v-if="notice" class="flt-notice" :class="{ 'is-error': noticeIsError }" role="status" data-test="flt-notice">{{ notice }}</p>
 
-    <div v-if="!ledgerEntry" class="flt-empty" data-test="flt-unbound">
-      <span>{{ tr('这本书的世界书里还没有伏笔台账。建立后，章回结算写台账时会复用同一条目。') }}</span>
-      <button type="button" class="primary-btn small" data-test="flt-create" @click="createLedger">{{ tr('建立伏笔台账') }}</button>
+    <div v-if="ledger && !ledger.exists" class="flt-empty" data-test="flt-unbound">
+      <span>{{ tr('本书还没有伏笔台账。') }}</span>
+      <button type="button" class="primary-btn small" data-test="flt-create" :disabled="saving" @click="createLedger">{{ tr('建立伏笔台账') }}</button>
     </div>
 
-    <pre v-if="failed" class="flt-unsaved">{{ failedText }}</pre>
-    <button v-if="failed" type="button" @click="writeRows(failedText)">{{ tr('重试保存') }}</button><button v-if="failed" type="button" @click="discardFailed">{{ tr('放弃本次修改') }}</button>
-    <div v-if="ledgerEntry" class="flt-scroll">
+    <pre v-if="failed" class="flt-unsaved">{{ failedPreview }}</pre>
+    <button v-if="failed" type="button" @click="retryChange">{{ tr('重试保存') }}</button><button v-if="failed" type="button" @click="discardFailed">{{ tr('放弃本次修改') }}</button>
+    <div v-if="ledger?.exists" class="flt-scroll">
       <table class="flt-table">
         <thead>
           <tr>
-            <th class="flt-col flt-col-fid">{{ tr('fid') }}</th>
+            <th class="flt-col flt-col-fid">{{ tr('编号') }}</th>
             <th class="flt-col flt-col-content">{{ tr('内容') }}</th>
             <th class="flt-col">{{ tr('埋点') }}</th>
             <th class="flt-col">{{ tr('预定回收') }}</th>
@@ -36,7 +37,7 @@
         </thead>
         <tbody>
           <tr v-if="draft" class="flt-row is-draft" data-test="flt-draft-row">
-            <td class="flt-cell"><input v-model.trim="draft.fid" class="text-input" data-test="flt-draft-fid" :placeholder="tr('如 F01')" :aria-label="tr('fid')" /></td>
+            <td class="flt-cell"><input v-model.trim="draft.fid" class="text-input" data-test="flt-draft-fid" :placeholder="tr('如 F01')" :aria-label="tr('编号')" /></td>
             <td class="flt-cell"><input v-model.trim="draft.content" class="text-input" data-test="flt-draft-content" :placeholder="tr('埋了什么')" :aria-label="tr('内容')" /></td>
             <td class="flt-cell"><input v-model.trim="draft.plantedAt" class="text-input" :placeholder="tr('第几章/哪一幕')" :aria-label="tr('埋点')" /></td>
             <td class="flt-cell"><input v-model.trim="draft.dueBy" class="text-input" :placeholder="tr('打算在哪收')" :aria-label="tr('预定回收')" /></td>
@@ -46,12 +47,12 @@
               </select>
             </td>
             <td class="flt-cell flt-cell-action">
-              <button type="button" class="primary-btn small" data-test="flt-draft-save" @click="commitDraft">{{ tr('保存') }}</button>
-              <button type="button" class="ghost-btn small" data-test="flt-draft-cancel" @click="draft = null">{{ tr('取消') }}</button>
+              <button type="button" class="primary-btn small" data-test="flt-draft-save" :disabled="saving" @click="commitDraft">{{ tr('保存') }}</button>
+              <button type="button" class="ghost-btn small" data-test="flt-draft-cancel" :disabled="saving" @click="draft = null">{{ tr('取消') }}</button>
             </td>
           </tr>
           <tr v-for="row in rows" :key="row.fid" class="flt-row" :data-fid="row.fid">
-            <td class="flt-cell flt-cell-fid" :title="tr('fid 是台账主键，改编号请另起一行再删旧行')">
+            <td class="flt-cell flt-cell-fid" :title="tr('伏笔编号')">
               <span class="flt-fid">{{ row.fid }}</span>
             </td>
             <td v-for="field in TEXT_FIELDS" :key="`${row.fid}-${field.key}`" class="flt-cell">
@@ -70,7 +71,7 @@
                 type="button"
                 :class="['flt-cell-btn', { 'is-empty': !row[field.key] }]"
                 :data-test="field.test"
-                :disabled="saving"
+                :disabled="saving || failed || Boolean(draft)"
                 @click="startEditCell(row, field.key)"
               >{{ row[field.key] || tr('点击填写') }}</button>
             </td>
@@ -94,7 +95,7 @@
             </td>
           </tr>
           <tr v-if="!rows.length && !draft" class="flt-row">
-            <td class="flt-cell flt-cell-blank" :colspan="6">{{ tr('台账还是空的：点上方「＋ 登记一条伏笔」就能落第一行。') }}</td>
+            <td class="flt-cell flt-cell-blank" :colspan="6">{{ tr('尚未登记伏笔。') }}</td>
           </tr>
         </tbody>
       </table>
@@ -103,34 +104,19 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, shallowRef } from 'vue'
 import { tr } from '../../i18n/index.js'
-import { useWorldStore, worldbookEntryEditFingerprint } from '../../stores/worldStore'
-import {
-  FORESHADOW_STATUSES,
-  foreshadowLedgerEntryDraft,
-  isForeshadowLedgerEntry,
-  parseForeshadowLedger,
-  removeForeshadowLedgerRow,
-  updateForeshadowLedger
-} from '../../services/worldbook/settlementService.js'
+import { useWorldStore } from '../../stores/worldStore'
+import { FORESHADOW_STATUSES } from '../../services/worldbook/settlementService.js'
+import { useSettlementLedger } from '../../composables/useSettlementLedger.js'
 import './KnowledgeTableControls.css'
-
-/**
- * 伏笔台账表（W3-A-2 第二张表）。行不是世界书条目，而是**结算链已有的那份台账条目正文里的表格行**：
- * 真源仍是 `extra.auxRole='foreshadow-ledger'` 条目的 content（`伏笔/台账.md` 同款骨架），
- * 解析与写回全部复用 settlementService 的 parse / upsert / remove 三个纯函数，表格不发明第二套行格式。
- * fid 是主键，因此表内只读它、不改它（改主键=删旧行＋加新行，会连带丢掉回收历史）；
- * 状态三值 open|paid|retired 由 settlement 定义，界面只翻标签，不增删档位。
- * 写链与人物表同一条 durable 接缝（失败回滚＋世界书文件双写），零新存储源。
- */
 
 const props = defineProps({
   worldbook: { type: Object, default: null }
 })
 
 const emit = defineEmits(['reload'])
-const worldStore = useWorldStore()
+const { ledger, loadError, load, save } = useSettlementLedger(useWorldStore(), () => props.worldbook)
 
 const STATUS_OPTIONS = [
   { value: 'open', label: tr('未回收') },
@@ -148,20 +134,21 @@ const TEXT_FIELDS = [
 const notice = ref('')
 const noticeIsError = ref(false)
 const saving = ref(false)
-const failed = ref(false)
+const failed = shallowRef(null)
+const failedPreview = computed(() => {
+  const change = failed.value?.change
+  const row = change?.foreshadow?.[0]
+  return row ? [row.fid, row.content, row.plantedAt, row.dueBy, STATUS_OPTIONS.find(s => s.value === row.status)?.label].filter(Boolean).join(' · ') : change?.remove
+})
 let composing = false
 let pendingWrite = null
-let failedText = null
-let failedFingerprint = null
-let editingFingerprint = null
+let editSnapshot
 const draft = ref(null)
 const armFid = ref('')
 const editing = ref({ fid: '', field: '' })
 const draftText = ref('')
 
-const ledgerEntry = computed(() => (Array.isArray(props.worldbook?.entries) ? props.worldbook.entries : [])
-  .find((entry) => isForeshadowLedgerEntry(entry)) || null)
-const rows = computed(() => parseForeshadowLedger(ledgerEntry.value?.content))
+const rows = computed(() => ledger.value?.rows || [])
 
 function flash(message, isError = false) {
   notice.value = message
@@ -172,50 +159,41 @@ function isEditing(fid, field) {
   return editing.value.fid === fid && editing.value.field === field
 }
 
-/** 唯一写入口：整张表就是一次 content 覆写，失败由 durable 接缝回滚 */
-async function writeRowsNow(nextText) {
-  const entry = ledgerEntry.value
-  const worldbookId = String(props.worldbook?.id || '')
-  if (!entry || !worldbookId || nextText === String(entry.content || '')) return false
+async function writeChange(change, snapshot) {
   saving.value = true
   try {
-    await worldStore.updateEntry(worldbookId, entry.id, { content: nextText }, { expectedFingerprint: failedFingerprint || editingFingerprint || worldbookEntryEditFingerprint(entry) })
-    await worldStore.loadWorldbooksIndex()
-    failed.value = false; failedText = null; failedFingerprint = null; editingFingerprint = null
-    flash(tr('已保存'))
+    const result = await save(change, ['foreshadow'], snapshot)
+    failed.value = null
+    draft.value = null
+    flash(result.indexUpdated === false ? tr('已保存，索引尚未更新。') : tr('已保存'))
     return true
   } catch (error) {
-    failed.value = true; failedText = nextText; failedFingerprint = failedFingerprint || editingFingerprint || worldbookEntryEditFingerprint(entry)
-    flash(tr('保存失败，输入已保留：{reason}', { reason: String(error?.message || tr('世界书写入失败')) }), true)
+    if (!draft.value && (change.foreshadow || change.remove)) failed.value = { change, snapshot }
+    flash(tr('保存失败，输入已保留：{reason}', { reason: error.message }), true)
     return false
   } finally {
     saving.value = false
   }
 }
 
-async function createLedger() {
-  const worldbookId = String(props.worldbook?.id || '')
-  if (!worldbookId || saving.value) return
-  saving.value = true
-  try {
-    await worldStore.addEntry(worldbookId, foreshadowLedgerEntryDraft())
-    await worldStore.loadWorldbooksIndex()
-    flash(tr('伏笔台账已建立（与章回结算共用同一条目）'))
-  } catch (error) {
-    flash(tr('建立失败：{reason}', { reason: String(error?.message || tr('世界书写入失败')) }), true)
-  } finally {
-    saving.value = false
-  }
+function createLedger() {
+  return writeRows({})
+}
+
+function retryChange() {
+  return writeRows(failed.value.change, failed.value.snapshot)
 }
 
 function discardFailed() {
   if (!window.confirm(tr('放弃这次未保存的修改并载入最新内容？'))) return
-  failed.value = false; failedText = null; failedFingerprint = null; editingFingerprint = null; notice.value = ''
+  failed.value = null
+  notice.value = ''
+  load()
   emit('reload')
 }
-function writeRows(nextText) {
-  if (pendingWrite) return pendingWrite.then(() => false)
-  pendingWrite = writeRowsNow(nextText).finally(() => { pendingWrite = null })
+function writeRows(change, snapshot = ledger.value) {
+  if (pendingWrite) return pendingWrite
+  pendingWrite = writeChange(change, snapshot).finally(() => { pendingWrite = null })
   return pendingWrite
 }
 async function flushAll() {
@@ -229,6 +207,7 @@ async function flushAll() {
 }
 defineExpose({ flushAll, hasPending: () => Boolean(editing.value.fid || draft.value || saving.value || failed.value) })
 function startDraft() {
+  editSnapshot = ledger.value
   draft.value = { fid: '', content: '', plantedAt: '', dueBy: '', status: 'open' }
 }
 
@@ -236,23 +215,21 @@ function commitDraft() {
   const row = draft.value
   if (!row) return
   const fid = String(row.fid || '').trim()
-  if (!fid) {
-    flash(tr('fid 是台账主键，先给个编号（例如 F01）'), true)
+  if (!fid || !row.content.trim()) {
+    flash(tr('请填写伏笔编号和内容。'), true)
     return
   }
   // upsert 的语义是同 fid 原位替换：拿它新增会静默改掉已有行，所以这里先拦住
   if (rows.value.some((item) => item.fid === fid)) {
-    flash(tr('台账里已经有 {fid} 这一行了：要改它就点那一格，要另起一条请换个编号', { fid }), true)
+    flash(tr('编号 {fid} 已使用。', { fid }), true)
     return
   }
-  writeRows(updateForeshadowLedger(String(ledgerEntry.value?.content || ''), row)).then((ok) => {
-    if (ok) draft.value = null
-  })
+  void writeRows({ foreshadow: [{ ...row, fid }] }, editSnapshot)
 }
 
 function commitStatus(row, value) {
   if (!FORESHADOW_STATUSES.includes(String(value))) return
-  void writeRows(updateForeshadowLedger(String(ledgerEntry.value?.content || ''), { ...row, status: value }))
+  void writeRows({ foreshadow: [{ ...row, status: value }] })
 }
 
 function commitCell(row, field) {
@@ -261,29 +238,24 @@ function commitCell(row, field) {
   const next = draftText.value.trim()
   editing.value = { fid: '', field: '' }
   draftText.value = ''
-  if (next === String(row[field] ?? '')) { editingFingerprint = null; return }
-  void writeRows(updateForeshadowLedger(String(ledgerEntry.value?.content || ''), { ...row, [field]: next }))
+  if (next === String(row[field] ?? '')) return
+  void writeRows({ foreshadow: [{ ...row, [field]: next }] }, editSnapshot)
 }
 
 function armRemove(row) {
-  if (saving.value || failed.value) return
+  if (saving.value || failed.value || draft.value) return
   armFid.value = row.fid
-  flash(tr('再点一次「确认删除」就把 {fid} 这一行从台账摘掉；伏笔本体若已写进条目正文，需要你另去那条里处理', { fid: row.fid }))
+  flash(tr('删除台账中的 {fid}？', { fid: row.fid }))
 }
 
 function confirmRemove(row) {
   armFid.value = ''
-  const next = removeForeshadowLedgerRow(String(ledgerEntry.value?.content || ''), row.fid)
-  if (next === String(ledgerEntry.value?.content || '')) {
-    flash(tr('没有匹配的台账行，未写入'), true)
-    return
-  }
-  void writeRows(next)
+  void writeRows({ remove: row.fid })
 }
 
 function startEditCell(row, field) {
-  if (saving.value || failed.value) return
-  editingFingerprint = worldbookEntryEditFingerprint(ledgerEntry.value)
+  if (saving.value || failed.value || draft.value) return
+  editSnapshot = ledger.value
   editing.value = { fid: row.fid, field }
   draftText.value = String(row[field] ?? '')
   nextTick(() => document.querySelector('[data-test="flt-editor"]')?.focus())
@@ -291,7 +263,7 @@ function startEditCell(row, field) {
 
 function cancelEdit() {
   editing.value = { fid: '', field: '' }
-  draftText.value = ''; editingFingerprint = null
+  draftText.value = ''
 }
 </script>
 

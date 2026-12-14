@@ -9,13 +9,7 @@ import { Editor } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import { UniqueID } from '@tiptap/extension-unique-id'
 import ApiSettingsPanel from '../components/worldbook/ApiSettingsPanel.vue'
-import { resolveSelectedTextProviderConfig, saveTextProviderConfig, deleteTextProviderConfig, listTextProviderConfigs, saveSelectedTextProviderConfigId, getSelectedTextProviderConfigId, BUILTIN_TEXT_CONFIG_ID } from '../services/textProviderConfigStore'
-import MaterialSourceDrawer from '../components/materials/MaterialSourceDrawer.vue'
-import ComicAdaptationPlanner from '../components/media/ComicAdaptationPlanner.vue'
-import ComicCompositionCanvas from '../components/media/ComicCompositionCanvas.vue'
-import ComicPageEditor from '../components/media/ComicPageEditor.vue'
-import ComicPagePreview from '../components/media/ComicPagePreview.vue'
-import ComicStageWorkbench from '../components/media/ComicStageWorkbench.vue'
+import { resolveSelectedTextProviderConfig, saveTextModelRoute, saveTextProviderConfig, deleteTextProviderConfig, listTextProviderConfigs, saveSelectedTextProviderConfigId, getSelectedTextProviderConfigId, BUILTIN_TEXT_CONFIG_ID } from '../services/textProviderConfigStore'
 import ImageGenerationWorkbench from '../components/media/ImageGenerationWorkbench.vue'
 import WorkspacePaneSwitch from '../components/workbench/WorkspacePaneSwitch.vue'
 import ContourField from '../components/workbench/ContourField.vue'
@@ -75,71 +69,7 @@ import {
   updateMediaAsset,
   saveMediaAsset
 } from '../services/media/mediaAssetStore'
-import {
-  migrateCanvasAttachedImages,
-  serializeCanvasCards
-} from '../services/media/canvasImageAssetBridge'
 import { saveValidatedStoryboardVersion } from '../services/media/storyboardStore.js'
-import { saveProseCanvasWorkspace } from '../services/canvas/proseCanvasRepository.js'
-import {
-  addComicPanelTake,
-  addComicPanelStageArtifact,
-  approveComicPanelStageArtifact,
-  buildComicPageManifest,
-  canBatchGenerateComicPage,
-  confirmComicSequenceVisualBible,
-  createComicPage,
-  listComicSequencePages,
-  listComicPages,
-  saveComicPage,
-  saveComicPages,
-  selectComicPanelStageArtifact,
-  updateComicPageColorMode,
-  updateComicPageComposition,
-  updateComicPanel,
-  updateComicPanelStage,
-  updateComicVisualBible
-} from '../services/media/comicPageStore'
-import {
-  buildComicAdaptationMessages,
-  buildComicPagesFromAdaptation,
-  buildComicReferenceCatalog,
-  parseComicAdaptationCandidates
-} from '../services/media/comicAdaptationService'
-import {
-  addComicDirectionControl,
-  getComicFrameBounds,
-  mergeComicPanelWithNext,
-  reorderComicPanel,
-  resizeComicPanelFrame,
-  setComicCompositionFormat,
-  setComicPanelGutter,
-  splitComicPanel,
-  updateComicPanelDirection
-} from '../services/media/comicCompositionService'
-import {
-  archiveUploadedComicStage,
-  buildComicStagePrompt,
-  getComicBatchEligiblePanels,
-  getComicProductionRoute,
-  getComicStageGate,
-  getComicStageInputRevision,
-  runComicStageGeneration,
-  resolveComicPanelGenerationReferences
-} from '../services/media/comicProductionService'
-import {
-  getComicImageStyle,
-  getComicPanelRect,
-  getComicPanelImageSize,
-  getComicPanelRects,
-  getDefaultComicPanelFrame
-} from '../services/media/comicLayout'
-import {
-  buildComicScriptMessages,
-  parseComicScript
-} from '../services/media/comicScriptService'
-import { buildComicPanelImageRequest } from '../services/media/comicImagePrompt'
-import { analyzeComicLettering, buildComicPublicationReport, estimateLineCount, wrapComicLetteringText } from '../services/media/comicLetteringService'
 import { renderRPText } from '../services/rpTextRenderer'
 import { runGenerationRetryPlan } from '../services/generationRetry'
 import {
@@ -1726,6 +1656,14 @@ describe('PromptBuilder', () => {
       replacement: ''
     })).toMatchObject({ valid: false, reason: 'first-line-indent-changed' })
     const localReviewFindings = collectLocalAuthoringProofingFindings(reviewSession)
+    const fatigueDocument = createWritingDocument('😀她不禁望向门外。')
+    const fatigueSession = createAuthoringReviewSession({ source: {
+      projectId: 'review-book', documentId: 'fatigue', document: fatigueDocument,
+      previousChapterTexts: ['她不禁停步。', '他不禁回头。']
+    } })
+    expect(collectLocalAuthoringProofingFindings(fatigueSession)).toContainEqual(expect.objectContaining({
+      checker: 'local.fatigue', source: 'local', issueType: 'repetition', sourceRefs: [{ offset: 3, line: 1, quote: '不禁' }]
+    }))
     const protectedQuoteNodeId = reviewSession.windows[0].blocks[0].nodeId
     expect(localReviewFindings.some((finding) => finding.target.nodeId === protectedQuoteNodeId)).toBe(false)
     expect(localReviewFindings.map((finding) => finding.issueType)).toEqual(
@@ -2009,6 +1947,14 @@ describe('PromptBuilder', () => {
       issueType: 'typo',
       evidenceRefs: []
     }])
+    const strictOptions = { ...consistencyNormalizationOptions, requireEvidence: true, blocks: [{ ...transactionBlock, text: '灯🔑钟。钟。' }] }
+    const strictFinding = { issueType: 'typo', reason: '该句有一处待核对的错字', start: { nodeId: transactionBlock.nodeId, offset: 3 }, end: { nodeId: transactionBlock.nodeId, offset: 4 } }
+    expect(normalizeWritingReviewFindings([
+      strictFinding,
+      { ...strictFinding, exact: '钟', end: { ...strictFinding.end, offset: 99 } },
+      { ...strictFinding, exact: '\udd11', start: { ...strictFinding.start, offset: 2 }, end: { ...strictFinding.end, offset: 3 } },
+      { ...strictFinding, exact: '钟' }
+    ], strictOptions)).toMatchObject([{ target: { startOffset: 3, endOffset: 4, exact: '钟' } }])
     transactionSession = mergeAuthoringReviewFindings(transactionSession, [{
       windowId: transactionWindow.id,
       findings: [
@@ -3008,6 +2954,13 @@ describe('Media services', () => {
       await flushPromises()
       expect(normalizeRequestModelConfig(resolveSelectedTextProviderConfig())).toMatchObject({ provider: 'openai', api: 'openai-completions' })
       expect(patches).toHaveLength(0)
+      saveTextModelRoute('review', anthropicConfig.id)
+      const reviewSnapshot = normalizeRequestModelConfig(resolveSelectedTextProviderConfig({ task: 'review' }))
+      expect(reviewSnapshot.model).toBe(anthropicConfig.model)
+      expect(resolveSelectedTextProviderConfig({ task: 'inline' }).model).toBe(compatConfig.model)
+      saveTextModelRoute('review', null)
+      expect(resolveSelectedTextProviderConfig({ task: 'review' }).id).toBe(compatConfig.id)
+      expect(reviewSnapshot.model).toBe(anthropicConfig.model)
       const defaults = { provider: 'default', model: 'original', apiKey: 'server-only', budget: { maxCallsPerTurn: 6 } }
       const captured = requestScopedRuntimeConfig(defaults, anthropicConfig)
       requestScopedRuntimeConfig(defaults, compatConfig)
@@ -3133,6 +3086,50 @@ describe('Media services', () => {
     }], desktopEdit, 'desktop-edit')
     expect(readDesktopAssistantChapter).toHaveBeenCalledWith('book', 'two')
     expect(proposal.changes[0].baseline).toBe('绑定原稿。')
+    {
+      const { evaluateAssistantPermission, assertAssistantPermission } = await import('../../shared/assistantPermission.js')
+      // Load the Electron owner in Node so its SQLite migrations resolve against file: URLs.
+      const { createRequire } = await import('node:module')
+      const nativeRequire = createRequire(process.cwd() + '/package.json')
+      const { createProjectService } = nativeRequire('./electron/projects/projectService.mjs')
+      const { openProjectDatabase, closeProjectDatabase } = nativeRequire('./electron/projects/projectDatabase.mjs')
+      const fs = await import('node:fs/promises')
+      const { tmpdir } = await import('node:os')
+      const { join } = await import('node:path')
+      const directory = await fs.mkdtemp(join(tmpdir(), 'pinax-authorized-create-'))
+      const service = createProjectService()
+      try {
+        const { projectId } = await service.create({ directory, name: '测试' })
+        const database = openProjectDatabase(join(directory, '.pinax/project.sqlite'))
+        try {
+          database.insertLegacyRecord({ id: 'books', recordType: 'writing-books-metadata', sourceRecordId: 'books',
+            jsonPayload: JSON.stringify([{ id: 'book', chapters: [] }]), contentHash: 'a'.repeat(64), createdAt: new Date().toISOString() })
+        } finally { closeProjectDatabase(database) }
+        const creation = { kind: 'chapter', operation: 'create', targetId: 'new', title: '新章', field: 'content',
+          before: '', after: '第一段。\n\n第二段。\n\n第三段。', reason: '新建章节' }
+        const proposal = await desktopEngine.prepareDesktopProposal([creation], desktopEdit, 'create')
+        const policy = { ...desktopEdit.permission, mode: 'auto' }
+        const narrow = { ...policy, scope: 'current', canCreateChapter: false }
+        const verdict = evaluateAssistantPermission(narrow, proposal.changes, 'book')
+        expect(verdict.decision).toBe('ask')
+        expect(() => assertAssistantPermission(narrow, proposal.changes, 'book')).toThrow()
+        expect(() => assertAssistantPermission(narrow, proposal.changes, 'book', { proposalId: proposal.id, approvedProposalId: proposal.id })).not.toThrow()
+        expect(evaluateAssistantPermission({ ...narrow, ...verdict.suggestedGrant }, proposal.changes, 'book').decision).toBe('allow')
+        expect(evaluateAssistantPermission(policy, proposal.changes, 'book').decision).toBe('allow')
+        const input = { bookId: 'book', chapterId: 'new', projectId, proposalId: proposal.id }
+        const saved = await service.manuscript({ ...input, action: 'create', title: creation.title, text: creation.after })
+        const file = join(directory, saved.relativePath)
+        expect(await fs.readFile(file, 'utf8')).toBe(creation.after)
+        const remove = { ...input, action: 'remove-created', revision: saved.revision, contentHash: saved.contentHash }
+        await fs.writeFile(file, '作者新写的文字')
+        await expect(service.manuscript(remove)).rejects.toThrow()
+        expect(await fs.readFile(file, 'utf8')).toBe('作者新写的文字')
+        await fs.writeFile(file, creation.after)
+        await service.manuscript(remove)
+        await expect(fs.stat(file)).rejects.toMatchObject({ code: 'ENOENT' })
+        expect((await service.manuscript({ action: 'catalog' }))[0].chapters).toHaveLength(0)
+      } finally { await service.close(); await fs.rm(directory, { recursive: true, force: true }) }
+    }
     const { prepareLocatedDesktopEdits } = await import('../services/agents/storyagent/assistantEditTransaction.js')
     const { sha256HexOfText } = await import('../services/storage/backupHash.js')
     const repeatedBody = '「听着。」\n\n「听着。」\n\n尾段。'
@@ -3166,6 +3163,47 @@ describe('Media services', () => {
     expect(manuscriptText(undoneFlat.book.chapters[0])).toBe(flatText)
     expect(getWritingDocumentNodes(editedFlat.editorDocument)[4].node.attrs.nodeId)
       .toBe(getWritingDocumentNodes(flatLayout.document)[3].node.attrs.nodeId)
+
+    // Editing the last paragraph of an indented TXT without trailing newline, or
+    // introducing inline Markdown (**bold**), must preserve indentedTxt layout.
+    const noTailText = '第十二章 无窗之门\n　　第一段。\n　　第二段。'
+    const noTailLayout = originalManuscriptLayout({ text: noTailText, projectId: 'flat-project' }, '第十二章 无窗之门')
+    const { mergeEditedManuscript } = await import('../services/writing/desktopManuscript.js')
+    const { editorContentToWritingDocument, writingDocumentToEditorContent } = await import('../services/writing/writingDocumentSchema.js')
+    const editedLast = mergeEditedManuscript('　　第一段。\n　　**第二段**改。', noTailLayout.document)
+    expect(editedLast.meta?.indentedTxt).toBe(true)
+    expect(getWritingDocumentNodes(editedLast).length).toBe(2)
+    expect(getWritingDocumentMarkdown(editedLast)).toBe('　　第一段。\n　　**第二段**改。')
+    const editorJson = { type: 'doc', content: writingDocumentToEditorContent(editedLast) }
+    editorJson.content[0].content.push({ type: 'paragraph', attrs: { nodeId: 'node-new' }, content: [{ type: 'text', text: '新增一段。' }] })
+    const withNewPara = editorContentToWritingDocument(editorJson, editedLast)
+    expect(getWritingDocumentMarkdown(withNewPara)).toBe('　　第一段。\n　　**第二段**改。\n　　新增一段。\n')
+    // Headingless indented TXT and mixed-ratio chapters with adjacent indented
+    // paragraphs must still be recognized instead of collapsing into one block.
+    const headingless = originalManuscriptLayout({ text: '　　第一段。\n　　第二段。\n', projectId: 'flat-project' }, '')
+    expect(headingless?.document.meta?.indentedTxt).toBe(true)
+    expect(getWritingDocumentNodes(headingless.document).length).toBe(2)
+    const mixed = originalManuscriptLayout({ text: '第十三章 标题\n无缩进一。\n\n无缩进二。\n\n无缩进三。\n　　缩进四。\n　　缩进五。\n', projectId: 'flat-project' }, '第十三章 标题')
+    expect(mixed?.document.meta?.indentedTxt).toBe(true)
+    expect(getWritingDocumentNodes(mixed.document).length).toBe(5)
+    {
+      const { manuscriptSelection, titleSelection } = await import('../services/writing/manuscriptSelection.js')
+      const repeated = '第八章 旧渡口\n　　**雾**散了。\n　　**雾**散了。\n　　船来了。\n'
+      const projected = originalManuscriptLayout({ text: repeated, projectId: 'flat-project' }, '第八章 旧渡口')
+      const original = { desktopSourceLayout: projected.source }
+      const [, middle, lastBlock] = getWritingDocumentNodes(projected.document).map(({ node }) => node.attrs.nodeId)
+      const select = (matchText, contentHash = 'same') => {
+        const start = repeated.lastIndexOf(matchText)
+        return manuscriptSelection(projected.document, original, { matchText, start, end: start + matchText.length, contentHash }, 'same')
+      }
+      expect(select('雾')).toEqual([middle, 0, middle, 1])
+      expect(select('散了。\n　　船')).toEqual([middle, 1, lastBlock, 1])
+      expect(select('旧渡口')).toBeNull()
+      const titleHit = { start: 4, end: 7, matchText: '旧渡口', contentHash: 'same' }
+      expect(titleSelection(original, titleHit, 'same', '第八章 旧渡口')).toEqual([4, 7])
+      expect(titleSelection(original, titleHit, 'stale', '第八章 旧渡口')).toBeNull()
+      expect(select('雾', 'stale')).toBeNull()
+    }
 
     const changedBody = { ...bodyBook, chapters: [{ ...bodyBook.chapters[0], content: '「听着。」' }] }
     expect(() => prepareLocatedDesktopEdits([repeated], { book: changedBody, runId: 'stale-repeat' })).toThrow('无法唯一核对')
@@ -3874,1214 +3912,7 @@ describe('Media services', () => {
     globalThis.fetch = originalFetch
     workbench.unmount()
 
-    const parsedScript = parseComicScript(`\`\`\`json
-      {"title":"雨夜来客","layout":"strip-4","pagePurpose":"旅人带来危险的秘密","pageTurnHook":"密信上的印记指向掌柜","continuityNotes":["雨势持续"],"visualBibleRefs":[{"kind":"location","refId":"tavern-1","note":"木质酒馆"}],"panels":[
-        {"visual":"雨中的街角远景","dialogue":[],"caption":"夜深"},
-        {"visual":"旅人推开酒馆木门","dialogue":[{"speaker":"旅人","text":"还有房间吗？"}]},
-        {"visual":"掌柜抬头审视旅人","dialogue":[],"caption":""},
-        {"visual":"桌下露出沾泥的密信","direction":{"shotSize":"insert"},"dialogue":[],"caption":"无人察觉"}
-      ]}
-    \`\`\``)
-    expect(parsedScript.panels).toHaveLength(4)
-    expect(parsedScript.panels[3].direction.shotSize).toBe('insert')
-    expect(buildComicScriptMessages({ sourceText: '雨夜旅人进入酒馆', panelCount: 4 })[1].content)
-      .toContain('4 格')
-
-    const comicPage = createComicPage({
-      ...parsedScript,
-      projectId: 'book-1',
-      sourceRefs: [{ refType: 'narrative-asset', refId: 'asset-1', projectId: 'book-1' }]
-    })
-    expect(comicPage).toMatchObject({
-      schemaVersion: 5,
-      colorMode: 'color',
-      canvas: { width: 1200, height: 1600 },
-      visualBible: { lineStyle: '', palette: [] },
-      pagePurpose: '旅人带来危险的秘密',
-      pageTurnHook: '密信上的印记指向掌柜',
-      continuityNotes: ['雨势持续'],
-      visualBibleRefs: [{ kind: 'location', refId: 'tavern-1', note: '木质酒馆', revision: 1 }]
-    })
-    expect(comicPage.panels[0]).toMatchObject({
-      frame: { kind: 'rect' },
-      direction: { shotSize: null, cameraAngle: null, perspective: null },
-      production: { rough: { status: 'empty' }, render: { status: 'empty' } }
-    })
-    expect(createComicPage({
-      ...comicPage,
-      id: 'legacy-lettering-style',
-      panels: [{
-        ...comicPage.panels[0],
-        letteringObjects: [{ id: 'legacy-lettering', type: 'speech', text: '旧对白', style: null }]
-      }]
-    }).panels[0].letteringObjects[0].style).toEqual({
-      fontFamily: 'display', fontSize: 22, fontWeight: 600, textAlign: 'center', textDirection: 'horizontal', rotation: 0
-    })
-    saveComicPage(comicPage)
-    const withTake = addComicPanelTake(comicPage.id, comicPage.panels[0].id, media.id, { select: true })
-    expect(withTake.panels[0].selectedTakeId).toBe(media.id)
-    const directed = updateComicPanel(comicPage.id, comicPage.panels[0].id, {
-      direction: { shotSize: 'close', cameraAngle: 'low', perspective: 'one-point', focalPoint: { x: 0.32, y: 0.68 }, zoom: 1.4 }
-    })
-    expect(directed.panels[0]).toMatchObject({
-      direction: { revision: 2, shotSize: 'close', cameraAngle: 'low', focalPoint: { x: 0.32, y: 0.68 }, zoom: 1.4 },
-      production: { render: { status: 'stale', staleReason: '分镜构图已更新' } }
-    })
-    expect(createComicPage({ ...comicPage, panels: [{ ...comicPage.panels[0], direction: { zoom: 0.65 } }] }).panels[0].direction.zoom).toBe(0.65)
-    const staged = updateComicPanelStage(comicPage.id, comicPage.panels[0].id, 'rough', {
-      artifactIds: ['rough-1'],
-      selectedArtifactId: 'rough-1',
-      status: 'approved'
-    })
-    expect(staged.panels[0].production.rough).toMatchObject({ status: 'approved', artifactIds: ['rough-1'] })
-    const productionPage = saveComicPage(createComicPage({
-      id: 'production-page',
-      projectId: 'book-1',
-      styleBible: '低饱和电影光，角色服装保持一致',
-      visualBible: {
-        revision: 3,
-        palette: ['#28384d', '#d6c6a0'],
-        lineStyle: '人物实线，背景减弱',
-        renderingNotes: '冷色环境，暖色焦点，效果不得遮挡面部'
-      },
-      panels: [
-        { id: 'production-a', order: 1, visual: '旅人推门进入酒馆' },
-        { id: 'production-b', order: 2, visual: '掌柜从柜台后抬头' }
-      ]
-    }))
-    const roughRevision = getComicStageInputRevision(productionPage, productionPage.panels[0], 'rough')
-    const withRoughArtifact = addComicPanelStageArtifact(
-      productionPage.id,
-      'production-a',
-      'rough',
-      {
-        id: 'media-rough-a',
-        inputRevision: roughRevision,
-        origin: 'uploaded',
-        createdAt: 10
-      }
-    )
-    expect(withRoughArtifact.panels[0].production.rough).toMatchObject({
-      status: 'review',
-      selectedArtifactId: 'media-rough-a',
-      inputRevision: roughRevision,
-      artifactLineage: [expect.objectContaining({
-        id: 'media-rough-a',
-        origin: 'uploaded',
-        inputRevision: roughRevision
-      })]
-    })
-    const approvedRough = approveComicPanelStageArtifact(
-      productionPage.id,
-      'production-a',
-      'rough',
-      { expectedInputRevision: roughRevision, now: 20 }
-    )
-    expect(approvedRough.panels[0].production.rough).toMatchObject({
-      status: 'approved',
-      approvedAt: 20
-    })
-    const generatedRough = await runComicStageGeneration({
-      page: approvedRough,
-      panel: approvedRough.panels[1],
-      stage: 'rough',
-      config: {
-        id: 'http-stage',
-        name: '阶段测试',
-        type: 'http',
-        baseUrl: 'https://images.example/stage',
-        responsePath: 'image'
-      },
-      storageKey: 'comic-stage-library',
-      projectId: 'book-1',
-      fetchImpl: vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => ({ image: 'data:image/png;base64,cm91Z2g=' })
-      }),
-      mediaOptions: { binaryStore }
-    })
-    const generatedRoughRevision = getComicStageInputRevision(
-      generatedRough,
-      generatedRough.panels[1],
-      'rough'
-    )
-    const approvedGeneratedRough = approveComicPanelStageArtifact(
-      productionPage.id,
-      'production-b',
-      'rough',
-      { expectedInputRevision: generatedRoughRevision, now: 30 }
-    )
-    const generatedLine = await runComicStageGeneration({
-      page: approvedGeneratedRough,
-      panel: approvedGeneratedRough.panels[1],
-      stage: 'line',
-      config: {
-        id: 'sd-stage',
-        name: '线稿测试',
-        type: 'sd_webui',
-        baseUrl: 'http://127.0.0.1:7860'
-      },
-      storageKey: 'comic-stage-library',
-      projectId: 'book-1',
-      fetchImpl: vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => ({ images: ['data:image/png;base64,bGluZQ=='] })
-      }),
-      mediaOptions: { binaryStore }
-    })
-    const generatedRoughId = approvedGeneratedRough.panels[1].production.rough.selectedArtifactId
-    const generatedLineId = generatedLine.panels[1].production.line.selectedArtifactId
-    expect(generatedLine.panels[1].production.line).toMatchObject({
-      status: 'review',
-      artifactLineage: [expect.objectContaining({
-        id: generatedLineId,
-        parentAssetId: generatedRoughId,
-        origin: 'generated'
-      })]
-    })
-    expect(listMediaAssets({}).find((asset) => asset.id === generatedLineId)?.parentAssetId)
-      .toBe(generatedRoughId)
-    const approvedGeneratedLine = approveComicPanelStageArtifact(
-      productionPage.id,
-      'production-b',
-      'line',
-      {
-        expectedInputRevision: getComicStageInputRevision(
-          generatedLine,
-          generatedLine.panels[1],
-          'line'
-        ),
-        now: 40
-      }
-    )
-    const flatsFetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ images: ['data:image/png;base64,ZmxhdHM='] })
-    })
-    const generatedFlats = await runComicStageGeneration({
-      page: approvedGeneratedLine,
-      panel: approvedGeneratedLine.panels[1],
-      stage: 'flats',
-      config: {
-        id: 'sd-stage',
-        name: '后期测试',
-        type: 'sd_webui',
-        baseUrl: 'http://127.0.0.1:7860'
-      },
-      storageKey: 'comic-stage-library',
-      projectId: 'book-1',
-      fetchImpl: flatsFetch,
-      mediaOptions: { binaryStore }
-    })
-    const generatedFlatsId = generatedFlats.panels[1].production.flats.selectedArtifactId
-    expect(generatedFlats.panels[1].production.flats.artifactLineage[0]).toMatchObject({
-      id: generatedFlatsId,
-      parentAssetId: generatedLineId
-    })
-    const flatsPrompt = JSON.parse(flatsFetch.mock.calls[0][1].body).prompt
-    expect(flatsPrompt).toContain('只铺设干净的固有色分区')
-    expect(flatsPrompt).toContain('限定色板：#28384d、#d6c6a0')
-    expect(flatsPrompt).toContain('冷色环境，暖色焦点')
-    const approvedFlats = approveComicPanelStageArtifact(
-      productionPage.id,
-      'production-b',
-      'flats',
-      {
-        expectedInputRevision: getComicStageInputRevision(
-          generatedFlats,
-          generatedFlats.panels[1],
-          'flats'
-        ),
-        now: 50
-      }
-    )
-    const generatedRender = await runComicStageGeneration({
-      page: approvedFlats,
-      panel: approvedFlats.panels[1],
-      stage: 'render',
-      config: { type: 'sd_webui', baseUrl: 'http://127.0.0.1:7860' },
-      storageKey: 'comic-stage-library',
-      projectId: 'book-1',
-      fetchImpl: vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => ({ images: ['data:image/png;base64,cmVuZGVy'] })
-      }),
-      mediaOptions: { binaryStore }
-    })
-    const generatedRenderId = generatedRender.panels[1].production.render.selectedArtifactId
-    expect(generatedRender.panels[1].production.render.artifactLineage[0].parentAssetId)
-      .toBe(generatedFlatsId)
-    const approvedRender = approveComicPanelStageArtifact(
-      productionPage.id,
-      'production-b',
-      'render',
-      {
-        expectedInputRevision: getComicStageInputRevision(
-          generatedRender,
-          generatedRender.panels[1],
-          'render'
-        ),
-        now: 60
-      }
-    )
-    const generatedEffects = await runComicStageGeneration({
-      page: approvedRender,
-      panel: approvedRender.panels[1],
-      stage: 'effects',
-      config: { type: 'sd_webui', baseUrl: 'http://127.0.0.1:7860' },
-      storageKey: 'comic-stage-library',
-      projectId: 'book-1',
-      fetchImpl: vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => ({ images: ['data:image/png;base64,ZWZmZWN0cw=='] })
-      }),
-      mediaOptions: { binaryStore }
-    })
-    const generatedEffectsId = generatedEffects.panels[1].production.effects.selectedArtifactId
-    expect(generatedEffects.panels[1].production.effects.artifactLineage[0].parentAssetId)
-      .toBe(generatedRenderId)
-    expect(getComicProductionRoute(generatedEffects)).toEqual(['rough', 'line', 'flats', 'render', 'effects'])
-    expect(buildComicStagePrompt({
-      page: generatedEffects,
-      stage: 'tones',
-      basePrompt: '雨夜酒馆'
-    })).toContain('保持纯黑白输出')
-
-    const monochromePage = saveComicPage(createComicPage({
-      id: 'production-monochrome',
-      projectId: 'book-1',
-      colorMode: 'monochrome',
-      visualBible: {
-        lineStyle: '硬朗轮廓与大块黑面',
-        renderingNotes: '人物使用 20% 网点，背景使用 40% 网点'
-      },
-      panels: [{ id: 'mono-a', order: 1, visual: '旅人站在逆光门口' }]
-    }))
-    await saveMediaAsset({
-      id: 'media-mono-line',
-      projectId: 'book-1',
-      kind: 'image',
-      purpose: 'comic-panel',
-      provider: 'manual',
-      promptSnapshot: '人工线稿'
-    }, {
-      binary: 'data:image/png;base64,bW9uby1saW5l',
-      binaryStore
-    })
-    const monoLineRevision = getComicStageInputRevision(
-      monochromePage,
-      monochromePage.panels[0],
-      'line'
-    )
-    addComicPanelStageArtifact(monochromePage.id, 'mono-a', 'line', {
-      id: 'media-mono-line',
-      inputRevision: monoLineRevision,
-      origin: 'uploaded',
-      createdAt: 70
-    })
-    const approvedMonoLine = approveComicPanelStageArtifact(
-      monochromePage.id,
-      'mono-a',
-      'line',
-      { expectedInputRevision: monoLineRevision, now: 80 }
-    )
-    const uploadedTones = await archiveUploadedComicStage({
-      page: approvedMonoLine,
-      panel: approvedMonoLine.panels[0],
-      stage: 'tones',
-      storageKey: 'comic-stage-library',
-      projectId: 'book-1',
-      data: 'data:image/png;base64,dG9uZXM=',
-      mediaOptions: { binaryStore }
-    })
-    const uploadedTonesId = uploadedTones.page.panels[0].production.tones.selectedArtifactId
-    expect(uploadedTones.page.panels[0].production.tones.artifactLineage[0]).toMatchObject({
-      id: uploadedTonesId,
-      parentAssetId: 'media-mono-line',
-      origin: 'uploaded'
-    })
-    const approvedTones = approveComicPanelStageArtifact(
-      monochromePage.id,
-      'mono-a',
-      'tones',
-      {
-        expectedInputRevision: getComicStageInputRevision(
-          uploadedTones.page,
-          uploadedTones.page.panels[0],
-          'tones'
-        ),
-        now: 90
-      }
-    )
-    expect(getComicProductionRoute(approvedTones)).toEqual(['rough', 'line', 'tones', 'effects'])
-    expect(getComicStageGate({
-      page: approvedTones,
-      panel: approvedTones.panels[0],
-      stage: 'effects',
-      config: { type: 'sd_webui' }
-    })).toMatchObject({ allowed: true, upstream: { stage: 'tones', artifactId: uploadedTonesId } })
-    expect(getComicStageGate({
-      page: approvedTones,
-      panel: approvedTones.panels[0],
-      stage: 'render',
-      config: { type: 'sd_webui' }
-    })).toMatchObject({ allowed: false, reason: '黑白项目不使用彩色制作阶段' })
-    const monoEffects = await runComicStageGeneration({
-      page: approvedTones,
-      panel: approvedTones.panels[0],
-      stage: 'effects',
-      config: { type: 'sd_webui', baseUrl: 'http://127.0.0.1:7860' },
-      storageKey: 'comic-stage-library',
-      projectId: 'book-1',
-      fetchImpl: vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => ({ images: ['data:image/png;base64,bW9uby1lZmZlY3Rz'] })
-      }),
-      mediaOptions: { binaryStore }
-    })
-    const monoEffectsId = monoEffects.panels[0].production.effects.selectedArtifactId
-    const approvedMonoEffects = approveComicPanelStageArtifact(
-      monochromePage.id,
-      'mono-a',
-      'effects',
-      {
-        expectedInputRevision: getComicStageInputRevision(
-          monoEffects,
-          monoEffects.panels[0],
-          'effects'
-        ),
-        now: 100
-      }
-    )
-    const replacedMonoLine = addComicPanelStageArtifact(
-      monochromePage.id,
-      'mono-a',
-      'line',
-      {
-        id: 'media-mono-line-v2',
-        inputRevision: getComicStageInputRevision(
-          approvedMonoEffects,
-          approvedMonoEffects.panels[0],
-          'line'
-        ),
-        origin: 'uploaded',
-        createdAt: 110
-      }
-    )
-    expect(replacedMonoLine.panels[0].production.tones.status).toBe('stale')
-    expect(replacedMonoLine.panels[0].production.effects.status).toBe('stale')
-    const switchedToColor = updateComicPageColorMode(monochromePage.id, 'color')
-    expect(switchedToColor.colorMode).toBe('color')
-    expect(switchedToColor.visualBibleStatus).toBe('draft')
-    expect(switchedToColor.panels[0].production.tones.status).toBe('stale')
-    await expect(runComicStageGeneration({
-      page: generatedLine,
-      panel: generatedLine.panels[0],
-      stage: 'line',
-      config: { type: 'sd_webui', baseUrl: 'http://127.0.0.1:7860' },
-      storageKey: 'comic-stage-library',
-      projectId: 'book-1',
-      fetchImpl: vi.fn(),
-      mediaOptions: { binaryStore }
-    })).rejects.toThrow('上游阶段产物不可用')
-    const afterIsolatedFailure = listComicPages({}).find((page) => page.id === productionPage.id)
-    expect(afterIsolatedFailure.panels[0].production.line.status).toBe('failed')
-    expect(afterIsolatedFailure.panels[1].production.line.selectedArtifactId).toBe(generatedLineId)
-    expect(getComicStageGate({
-      page: approvedRough,
-      panel: approvedRough.panels[0],
-      stage: 'line',
-      config: { type: 'sd_webui' }
-    })).toMatchObject({ allowed: true, upstream: { artifactId: 'media-rough-a' } })
-    expect(getComicStageGate({
-      page: approvedRough,
-      panel: approvedRough.panels[0],
-      stage: 'line',
-      config: { type: 'minimax_image' }
-    })).toMatchObject({ allowed: false, reason: '当前模型不支持保持上游构图继续生成' })
-    expect(getComicBatchEligiblePanels(approvedRough, 'line', { type: 'sd_webui' })
-      .map((panel) => panel.id)).toEqual(['production-a'])
-    const changedProduction = updateComicPanel(productionPage.id, 'production-a', {
-      visual: '旅人推门后回头看向雨幕'
-    })
-    const reselectedOldRough = selectComicPanelStageArtifact(
-      productionPage.id,
-      'production-a',
-      'rough',
-      'media-rough-a'
-    )
-    expect(reselectedOldRough.panels[0].production.rough.status).toBe('review')
-    expect(() => approveComicPanelStageArtifact(
-      productionPage.id,
-      'production-a',
-      'rough',
-      {
-        expectedInputRevision: getComicStageInputRevision(
-          changedProduction,
-          changedProduction.panels[0],
-          'rough'
-        )
-      }
-    )).toThrow('候选基于旧版分镜或上游')
-    const productionWorkbench = mount(ComicStageWorkbench, {
-      props: {
-        page: approvedRough,
-        panel: approvedRough.panels[1],
-        modelConfig: { id: 'sd', type: 'sd_webui' },
-        storageKey: 'comic-production-test',
-        projectId: 'book-1'
-      }
-    })
-    const stageTabs = productionWorkbench.findAll('[role="tab"]')
-    expect(stageTabs).toHaveLength(5)
-    const roughTab = stageTabs.find((tab) => tab.text().includes('草稿'))
-    const lineTab = stageTabs.find((tab) => tab.text().includes('线稿'))
-    expect(roughTab.attributes('aria-selected')).toBe('true')
-    const generateRough = productionWorkbench.findAll('button').find((button) => button.text() === '生成草稿')
-    expect(generateRough.attributes('disabled')).toBeUndefined()
-    await lineTab.trigger('click')
-    expect(lineTab.attributes('aria-selected')).toBe('true')
-    expect(productionWorkbench.get('.comic-stage-workbench__gate').text()).toContain('请先确认草稿')
-    const generateLine = productionWorkbench.findAll('button').find((button) => button.text() === '生成线稿')
-    expect(generateLine.attributes('disabled')).toBeDefined()
-    await roughTab.trigger('click')
-    await flushPromises()
-    expect(productionWorkbench.find('[aria-label="图片候选"]').exists()).toBe(false)
-    expect(productionWorkbench.find('.comic-stage-workbench__generate').attributes('disabled')).toBeUndefined()
-    productionWorkbench.unmount()
-    const monochromeWorkbench = mount(ComicStageWorkbench, {
-      props: {
-        page: approvedTones,
-        panel: approvedTones.panels[0],
-        modelConfig: { id: 'sd-mono', type: 'sd_webui' },
-        storageKey: 'comic-production-test',
-        projectId: 'book-1'
-      }
-    })
-    const monochromeStages = monochromeWorkbench
-      .findAll('.comic-stage-workbench__tabs button strong')
-      .map((item) => item.text())
-    expect(monochromeStages).toEqual(['草稿', '线稿', '黑块/网点', '效果'])
-    expect(monochromeWorkbench.text()).toContain('人物使用 20% 网点')
-    monochromeWorkbench.unmount()
-    const withBible = updateComicVisualBible(comicPage.id, {
-      lineStyle: '细线与大块黑面',
-      palette: ['#28384d', '#d6c6a0']
-    })
-    expect(withBible.visualBible).toMatchObject({ revision: 2, lineStyle: '细线与大块黑面' })
-    expect(listComicPages({ sourceRef: { refType: 'narrative-asset', refId: 'asset-1' } })[0])
-      .toMatchObject({ id: comicPage.id, layout: 'strip-4', status: 'draft' })
-    expect(localStorage.getItem(STORAGE_KEYS.COMIC_PAGES)).not.toContain('data:image')
-    const manifest = buildComicPageManifest(withTake, { now: 1 })
-    expect(manifest).toMatchObject({
-      format: 'pinax-comic-page',
-      version: 5,
-      manifestVersion: 2,
-      page: { id: comicPage.id, panels: expect.arrayContaining([expect.objectContaining({ selectedTakeId: media.id })]) }
-    })
-    expect(JSON.stringify(manifest)).not.toContain('data:image')
-    expect(estimateLineCount('风从门缝里吹进来', 120, 22)).toBeGreaterThan(1)
-    const measureLetters = (text) => Array.from(text).length
-    expect(wrapComicLetteringText('莉娜：灯亮了。', 6, measureLetters)).toEqual(['莉娜：灯亮', '了。'])
-    expect(wrapComicLetteringText('灯亮（夜晚）', 3, measureLetters)).toEqual(['灯亮', '（夜', '晚）'])
-    expect(wrapComicLetteringText('第一行\n\n第二行', 3, measureLetters)).toEqual(['第一行', '', '第二行'])
-    expect(wrapComicLetteringText('😀！', 1, measureLetters).join('')).toBe('😀！')
-    const letteringReport = analyzeComicLettering(createComicPage({
-      ...comicPage,
-      id: 'lettering-audit',
-      panels: [{
-        ...comicPage.panels[0],
-        letteringObjects: [{
-          id: 'overflowing',
-          type: 'speech',
-          text: '这是一段明显超过文字框容纳范围的对白，用于检验出版质检是否会阻止溢出内容。',
-          box: [0.02, 0.02, 0.12, 0.08],
-          style: { fontSize: 22 }
-        }]
-      }]
-    }))
-    expect(letteringReport.blocking.some((issue) => issue.id.startsWith('overflow:'))).toBe(true)
-    expect(letteringReport.warnings.some((issue) => issue.id.startsWith('tail:'))).toBe(true)
-    expect(buildComicPublicationReport(createComicPage({ ...comicPage, id: 'missing-final' })).blocking)
-      .toEqual(expect.arrayContaining([expect.objectContaining({ id: expect.stringContaining('image:') })]))
-    expect(createComicPage({ ...comicPage, id: 'feature-layout', layout: 'feature-4' }).layout).toBe('feature-4')
-    const featureRects = getComicPanelRects('feature-6', 1200, 1600, 6)
-    expect(featureRects).toHaveLength(6)
-    expect(featureRects[0].width).toBeGreaterThan(featureRects[1].width)
-    expect(featureRects[5].y).toBeGreaterThan(featureRects[3].y)
-    const featurePage = createComicPage({
-      ...comicPage,
-      id: 'feature-page-geometry',
-      layout: 'feature-4',
-      panels: comicPage.panels.map((panel) => ({
-        ...panel,
-        frame: getDefaultComicPanelFrame('feature-4', panel.order, comicPage.panels.length)
-      }))
-    })
-    expect(getComicPanelImageSize(featurePage, 2)).toEqual({ width: 720, height: 1280 })
-    expect(getDefaultComicPanelFrame('feature-6', 6, 6).points[0].y).toBeGreaterThan(0.7)
-    const fivePanelRects = getComicPanelRects('free', 1200, 1600, 5)
-    expect(fivePanelRects).toHaveLength(5)
-    expect(fivePanelRects[4].y + fivePanelRects[4].height).toBeLessThanOrEqual(1600)
-
-    const compositionPage = saveComicPage(createComicPage({
-      id: 'composition-page',
-      projectId: 'book-1',
-      layout: 'free',
-      panels: [
-        { id: 'composition-a', order: 1, visual: '建立镜头', frame: getDefaultComicPanelFrame('strip-4', 1, 4) },
-        { id: 'composition-b', order: 2, visual: '人物进门', frame: getDefaultComicPanelFrame('strip-4', 2, 4) },
-        { id: 'composition-c', order: 3, visual: '掌柜抬头', frame: getDefaultComicPanelFrame('strip-4', 3, 4) },
-        { id: 'composition-d', order: 4, visual: '密信露出', frame: getDefaultComicPanelFrame('strip-4', 4, 4) }
-      ]
-    }))
-    updateComicPanelStage(compositionPage.id, 'composition-a', 'rough', {
-      artifactIds: ['rough-a'],
-      selectedArtifactId: 'rough-a',
-      status: 'approved'
-    })
-    updateComicPanelStage(compositionPage.id, 'composition-b', 'rough', {
-      artifactIds: ['rough-b'],
-      selectedArtifactId: 'rough-b',
-      status: 'approved'
-    })
-    const approvedComposition = listComicPages().find((page) => page.id === compositionPage.id)
-    const secondFrameBefore = JSON.stringify(approvedComposition.panels[1].frame)
-    const splitComposition = splitComicPanel(approvedComposition, 'composition-a', 'vertical')
-    expect(splitComposition.panels).toHaveLength(5)
-    expect(getComicFrameBounds(splitComposition.panels[0].frame).width)
-      .toBeLessThan(getComicFrameBounds(approvedComposition.panels[0].frame).width)
-    expect(JSON.stringify(splitComposition.panels[2].frame)).toBe(secondFrameBefore)
-    const persistedComposition = updateComicPageComposition(compositionPage.id, splitComposition)
-    expect(persistedComposition.layout).toBe('free')
-    expect(persistedComposition.panels[0].production.rough.status).toBe('stale')
-    expect(persistedComposition.panels[2].production.rough.status).toBe('approved')
-    const splitPanelId = persistedComposition.panels[1].id
-    const splitPanelFrame = JSON.stringify(persistedComposition.panels[1].frame)
-    const reorderedComposition = reorderComicPanel(persistedComposition, splitPanelId, 1)
-    expect(JSON.stringify(reorderedComposition.panels.find((panel) => panel.id === splitPanelId).frame))
-      .toBe(splitPanelFrame)
-    const mergedComposition = mergeComicPanelWithNext(reorderedComposition, splitPanelId)
-    expect(mergedComposition.panels).toHaveLength(4)
-    const resizedFrame = resizeComicPanelFrame(mergedComposition.panels[0].frame, 'e', { x: 0.04, y: 0 })
-    expect(getComicFrameBounds(resizedFrame).width)
-      .toBeGreaterThan(getComicFrameBounds(mergedComposition.panels[0].frame).width)
-    let controlledComposition = addComicDirectionControl(mergedComposition, mergedComposition.panels[0].id, 'blocking')
-    controlledComposition = addComicDirectionControl(controlledComposition, controlledComposition.panels[0].id, 'motion')
-    controlledComposition = addComicDirectionControl(controlledComposition, controlledComposition.panels[0].id, 'balloon')
-    controlledComposition = updateComicPanelDirection(controlledComposition, controlledComposition.panels[0].id, {
-      focalPoint: { x: 0, y: 1 },
-      horizonY: 0.25
-    })
-    const normalizedControls = createComicPage(controlledComposition).panels[0].direction
-    expect(normalizedControls.blocking[0]).toMatchObject({ label: '人物 1', box: [0.32, 0.2, 0.36, 0.66] })
-    expect(normalizedControls.motionVectors[0]).toMatchObject({ from: [0.22, 0.7], to: [0.76, 0.34] })
-    expect(normalizedControls.balloonSafeZones[0]).toMatchObject({ box: [0.52, 0.08, 0.4, 0.2] })
-    expect(normalizedControls.focalPoint).toEqual({ x: 0, y: 1 })
-    expect(normalizedControls.horizonY).toBe(0.25)
-    const ungutteredRect = getComicPanelRect(controlledComposition, controlledComposition.panels[0].order)
-    const gutteredComposition = setComicPanelGutter(controlledComposition, controlledComposition.panels[0].id, 0.04)
-    const gutteredRect = getComicPanelRect(gutteredComposition, gutteredComposition.panels[0].order)
-    expect(gutteredRect.width).toBeLessThan(ungutteredRect.width)
-    expect(gutteredRect.x).toBeGreaterThan(ungutteredRect.x)
-    const webtoonComposition = setComicCompositionFormat(controlledComposition, 'webtoon')
-    expect(webtoonComposition.canvas.height).toBeGreaterThan(webtoonComposition.canvas.width * 2)
-    expect(getComicPanelRect(webtoonComposition, webtoonComposition.panels[0].order).width).toBeGreaterThan(0)
-
-    const previousResizeObserver = globalThis.ResizeObserver
-    const disconnectCanvasObserver = vi.fn()
-    globalThis.ResizeObserver = class {
-      constructor(callback) { this.callback = callback }
-      observe() { this.callback([{ contentRect: { width: 600, height: 500 } }]) }
-      disconnect() { disconnectCanvasObserver() }
-    }
-    const compositionCanvas = mount(ComicCompositionCanvas, {
-      props: {
-        page: createComicPage(controlledComposition),
-        activePanelId: controlledComposition.panels[0].id
-      }
-    })
-    expect(compositionCanvas.findAll('.comic-composition__frame-handle')).toHaveLength(8)
-    expect(compositionCanvas.findAll('.comic-composition__modes button')).toHaveLength(6)
-    await flushPromises()
-    const savedGeometry = JSON.stringify(compositionCanvas.props('page'))
-    const beforeZoom = compositionCanvas.get('.comic-composition__page').attributes('style')
-    await compositionCanvas.get('[aria-label="放大画布"]').trigger('click')
-    expect(compositionCanvas.get('.comic-composition__page').attributes('style')).not.toBe(beforeZoom)
-    expect(compositionCanvas.emitted('update-page')).toBeUndefined()
-    expect(JSON.stringify(compositionCanvas.props('page'))).toBe(savedGeometry)
-    await compositionCanvas.findAll('.comic-composition__fit-options button')[0].trigger('click')
-    expect(compositionCanvas.get('.comic-composition__page').attributes('style')).toBe(beforeZoom)
-    const originalCompositionPage = compositionCanvas.props('page')
-    await compositionCanvas.setProps({ page: { ...originalCompositionPage, format: 'webtoon' } })
-    expect(compositionCanvas.findAll('.comic-composition__fit-options button')[1].attributes('aria-pressed')).toBe('true')
-    await compositionCanvas.setProps({ page: originalCompositionPage })
-    await compositionCanvas.findAll('.comic-composition__modes button')[1].trigger('click')
-    await compositionCanvas.get('.comic-composition__add').trigger('click')
-    expect(compositionCanvas.emitted('update-page')).toBeTruthy()
-    await compositionCanvas.findAll('.comic-composition__modes button')[3].trigger('click')
-    expect(compositionCanvas.get('.comic-composition__focus').attributes('aria-label')).toBe('拖动视觉焦点')
-    expect(compositionCanvas.get('.comic-composition__horizon').attributes('aria-label')).toBe('拖动地平线')
-    compositionCanvas.unmount()
-    expect(disconnectCanvasObserver).toHaveBeenCalledOnce()
-    globalThis.ResizeObserver = previousResizeObserver
-
-    const referenceCatalog = buildComicReferenceCatalog({
-      worldbook: {
-        id: 'book-1',
-        entries: [
-          { id: 'char-traveler', type: 'character', name: '旅人', content: '黑发，灰色斗篷，左手戴旧戒指。' },
-          { id: 'prop-letter', type: 'item', name: '密信', content: '沾泥的蓝蜡封口信。' }
-        ],
-        geoHistory: {
-          placeRefs: [{ placeId: 'place:tavern', name: '木质酒馆', semanticType: 'building' }],
-          nodes: []
-        }
-      },
-      assets: [{
-        id: 'asset-style',
-        projectId: 'book-1',
-        title: '雨夜线稿参考',
-        content: '细线、大块黑面、冷蓝雨幕。',
-        kind: 'reference-image',
-        sourceRefs: [],
-        image: { mediaAssetId: 'media-style' }
-      }]
-    })
-    expect(referenceCatalog).toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        kind: 'character',
-        sourceRef: expect.objectContaining({ refType: 'worldbook-entry', refId: 'char-traveler' })
-      }),
-      expect.objectContaining({
-        kind: 'location',
-        sourceRef: expect.objectContaining({ refType: 'map-site', refId: 'place:tavern' })
-      }),
-      expect.objectContaining({
-        kind: 'style',
-        assetIds: ['media-style']
-      })
-    ]))
-    expect(buildComicAdaptationMessages({
-      sources: [{ title: '雨夜来客', content: '旅人进入酒馆并发现密信。' }],
-      referenceCatalog
-    })[0].content).toContain('每页按叙事需要使用 1-8 格')
-
-    const characterReferenceId = referenceCatalog.find((item) => item.kind === 'character').id
-    const locationReferenceId = referenceCatalog.find((item) => item.kind === 'location').id
-    const adaptationCandidates = parseComicAdaptationCandidates(JSON.stringify({
-      candidates: [
-        {
-          id: 'slow-burn',
-          title: '悬念缓燃',
-          rationale: '先建立空间，再把密信作为页尾揭示。',
-          format: 'page-ltr',
-          colorMode: 'monochrome',
-          pages: [
-            {
-              title: '雨幕',
-              narrativeBeat: '建立旅人与酒馆的距离',
-              pageTurnHook: '门缝出现掌柜的眼睛',
-              continuityNotes: ['雨势持续'],
-              panels: [
-                { visual: '雨夜街角远景', beat: { action: '旅人走近酒馆' } },
-                { visual: '湿透的靴子踏过门槛', direction: { shotSize: 'insert' }, beat: { action: '推门' } },
-                { visual: '掌柜隔着灯影抬眼', beat: { reveal: '掌柜早有戒备' } }
-              ]
-            },
-            {
-              title: '密信',
-              narrativeBeat: '把视线引到柜台下',
-              pageTurnHook: '蓝蜡印记露出一角',
-              panels: [
-                { visual: '旅人与掌柜隔桌对峙' },
-                { visual: '桌下露出沾泥密信' }
-              ]
-            }
-          ],
-          visualBible: {
-            referenceIds: [characterReferenceId, locationReferenceId],
-            invariants: [
-              { referenceId: characterReferenceId, notes: ['灰色斗篷', '左手旧戒指'], locked: true },
-              { referenceId: locationReferenceId, notes: ['柜台位于入口右侧'], locked: true }
-            ],
-            palette: ['冷蓝', '灯火灰白'],
-            lineStyle: '细线与大块黑面',
-            renderingNotes: '雨幕使用疏密网点'
-          }
-        },
-        {
-          id: 'fast-cut',
-          title: '快速切入',
-          rationale: '以密信开场，再回补旅人进入酒馆。',
-          format: 'page-ltr',
-          colorMode: 'color',
-          pages: [
-            {
-              title: '蓝蜡',
-              narrativeBeat: '先给出谜面',
-              pageTurnHook: '旅人的手按住信封',
-              panels: Array.from({ length: 5 }, (_, index) => ({
-                visual: `密信细节镜头 ${index + 1}`,
-                beat: { action: '逐步揭示印记' }
-              }))
-            },
-            {
-              title: '来客',
-              narrativeBeat: '回到旅人进门',
-              pageTurnHook: '掌柜认出戒指',
-              panels: [{ visual: '旅人推门进入酒馆' }]
-            }
-          ],
-          visualBible: {
-            referenceIds: [characterReferenceId],
-            invariants: [{ referenceId: characterReferenceId, notes: ['灰色斗篷'], locked: true }],
-            palette: ['冷蓝', '暖黄'],
-            lineStyle: '清晰轮廓',
-            renderingNotes: '低饱和电影光'
-          }
-        }
-      ]
-    }))
-    expect(adaptationCandidates).toHaveLength(2)
-    expect(adaptationCandidates[0].pages.map((page) => page.panels.length)).toEqual([3, 2])
-    expect(adaptationCandidates[1].pages[0].panels).toHaveLength(5)
-
-    const sequencePages = buildComicPagesFromAdaptation({
-      candidate: adaptationCandidates[0],
-      sources: [{ id: 'asset-1', projectId: 'book-1', content: '雨夜旅人进入酒馆' }],
-      referenceCatalog,
-      projectId: 'book-1',
-      sequenceId: 'sequence-rain'
-    })
-    expect(sequencePages).toHaveLength(2)
-    expect(sequencePages[0]).toMatchObject({
-      sequenceId: 'sequence-rain',
-      pageNumber: 1,
-      adaptationCandidateId: 'slow-burn',
-      visualBibleStatus: 'draft',
-      panels: [{ order: 1 }, { order: 2 }, { order: 3 }]
-    })
-    expect(sequencePages[0].visualBible.references).toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        kind: 'character',
-        locked: true,
-        sourceRef: expect.objectContaining({ refId: 'char-traveler' }),
-        invariantNotes: ['灰色斗篷', '左手旧戒指']
-      })
-    ]))
-    saveComicPages(sequencePages)
-    expect(listComicSequencePages('sequence-rain').map((page) => page.pageNumber)).toEqual([1, 2])
-    expect(canBatchGenerateComicPage(listComicSequencePages('sequence-rain')[0])).toBe(false)
-    const confirmedSequence = confirmComicSequenceVisualBible('sequence-rain')
-    expect(confirmedSequence.every((page) => page.visualBibleStatus === 'confirmed')).toBe(true)
-    expect(canBatchGenerateComicPage(confirmedSequence[0])).toBe(true)
-
-    const sourceDrawer = mount(MaterialSourceDrawer, {
-      props: {
-        assets: [
-          { id: 'asset-a', title: '雨夜来客', kind: 'event', status: 'accepted' },
-          { id: 'asset-b', title: '旧港地形', kind: 'worldbook-draft', status: 'accepted' }
-        ],
-        selectedIds: ['asset-a', 'asset-b'],
-        multi: true
-      }
-    })
-    expect(sourceDrawer.findAll('.index-card.is-selected')).toHaveLength(2)
-    expect(sourceDrawer.get('.index-card').attributes('aria-label')).toContain('切换改编素材')
-    sourceDrawer.unmount()
-
-    const adaptationPlanner = mount(ComicAdaptationPlanner, {
-      props: {
-        sources: [{ id: 'asset-a', title: '雨夜来客' }],
-        candidates: adaptationCandidates,
-        selectedCandidateId: adaptationCandidates[0].id,
-        plan: adaptationCandidates[0],
-        referenceCatalog
-      }
-    })
-    expect(adaptationPlanner.findAll('[aria-label="选择分镜方案"] option')).toHaveLength(2)
-    expect(adaptationPlanner.findAll('.comic-planner__page-nav > button')).toHaveLength(2)
-    expect(adaptationPlanner.findAll('.comic-plan-page')).toHaveLength(2)
-    expect(adaptationPlanner.text()).toContain('视觉规则')
-    await adaptationPlanner.get('[aria-label="第 1 页标题"]').setValue('作者调整的第一页')
-    expect(adaptationPlanner.emitted('update-plan').at(-1)[0].pages[0].title).toBe('作者调整的第一页')
-    expect(adaptationCandidates[0].pages[0].title).not.toBe('作者调整的第一页')
-    await adaptationPlanner.findAll('.comic-planner__page-nav > button')[1].trigger('click')
-    expect(adaptationPlanner.get('[aria-label="选择计划页"]').element.value).toBe('1')
-    expect(adaptationPlanner.get('[aria-label="下一页分镜"]').attributes('disabled')).toBeDefined()
-    expect(adaptationPlanner.findAll('.comic-plan-page')[1].attributes('style') || '').not.toContain('display: none')
-    await adaptationPlanner.findAll('.comic-planner__sections > button')[1].trigger('click')
-    await adaptationPlanner.findAll('.comic-planner__icon')[0].trigger('click')
-    expect(adaptationPlanner.emitted('update-plan')).toHaveLength(2)
-    await adaptationPlanner.get('.comic-planner__footer .comic-planner__primary').trigger('click')
-    expect(adaptationPlanner.emitted('apply')).toHaveLength(1)
-    adaptationPlanner.unmount()
-
-    const persistedPlanner = mount(ComicAdaptationPlanner, {
-      props: {
-        sources: [],
-        candidates: [],
-        plan: {
-          ...adaptationCandidates[0],
-          visualBible: {
-            ...adaptationCandidates[0].visualBible,
-            references: adaptationCandidates[0].visualBible.references
-          }
-        },
-        referenceCatalog,
-        persisted: true,
-        bibleConfirmed: false
-      }
-    })
-    await persistedPlanner.findAll('.comic-planner__sections > button')[1].trigger('click')
-    await persistedPlanner.get('.comic-planner__header .comic-planner__primary').trigger('click')
-    expect(persistedPlanner.emitted('confirm-bible')).toHaveLength(1)
-    persistedPlanner.unmount()
-
-    const coverTransform = getComicImageStyle(
-      featurePage,
-      { ...featurePage.panels[0], direction: { zoom: 1, focalPoint: { x: 0.5, y: 0.5 } } },
-      { width: 1200, height: 675 }
-    ).transform
-    const revealTransform = getComicImageStyle(
-      featurePage,
-      { ...featurePage.panels[0], direction: { zoom: 0.5, focalPoint: { x: 0.5, y: 0.5 } } },
-      { width: 1200, height: 675 }
-    ).transform
-    expect(Number(coverTransform.match(/scale\(([^)]+)/)?.[1])).toBeGreaterThan(1)
-    expect(Number(revealTransform.match(/scale\(([^)]+)/)?.[1])).toBeLessThan(1)
-
-    const imageRequest = buildComicPanelImageRequest({
-      page: comicPage,
-      panel: { ...comicPage.panels[1], visual: '旅人推开酒馆木门，雨水从斗篷滴落' },
-      previousPanel: { ...comicPage.panels[0], visual: '雨中的街角远景，酒馆门口亮着暖灯', beat: { action: '旅人来到门前' } },
-      sourceTitle: '雨夜来客',
-      sourceText: '雨夜，旅人进入酒馆。他问：“还有房间吗？”掌柜注意到他袖口的泥。',
-      providerType: 'minimax_image',
-      previousImageData: 'data:image/png;base64,YWJj',
-      targetAspect: '3:4'
-    })
-    expect(imageRequest.prompt).toContain('单幅')
-    expect(imageRequest.prompt).toContain('雨夜来客')
-    expect(imageRequest.prompt).toContain('连续性优先')
-    expect(imageRequest.prompt).toContain('上一格情节')
-    expect(imageRequest.prompt).toContain('旅人来到门前')
-    expect(imageRequest.prompt).not.toContain('雨中的街角远景')
-    expect(imageRequest.prompt.indexOf('当前镜头：')).toBeLessThan(imageRequest.prompt.indexOf('全页视觉约定'))
-    expect(imageRequest.prompt).toContain('目标画幅：3:4')
-    expect(imageRequest.prompt).not.toContain('还有房间吗')
-    expect(imageRequest.prompt).not.toContain('拼贴')
-    expect(imageRequest.prompt).not.toContain('气泡')
-    expect(imageRequest.prompt.toLowerCase()).not.toContain('comic panel')
-    expect(imageRequest.negativePrompt).toBe('')
-    expect(imageRequest.referenceImages).toEqual([])
-    expect(`${imageRequest.prompt}\n${imageRequest.negativePrompt}`.length).toBeLessThanOrEqual(1480)
-    const insertRequest = buildComicPanelImageRequest({
-      page: { styleBible: '同一人物服装与画风'.repeat(200) },
-      panel: { visual: '只画手部和信封湿边，不出现人脸', direction: { shotSize: 'extreme-close' } },
-      previousPanel: { visual: '人物半身肖像，手持信封', direction: { notes: '半身人物居中' } },
-      sourceText: '故事背景'.repeat(500),
-      sourceTitle: '标题'.repeat(100),
-      targetAspect: '9:16', providerType: 'minimax_image'
-    })
-    expect(insertRequest.prompt).toContain('当前镜头：只画手部和信封湿边，不出现人脸')
-    expect(insertRequest.prompt).toContain('摄影设计：特写')
-    expect(insertRequest.prompt).toContain('目标画幅：9:16')
-    expect(insertRequest.prompt).not.toContain('人物半身肖像')
-    expect(insertRequest.prompt).not.toContain('半身人物居中')
-    expect(insertRequest.prompt.endsWith('交付为一张自然完整、纯视觉的单幅画面，不带版面元素。')).toBe(true)
-    expect(insertRequest.prompt.length).toBeLessThanOrEqual(1240)
-    const emptyShotPage = createComicPage({
-      styleBible: '红衣人物拿着信封站在门前',
-      visualBible: { lineStyle: '钢笔水彩', palette: ['冷灰蓝', '琥珀'] },
-      panels: [{ visual: '无人门廊与木门', direction: { shotSize: 'empty' } }]
-    })
-    const emptyShotRequest = buildComicPanelImageRequest({
-      page: emptyShotPage, panel: emptyShotPage.panels[0],
-      previousPanel: { visual: '红衣人物半身', beat: { action: '许遥拿信' } },
-      sourceText: '许遥在门前拿着信封', providerType: 'sd_webui',
-      previousImageData: 'data:image/png;base64,YWJj'
-    })
-    expect(emptyShotPage.panels[0].direction.shotSize).toBe('empty')
-    expect(emptyShotRequest.prompt).toContain('空镜：只画环境')
-    expect(emptyShotRequest.prompt).toContain('钢笔水彩')
-    expect(emptyShotRequest.prompt).toContain('冷灰蓝')
-    expect(emptyShotRequest.prompt).not.toContain('红衣人物')
-    expect(emptyShotRequest.prompt).not.toContain('许遥')
-    expect(emptyShotRequest.referenceImages).toEqual([])
-    expect(buildComicStagePrompt({ page: emptyShotPage, panel: emptyShotPage.panels[0], stage: 'rough', basePrompt: emptyShotRequest.prompt })).not.toContain('红衣人物')
-    const explicitReferences = await resolveComicPanelGenerationReferences({
-      page: { projectId: 'book-1' },
-      panel: { referenceBindings: [{ role: 'identity', assetId: media.id }, { role: 'costume', assetId: media.id }] },
-      config: { type: 'minimax_image' }, mediaOptions: { binaryStore }
-    })
-    expect(explicitReferences.referenceImages).toHaveLength(1)
-    expect(explicitReferences.referenceImages[0].data).toMatch(/^data:image/)
-    await expect(resolveComicPanelGenerationReferences({
-      page: { projectId: 'other-book' }, panel: { referenceBindings: [{ role: 'identity', assetId: media.id }] },
-      config: { type: 'minimax_image' }, mediaOptions: { binaryStore }
-    })).rejects.toThrow('不属于当前作品')
-    const booksBeforeReferenceCheck = localStorage.getItem(STORAGE_KEYS.WRITING_BOOKS)
-    try {
-      localStorage.setItem(STORAGE_KEYS.WRITING_BOOKS, JSON.stringify([{ id: 'book-1', worldbookId: 'bound-world' }]))
-      updateMediaAsset(media.id, { projectId: 'bound-world' })
-      const worldReference = await resolveComicPanelGenerationReferences({
-        page: { projectId: 'book-1' }, panel: { referenceBindings: [{ role: 'identity', assetId: media.id }] },
-        config: { type: 'minimax_image' }, mediaOptions: { binaryStore }
-      })
-      expect(worldReference.referenceImages[0].id).toBe(media.id)
-    } finally {
-      updateMediaAsset(media.id, { projectId: 'book-1' })
-      if (booksBeforeReferenceCheck === null) localStorage.removeItem(STORAGE_KEYS.WRITING_BOOKS)
-      else localStorage.setItem(STORAGE_KEYS.WRITING_BOOKS, booksBeforeReferenceCheck)
-    }
-    await expect(resolveComicPanelGenerationReferences({
-      page: { projectId: 'book-1' }, panel: { direction: { shotSize: 'empty' }, referenceBindings: [{ role: 'identity', assetId: media.id }] },
-      config: { type: 'minimax_image' }, mediaOptions: { binaryStore }
-    })).resolves.toBeNull()
-    expect(sequencePages[0].panels[1].direction.shotSize).toBe('insert')
-    const referencedImageRequest = buildComicPanelImageRequest({
-      page: comicPage,
-      panel: comicPage.panels[1],
-      previousPanel: comicPage.panels[0],
-      providerType: 'sd_webui',
-      previousImageData: 'data:image/png;base64,YWJj'
-    })
-    expect(referencedImageRequest.negativePrompt).toContain('拼贴')
-    expect(referencedImageRequest.referenceImages).toHaveLength(1)
-    const compositionImageRequest = buildComicPanelImageRequest({
-      page: controlledComposition,
-      panel: createComicPage(controlledComposition).panels[0],
-      sourceTitle: '雨夜来客',
-      sourceText: '旅人进入酒馆'
-    })
-    expect(compositionImageRequest.prompt).toContain('人物调度')
-    expect(compositionImageRequest.prompt).toContain('运动动线')
-    expect(compositionImageRequest.prompt).toContain('视觉焦点在左侧下方')
-    expect(compositionImageRequest.prompt).toContain('地平线约在画面高度 25%')
-    expect(compositionImageRequest.prompt).toContain('后期文字留白')
-    expect(compositionImageRequest.prompt).toContain('不要绘制文字或气泡')
-
-    const comicEditor = mount(ComicPageEditor, {
-      props: {
-        sourceText: '雨夜旅人进入酒馆',
-        sourceTitle: '雨夜来客',
-        projectId: 'book-1',
-        sourceRefs: [{ refType: 'narrative-asset', refId: 'asset-1', projectId: 'book-1' }],
-        storageKey: 'comic-editor-test',
-        compact: true
-      }
-    })
-    await flushPromises()
-    expect(comicEditor.get('button[aria-label="上一格"]').attributes('disabled')).toBeDefined()
-    await comicEditor.get('button[aria-label="下一格"]').trigger('click')
-    expect(comicEditor.get('.comic-editor__panel-nav').text()).toContain('第 2 格')
-    await comicEditor.get('button[aria-label="上一格"]').trigger('click')
-    expect(comicEditor.get('.comic-editor__panel-nav').text()).toContain('第 1 格')
-    expect(comicEditor.text()).not.toContain('视觉连续性')
-    const letteringTab = comicEditor.get('nav[aria-label="当前格编辑任务"]').findAll('button')
-      .find((button) => button.text() === '文字')
-    await letteringTab.trigger('click')
-    expect(letteringTab.attributes('aria-pressed')).toBe('true')
-    const placeScriptButton = comicEditor.findAll('button').find((button) => button.text() === '排入画面')
-    expect(placeScriptButton).toBeTruthy()
-    await placeScriptButton.trigger('click')
-    expect(comicEditor.findAll('.comic-lettering-overlay')).toHaveLength(1)
-    expect(comicEditor.find('.comic-lettering-overlay').text()).toBe('夜深')
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.COMIC_PAGES))[0].panels[0].letteringObjects)
-      .toEqual([expect.objectContaining({
-        type: 'caption',
-        text: '夜深',
-        style: { fontFamily: 'display', fontSize: 22, fontWeight: 600, textAlign: 'left', textDirection: 'horizontal', rotation: 0 }
-      })])
-    await comicEditor.get('select[aria-label="字体"]').setValue('rounded')
-    await comicEditor.get('input[aria-label="字号"]').setValue(37)
-    await comicEditor.get('select[aria-label="字重"]').setValue('800')
-    await comicEditor.get('select[aria-label="文字对齐"]').setValue('right')
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.COMIC_PAGES))[0].panels[0].letteringObjects[0].style)
-      .toEqual({ fontFamily: 'rounded', fontSize: 37, fontWeight: 800, textAlign: 'right', textDirection: 'horizontal', rotation: 0 })
-    expect(comicEditor.findAll('.comic-lettering-overlay__handle')).toHaveLength(8)
-    const pageWorkspaceTab = comicEditor.get('button[aria-label="页面与导出"]')
-    await pageWorkspaceTab.trigger('click')
-    expect(comicEditor.text()).toContain('视觉连续性')
-    expect(comicEditor.text()).toContain('页级节拍与连续性')
-    expect(comicEditor.find('.comic-editor__planning-overview').exists()).toBe(true)
-    comicEditor.unmount()
-
-    const editablePreview = mount(ComicPagePreview, {
-      props: {
-        page: createComicPage({
-          ...comicPage,
-          id: 'editable-preview',
-          panels: [{
-            ...comicPage.panels[0],
-        letteringObjects: [{
-          id: 'preview-lettering',
-          type: 'speech',
-          text: '可以直接调整',
-          box: [0.5, 0.08, 0.42, 0.18],
-          tailTarget: { x: 0.72, y: 0.5 }
-            }]
-          }]
-        }),
-        editableLettering: true
-      }
-    })
-    const previewPanel = editablePreview.get('.comic-page-preview__panel')
-    previewPanel.element.getBoundingClientRect = () => ({
-      x: 0, y: 0, top: 0, left: 0, right: 400, bottom: 300, width: 400, height: 300
-    })
-    const previewLettering = editablePreview.get('.comic-page-preview__lettering')
-    expect(previewLettering.element.tagName).toBe('BUTTON')
-    expect(editablePreview.findAll('.comic-page-preview__lettering-handle')).toHaveLength(8)
-    expect(editablePreview.find('.comic-page-preview__lettering-tail')).toBeTruthy()
-    const dispatchPointer = (type, clientX, clientY) => {
-      const event = new MouseEvent(type, { bubbles: true, button: 0, clientX, clientY })
-      Object.defineProperty(event, 'pointerId', { value: 4 })
-      previewLettering.element.dispatchEvent(event)
-    }
-    dispatchPointer('pointerdown', 250, 50)
-    dispatchPointer('pointermove', 210, 80)
-    dispatchPointer('pointerup', 210, 80)
-    await flushPromises()
-    expect(editablePreview.emitted('update-lettering-box')?.[0]?.[0]).toMatchObject({
-      panelId: comicPage.panels[0].id,
-      objectId: 'preview-lettering',
-      box: [0.4, 0.18, 0.42, 0.18]
-    })
-    editablePreview.unmount()
-
-    updateComicPanel(comicPage.id, comicPage.panels[0].id, { visual: '' })
-    const standaloneEditor = mount(ComicPageEditor, {
-      props: {
-        pageId: comicPage.id,
-        standalone: true,
-        sourceCandidates: [{
-          id: 'asset-panel-2',
-          projectId: 'book-1',
-          title: '柜台下的密信',
-          content: '掌柜弯腰时，桌下露出一封沾泥的密信。旅人立刻按住斗篷。',
-          kind: 'event'
-        }],
-        projectId: 'book-1',
-        storageKey: 'comic-editor-test',
-        compact: true
-      }
-    })
-    await flushPromises()
-    const panelSourceSelect = standaloneEditor.get('.comic-panel__source-select select')
-    await panelSourceSelect.setValue('asset-panel-2')
-    const reboundPage = listComicPages({ projectId: 'book-1' }).find((page) => page.id === comicPage.id)
-    expect(reboundPage.panels[0].continuityRefs).toEqual([
-      expect.objectContaining({ refType: 'narrative-asset', refId: 'asset-panel-2' })
-    ])
-    expect(reboundPage.sourceRefs).toEqual([
-      expect.objectContaining({ refType: 'narrative-asset', refId: 'asset-panel-2' })
-    ])
-    expect(reboundPage.panels[0].visual).toBe('')
-    standaloneEditor.unmount()
-
-    const blankEditor = mount(ComicPageEditor, {
-      props: {
-        sourceText: '另一个场景',
-        sourceTitle: '六格空白页',
-        projectId: 'book-1',
-        sourceRefs: [{ refType: 'narrative-asset', refId: 'asset-blank', projectId: 'book-1' }],
-        storageKey: 'comic-editor-test',
-        compact: true
-      }
-    })
-    const sixPanelOption = blankEditor.get('[aria-label="漫画页格数"]').findAll('button')
-      .find((button) => button.text() === '6 格')
-    await sixPanelOption.trigger('click')
-    expect(sixPanelOption.attributes('aria-pressed')).toBe('true')
-    const createBlankPage = blankEditor.findAll('button').find((button) => button.text() === '建立空白页')
-    await createBlankPage.trigger('click')
-    expect(blankEditor.get('.comic-editor__panel-nav').text()).toContain('第 1 格')
-    const blankPageWorkspace = blankEditor.get('button[aria-label="页面与导出"]')
-    await blankPageWorkspace.trigger('click')
-    expect(blankEditor.findAll('.comic-page-preview__panel')).toHaveLength(6)
-    blankEditor.unmount()
-
-    localStorage.setItem('legacy_image_library', JSON.stringify([{
-      id: 'legacy-1',
-      prompt: '旧图片',
-      modelName: '旧模型',
-      modelType: 'http',
-      data: 'data:image/png;base64,YWJj'
-    }]))
-    const migrated = await loadGeneratedImageLibrary('legacy_image_library', { binaryStore })
-    expect(migrated[0]).toMatchObject({ id: 'legacy-1', data: 'data:image/png;base64,YWJj' })
-    expect(localStorage.getItem('legacy_image_library')).not.toContain('YWJj')
-
-    await expect(deleteMediaAsset(media.id, { binaryStore })).rejects.toThrow('仍被素材、正文或漫画使用')
-    expect(blobs.has(media.id)).toBe(true)
-    // All comic documents in this case are isolated fixtures. Drop their
-    // references before checking that an unused binary can actually be removed.
-    localStorage.removeItem(STORAGE_KEYS.COMIC_PAGES)
     await deleteMediaAsset(media.id, { binaryStore })
-    await deleteMediaAsset(migrated[0].mediaAssetId, { binaryStore })
-
-    localStorage.setItem(STORAGE_KEYS.PROSE_CARDS_V1, JSON.stringify([{
-      id: 'card-1',
-      content: '雨夜街角',
-      attachedImages: [{
-        id: 'canvas-image-1',
-        prompt: '雨夜街角',
-        data: 'data:image/png;base64,YWJj'
-      }]
-    }]))
-    const migratedCards = await migrateCanvasAttachedImages({ binaryStore })
-    const canvasImage = migratedCards[0].attachedImages[0]
-    expect(canvasImage.mediaAssetId).toBeTruthy()
-    expect(canvasImage.data).toContain('data:image/png')
-    expect(localStorage.getItem(STORAGE_KEYS.PROSE_CARDS_V1)).not.toContain('YWJj')
-    expect(JSON.stringify(serializeCanvasCards(migratedCards))).not.toContain('YWJj')
-    expect(listMediaAssets({ sourceRef: { refType: 'canvas-card', refId: 'card-1' } })).toHaveLength(1)
-    const canvasStorageData = new Map([['prose_edges_v1', JSON.stringify([{ id: 'old-edge' }])]])
-    let canvasWriteCount = 0
-    const failingCanvasStorage = {
-      getItem: (key) => canvasStorageData.get(key) ?? null,
-      setItem: (key, value) => {
-        canvasWriteCount += 1
-        if (canvasWriteCount === 3) throw new Error('quota')
-        canvasStorageData.set(key, value)
-      },
-      removeItem: (key) => canvasStorageData.delete(key)
-    }
-    const canvasSave = saveProseCanvasWorkspace({
-      cards: [{ id: 'new-card' }],
-      edges: [{ id: 'new-edge' }]
-    }, { storage: failingCanvasStorage })
-    expect(canvasSave).toMatchObject({ ok: false, reason: 'storage-write-failed', rollbackOk: true })
-    expect(JSON.parse(canvasStorageData.get('prose_edges_v1'))).toEqual([{ id: 'old-edge' }])
-    expect(canvasStorageData.has(STORAGE_KEYS.PROSE_CARDS_V1)).toBe(false)
-    const failedStoryboardWrite = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new DOMException('quota', 'QuotaExceededError')
-    })
-    try {
-      expect(() => saveValidatedStoryboardVersion({
-        projectId: 'comic-workflow', source: { sourceType: 'prose-card', sourceId: 'failure-check' },
-        shots: [{ content: '雨夜街角', duration: 3 }]
-      })).toThrow('分镜保存失败')
-    } finally { failedStoryboardWrite.mockRestore() }
-
-    await expect(deleteMediaAsset(canvasImage.mediaAssetId, { binaryStore })).rejects.toThrow('仍被素材、正文或漫画使用')
-    localStorage.removeItem(STORAGE_KEYS.PROSE_CARDS_V1)
-    await deleteMediaAsset(canvasImage.mediaAssetId, { binaryStore })
-    await expect(deleteMediaAsset(generatedRoughId, { binaryStore })).rejects.toThrow('仍是其他图片的上游来源')
-    // Remove descendants first, just as an actual library must preserve a
-    // source image until its downstream generations no longer depend on it.
-    await deleteMediaAsset(generatedEffectsId, { binaryStore })
-    await deleteMediaAsset(generatedRenderId, { binaryStore })
-    await deleteMediaAsset(generatedFlatsId, { binaryStore })
-    await deleteMediaAsset(generatedLineId, { binaryStore })
-    await deleteMediaAsset(generatedRoughId, { binaryStore })
-    await deleteMediaAsset(monoEffectsId, { binaryStore })
-    await deleteMediaAsset(uploadedTonesId, { binaryStore })
-    await deleteMediaAsset('media-mono-line', { binaryStore })
-
     expect(listMediaAssets()).toHaveLength(0)
     expect(blobs.has(media.id)).toBe(false)
     expect(deleteImageProviderConfig(savedConfig.id).filter((c) => !c.builtin)).toEqual([])

@@ -103,9 +103,9 @@ const provider = http.createServer(async (request, response) => {
     requests.push(input)
     const isSummary = JSON.stringify(input).includes('context summarization assistant')
     const next = isSummary ? {
-      text: '## Goal\n完善人物；已提出人物候选，作者待采用。\n## Progress\n已查阅码头。',
+      text: '【已达成共识与作者偏好】\n完善人物。\n【待跟进事项】\n作者待审阅人物候选。\n【提及但以当前原稿为准的章节清单】\n无',
       delay: summaryDelay,
-      check: () => onSummary?.(),
+      check: body => { assert.ok(JSON.stringify(body).includes('仅记录讨论元信息')); onSummary?.() },
     } : responses.shift()
     if (isSummary) summaries += 1
     assert.ok(next, 'Unexpected provider request')
@@ -307,7 +307,9 @@ try {
     const payload = JSON.parse(receipt.content[0].text)
     assert.equal(payload.text, undefined)
     assert.equal(payload.changes, undefined)
-    assert.equal(payload.proposalChanges.length, 1)
+    assert.equal(payload.proposalChanges, undefined)
+    assert.equal(payload.status, 'pending')
+    assert.equal(payload.artifacts[0].id, 'chapter')
   }
 
   // Ordinary sends retain the native transcript, including prior tool receipts.
@@ -391,7 +393,7 @@ try {
   await openRuntime()
   responses.push({
     text: '重新连接后继续。',
-    check: body => assert.ok(JSON.stringify(body).includes('## Goal')),
+    check: body => assert.ok(JSON.stringify(body).includes('【待跟进事项】')),
   })
   await send('/v1/pinax/tasks/native-main/resume', turn('native-main', '重开后继续'))
 

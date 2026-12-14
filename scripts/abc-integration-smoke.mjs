@@ -14,9 +14,6 @@ async function isolatedContext() {
   await context.route('**/*', route => {
     const url = new URL(route.request().url())
     if (url.origin !== new URL(BASE).origin) return route.abort()
-    if (url.pathname === '/api/localmirror/projects' && route.request().method() === 'GET') {
-      return route.fulfill({ json: { ok: true, projects: [] } })
-    }
     if (url.pathname.startsWith('/api/')) return route.abort()
     return route.continue()
   })

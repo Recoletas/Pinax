@@ -4,8 +4,7 @@ import { defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vu
 import { useRoute, useRouter } from 'vue-router'
 import { useViewportHeight } from './composables/useViewportHeight'
 import TipBanner from './components/tip/TipBanner.vue'
-import { listMemoryCandidates } from './services/memory/memoryCandidates'
-import { commitMemorySnapshot } from './services/memory/memoryHistoryStore'
+import { ensureCandidateHistoryBaselines } from './services/memory/memoryCandidates'
 import { useThemeStore } from './stores/themeStore.js'
 import { useTipState } from './composables/useTipState'
 import { ensureDefaultImageConfig } from './services/media/imageProviderConfigStore'
@@ -100,8 +99,7 @@ onMounted(() => {
   syncDocumentTitle()
   // Tip 系统绑定 router (category=nav 的 tip 在路由切换时自动 dismiss)
   tip.bindRouter(router)
-  // Keep existing candidates; archive a baseline without confirming anything.
-  commitMemorySnapshot(listMemoryCandidates())
+  if (!globalThis.pinaxDesktop?.project) ensureCandidateHistoryBaselines()
   // Phase D: 首次启动时幂等插入 MiniMax 默认图片配置
   try {
     ensureDefaultImageConfig()
@@ -124,7 +122,7 @@ watch(
 
 <template>
   <div class="app-root">
-    <DesktopProjectGate>
+    <DesktopProjectGate @legacy-ready="ensureCandidateHistoryBaselines">
       <router-view />
       <transition name="meta-toast-fade">
         <div

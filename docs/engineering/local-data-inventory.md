@@ -1,6 +1,6 @@
 # 本地数据盘点与本地文件镜像（2026-10-06）
 
-> 背景：作品数据目前全部存在浏览器（localStorage + IndexedDB）；协作双方确认「世界书、大纲、正文放本地」对用户习惯与 agent 读取都更友好（harness 对本地文件依赖高）。本文记录全量数据盘点、新增的本地镜像层设计与边界。实现：`server/services/localMirrorService.js` + `server/routes/localMirror.js` + `src/services/localMirrorService.js`。
+> 2026-10-06 的数据盘点与设计记录。当前项目布局见[作品目录与身份](./pinax-project-spec.md)，写入边界见[本机项目的读写接口](./project-file-stores.md)。
 
 ## 一、数据盘点（全部用户内容所在）
 

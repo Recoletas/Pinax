@@ -829,12 +829,7 @@ export async function restoreWorkspaceBackupBundle(input, {
       if (expectedReviewRevision !== undefined && current !== prepared.localPrior.get(key)) {
         throw Object.assign(new Error(`恢复期间存储键已变化：${key}`), { code: 'RESTORE_REVIEW_CHANGED' })
       }
-      if (current === value) {
-        // An interrupted bookshelf restore can leave an unpublished mirror
-        // epoch. The shared JSON owner settles it on an explicit ZIP retry.
-        if (key === STORAGE_KEYS.WRITING_BOOKS) keys[key] = value
-        continue
-      }
+      if (current === value) continue
       if (current !== null && !overwrite) continue
       if (current !== prepared.localPrior.get(key)) throw new Error(`恢复期间存储键已变化：${key}`)
       keys[key] = value

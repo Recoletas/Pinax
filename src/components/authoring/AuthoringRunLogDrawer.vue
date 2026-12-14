@@ -42,9 +42,10 @@ function outputHead(result) {
   return { head: text.slice(0, 2400), chars: text.length }
 }
 
+const sessionMessages = computed(() => Array.isArray(props.messages) ? props.messages : props.messages?.value || [])
+const methodTurns = computed(() => sessionMessages.value.filter(row => row.activatedMethods?.length))
 const toolEntries = computed(() => {
-  // messages 可能是 ComputedRef（普通对象嵌套 ref 模板不深层解包），取 .value 归一。
-  const source = Array.isArray(props.messages) ? props.messages : (Array.isArray(props.messages?.value) ? props.messages.value : [])
+  const source = sessionMessages.value
   const entries = []
   for (const message of [...source].reverse()) {
     if (message?.kind !== 'agent' || !Array.isArray(message.toolResults)) continue
@@ -88,6 +89,9 @@ function shortTime(at) {
         <header><strong>{{ tr('运行日志') }}</strong><button ref="closeButton" type="button" :aria-label="tr('关闭运行日志')" @click="close"><WorkbenchIcon name="close" :size="18" /></button></header>
         <nav class="authoring-run-log-drawer__tabs" aria-label="日志范围"><button type="button" :aria-pressed="view === 'current'" @click="view = 'current'">{{ tr('本次对话') }}</button><button type="button" :aria-pressed="view === 'project'" @click="view = 'project'">{{ tr('作品记录') }}</button></nav>
         <div class="authoring-run-log-drawer__body">
+      <template v-if="view === 'current'">
+        <p v-for="message in methodTurns" :key="message.id"><time>{{ shortTime(message.createdAt) }}</time> · {{ tr('技法') }} · {{ message.activatedMethods.join('、') }}</p>
+      </template>
       <section v-if="view === 'current' && toolEntries.length" class="authoring-run-log-drawer__tools" data-test="authoring-tool-ledger">
         <ol class="authoring-run-log-drawer__tool-list">
           <li v-for="entry in toolEntries" :key="entry.key" class="authoring-run-log-drawer__tool" :class="{ 'is-error': entry.isError }">

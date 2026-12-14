@@ -173,7 +173,7 @@ async function runSearch() {
   readSequence++; card.value = null; activeRef.value = ''; reading.value = false
   searching.value = true
   searchError.value = null
-  const response = await (mode.value === 'worldbook' ? searchWorldbookEntries : searchKnowledgeCards)({ q, bookId: props.bookId, worldbookId: props.worldbook?.id || '', worldbookRevision: String(props.worldbook?.updatedAt || '') })
+  const response = await (mode.value === 'worldbook' ? searchWorldbookEntries : searchKnowledgeCards)({ q, bookId: props.bookId, worldbookId: props.worldbook?.id || '', worldbookRevision: props.worldbook?.kernelRevision || '' })
   if (ticket !== searchSequence) return
   searching.value = false
   searched.value = true

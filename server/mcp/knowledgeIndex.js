@@ -1,15 +1,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createLocalMirrorService } from '../services/localMirrorService.js'
+import { localKernelProjects, withKernelProject } from '../services/dataKernel/projectAccess.mjs'
 import { collectKnowledgeSources } from '../services/knowledgeProjectIndex.js'
 import { assertLocalRoute, resolveProject } from './localProjects.js'
 import { resolveAdvisorBaseUrl } from './agentAsk.js'
-
-// 批次 8：知识索引（RAG）状态与只读检索。
-// 这一层不自己编译、不自己检索：编译与检索都走既有 knowledgeProjectIndexer 与 /api/knowledge/* 只读动词，
-// 本文件只做「算当前 revision、比对缓存里的 coverage、把缺口如实报给 Agent」。
-// 项目文件夹永远只读：所有派生产物只落在 <repo>/.runtime/data/knowledge/ 下。
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
 const runtimeRoot = path.resolve(process.env.PINAX_KNOWLEDGE_RUNTIME || path.join(repoRoot, '.runtime/knowledge'))
@@ -25,8 +20,6 @@ const KNOWLEDGE_VERBS = Object.freeze({
   worldbook_search: '/api/knowledge/worldbook-search',
   kb_read: '/api/knowledge/kb-read'
 })
-
-const service = createLocalMirrorService()
 
 function failure(code, message, extra = {}) {
   return Object.assign(new Error(message), { code, ...extra })
@@ -45,22 +38,17 @@ function assertRuntimeInstalled() {
   }
 }
 
-function registryEntryFor(root, manifest) {
-  const key = path.resolve(root).toLowerCase()
-  const listed = (() => {
-    try { return service.listProjects() } catch { return [] }
-  })()
-  return listed.find((item) => path.resolve(item.rootPath || '').toLowerCase() === key)
-    || listed.find((item) => manifest?.projectId && item.projectId === manifest.projectId)
-    || null
+function registryEntryFor({ root, manifest }) {
+  const entries = localKernelProjects().filter(item => item.projectId === manifest.projectId)
+  return entries.length === 1 && path.resolve(entries[0].directory) === root ? entries[0] : null
 }
 
-/** 当前 RAG 输入集快照：文件数、字节、revision；与索引侧 collectKnowledgeSources 同源。 */
-export async function snapshotKnowledge(root) {
+/** 统计本书可检索内容及其版本。 */
+function snapshotKnowledge(project) {
   const signal = AbortSignal.timeout(SNAPSHOT_TIMEOUT_MS)
   try {
-    const collected = await collectKnowledgeSources(root, signal)
-    const bytes = collected.files.reduce((sum, file) => sum + Buffer.byteLength(file.text, 'utf-8'), 0)
+    const collected = collectKnowledgeSources(project, signal)
+    const { bytes } = collected
     const byDir = {}
     for (const file of collected.files) {
       const top = String(file.relative).split('/')[0]
@@ -73,25 +61,26 @@ export async function snapshotKnowledge(root) {
   }
 }
 
-function readCachedBuilds(projectId) {
+export function readCachedBuilds(projectId) {
   const dir = path.join(cacheRoot, String(projectId || ''))
   if (!projectId || !fs.existsSync(dir)) return []
   const builds = []
   for (const name of fs.readdirSync(dir)) {
+    if (!/^[a-f0-9]{64}$/u.test(name)) continue
     const coverageFile = path.join(dir, name, 'coverage.json')
     try {
       const coverage = JSON.parse(fs.readFileSync(coverageFile, 'utf-8'))
       builds.push({ cacheKey: name, ...coverage })
-    } catch {
-      // 半成品目录（.building-* 或空缓存）忽略，不参与新鲜度判定。
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
     }
   }
   return builds.sort((a, b) => String(b.indexedAt || '').localeCompare(String(a.indexedAt || '')))
 }
 
 /** 新鲜度判定：当前 revision 命中缓存里的 coverage.indexRevision 才算「索引对得上」。 */
-async function knowledgeStatus({ root, manifest, entry }) {
-  const snapshot = await snapshotKnowledge(root)
+function knowledgeStatus({ root, manifest, entry }) {
+  const snapshot = snapshotKnowledge({ root, manifest })
   const projectId = entry?.projectId || manifest?.projectId || null
   const builds = projectId ? readCachedBuilds(projectId) : []
   const matched = snapshot.ok ? builds.find((build) => String(build.indexRevision || '') === snapshot.revision) || null : null
@@ -164,10 +153,10 @@ export async function indexProject({ projectPath, projectId, action = 'status', 
   const resolved = resolveProject({ projectPath, projectId })
   const wanted = String(action || 'status').trim().toLowerCase()
   if (!['status', 'sync'].includes(wanted)) throw failure('ERR_INDEX_ACTION_INVALID', 'action 只能是 status 或 sync。')
-  const entry = registryEntryFor(resolved.root, resolved.manifest)
-  const before = await knowledgeStatus({ root: resolved.root, manifest: resolved.manifest, entry })
+  const entry = registryEntryFor(resolved)
 
   if (wanted === 'status') {
+    const before = knowledgeStatus({ ...resolved, entry })
     return {
       ...before,
       action: 'status',
@@ -175,9 +164,9 @@ export async function indexProject({ projectPath, projectId, action = 'status', 
       next: before.verdict === 'fresh'
         ? ['索引与当前资料一致，可直接用 pinax_knowledge_search 检索']
         : before.verdict === 'runtime-missing'
-          ? ['先安装知识内核：npm run build:knowledge-runtime（需网络与批准）']
+          ? ['运行 npm run build:knowledge-runtime 安装知识内核。']
           : before.verdict === 'inputs-rejected'
-            ? [`索引会整次拒绝（${before.inputs.error?.code || '未知'}）：${before.inputs.error?.message || ''}`, '按 rag-sqlite-boundaries 的拒绝表处置后再 sync']
+            ? [`索引会整次拒绝（${before.inputs.error?.code || '未知'}）：${before.inputs.error?.message || ''}`, '修正相关资料后再执行 sync。']
             : ['跑 action:"sync" 触发一次只读检索以建/刷新索引（需本机 Pinax 服务与知识内核）']
     }
   }
@@ -190,10 +179,9 @@ export async function indexProject({ projectPath, projectId, action = 'status', 
   const budget = timeoutOf(timeoutMs)
   const query = String(probe || '设定').trim().slice(0, 200) || '设定'
   const searched = await postKnowledge(baseUrl, KNOWLEDGE_VERBS.kb_search, { q: query, projectId: entry.projectId, k: 1 }, budget)
-  const after = await knowledgeStatus({ root: resolved.root, manifest: resolved.manifest, entry })
+  const after = knowledgeStatus({ ...resolved, entry })
   const warnings = []
-  if (after.verdict !== 'fresh') warnings.push('检索成功但当前 revision 仍未命中缓存 coverage：可能是服务进程的 .runtime 位置与本机不同（PINAX_KNOWLEDGE_CACHE_ROOT），或编译失败被上游吞掉。')
-  if (String(process.env.PINAX_KIT_PROTOCOL_PORT || '').trim()) warnings.push('本机服务把检索转发给了 kit 协议面（PINAX_KIT_PROTOCOL_PORT），coverage 由上游给出，不代表本地缓存已建。')
+  if (after.verdict !== 'fresh') warnings.push('检索已完成，当前版本未在本机缓存中找到。请核对两端的 PINAX_KNOWLEDGE_CACHE_ROOT。')
   return {
     ...after,
     action: 'sync',
@@ -203,12 +191,12 @@ export async function indexProject({ projectPath, projectId, action = 'status', 
     verbResultKeys: Object.keys(searched || {}),
     warnings,
     next: after.verdict === 'fresh'
-      ? ['用 pinax_knowledge_search 复核能查到设定', '正文/大纲不进 RAG 输入集；要 Agent 引用正文请用 pinax_chapter_read 或 pinax_agent_ask']
+      ? ['用 pinax_knowledge_search 复核能查到设定', '引用正文请用 pinax_chapter_read 或 pinax_agent_ask']
       : ['核对 cachedBuilds 与 revision；必要时删除 <cacheRoot>/<projectId> 下的旧缓存后重跑 sync']
   }
 }
 
-/** pinax_knowledge_search 执行体：只转发既有只读动词，不自己实现检索。 */
+// 设定直接查询作品索引，资料卡通过知识服务读取。
 export async function searchKnowledge({
   projectPath,
   projectId,
@@ -231,9 +219,6 @@ export async function searchKnowledge({
   if (!KNOWLEDGE_VERBS[wanted]) {
     throw failure('ERR_KNOWLEDGE_VERB_INVALID', `verb 只能是 ${Object.keys(KNOWLEDGE_VERBS).join(' / ')}；收到 ${verb}。`)
   }
-  assertRuntimeInstalled()
-  const budget = timeoutOf(timeoutMs)
-  const baseUrl = resolveAdvisorBaseUrl(advisorBaseUrl)
   const payload = {}
 
   if (wanted === 'kb_read') {
@@ -262,15 +247,21 @@ export async function searchKnowledge({
   }
 
   const scoped = projectPath || projectId ? resolveProject({ projectPath, projectId }) : null
+  if (wanted === 'worldbook_search') {
+    if (!scoped) throw failure('ERR_PROJECT_REQUIRED', '检索设定需要指定作品。')
+    const { coverage, hits, expansion } = withKernelProject(scoped, query => query('object.search', payload))
+    return { verb: wanted, scope: { projectId: scoped.manifest.projectId, rootPath: scoped.root },
+      coverage, resultCount: hits.length, results: hits, expansion }
+  }
   if (scoped) {
-    const entry = registryEntryFor(scoped.root, scoped.manifest)
+    const entry = registryEntryFor(scoped)
     if (!entry?.projectId) throw failure('ERR_PROJECT_NOT_REGISTERED', '按项目检索需要项目已登记到本机注册表；请先用 pinax_project_init 登记，或不带项目参数做全局检索。')
     payload.projectId = entry.projectId
-    if (scoped.entry?.bookId) payload.bookId = String(scoped.entry.bookId)
   }
 
-  const result = await postKnowledge(baseUrl, KNOWLEDGE_VERBS[wanted], payload, budget)
-  const entries = Array.isArray(result?.results) ? result.results : Array.isArray(result?.cards) ? result.cards : Array.isArray(result?.hits) ? result.hits : null
+  if (scoped || !process.env.PINAX_KIT_PROTOCOL_PORT) assertRuntimeInstalled()
+  const result = await postKnowledge(resolveAdvisorBaseUrl(advisorBaseUrl), KNOWLEDGE_VERBS[wanted], payload, timeoutOf(timeoutMs))
+  const entries = result.hits
   return {
     verb: wanted,
     scope: scoped ? { projectId: payload.projectId, rootPath: scoped.root } : { projectId: null, rootPath: null, global: true },
@@ -279,7 +270,7 @@ export async function searchKnowledge({
     results: entries ? entries.slice(0, MAX_RESULTS) : null,
     raw: entries ? undefined : result,
     warnings: [
-      scoped ? '检索只覆盖 RAG 输入集（世界书/资料/规则/约束/文风）；正文与大纲不在其中。' : '未指定项目，走全局知识面（安装态卡片/已发布元数据），不等于本书。',
+      scoped ? '本书资料和通用写作卡按 source 区分。章节原文请用 pinax_chapter_read。' : '未指定项目，走全局知识面（安装态卡片/已发布元数据），不等于本书。',
       ...(wanted === 'kb_read' && result?.truncated ? ['卡片内容已按 maxChars 截断。'] : [])
     ]
   }

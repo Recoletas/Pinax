@@ -140,6 +140,13 @@ const extensionDir = await mkdtemp(path.join(tmpdir(), 'pinax-question-extension
 try {
   await writeFile(path.join(extensionDir, 'package.json'), '{"type":"module"}')
   copyAssistantRuntimeFiles(extensionDir)
+  const { reserveAssistantCreateIds, validateAssistantChanges } = await import(pathToFileURL(path.join(extensionDir, 'assistantEditProposal.js')).href)
+  const create = { kind: 'worldbook', targetId: 'mooring', operation: 'create', field: 'content', title: '渡口', entryType: 'entity',
+    before: '', after: '停在北岸', reason: '建立背景' }
+  const validated = validateAssistantChanges({ changes: [create] })
+  const [reserved] = reserveAssistantCreateIds(validated, { worldbook: [{ id: 'mooring' }] })
+  check(reserved.targetId !== create.targetId && reserved.entryType === 'entity', '独立助手运行包沿用 Core 对象类型，新增时消解 ID 冲突')
+  assert.throws(() => validateAssistantChanges({ changes: [{ ...create, entryType: 'general' }] }), /新条目类型无效/)
   const { createAssistantTask, assistantToolGuard } = await import(pathToFileURL(path.join(extensionDir, 'assistantTask.js')).href)
   const task = createAssistantTask({ bookId: 'book-a', kernel: { blocks: [] }, assistantPolicy: { mode: 'read', bookId: 'book-a' } }, { domains: {} })
   const questionTool = task.tools.find(tool => tool.name === 'request_user_input')

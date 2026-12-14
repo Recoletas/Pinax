@@ -4,10 +4,8 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch 
 import { tr } from '../../i18n/index.js'
 import { useComposableWorkspace } from '../../composables/useComposableWorkspace.js'
 import { listNarrativeAssets, subscribeNarrativeAssets } from '../../services/media/narrativeAssets.js'
-import { listComicPages, hydrateComicPageTakes } from '../../services/media/comicPageStore.js'
 import { getStoryboardDocument, saveValidatedStoryboardVersion } from '../../services/media/storyboardStore.js'
 import { getMediaAssetDataUrl } from '../../services/media/mediaAssetStore.js'
-import ComicPagePreview from '../media/ComicPagePreview.vue'
 const VideoPanel = defineAsyncComponent(() => import('../media/StoryboardVideoPanel.vue'))
 const props = defineProps({ resource: { type: Object, required: true }, instanceId: { type: String, required: true } })
 const emit = defineEmits(['title'])
@@ -49,24 +47,17 @@ async function load() {
     emit('title', document.source?.title || '镜头视频')
     return
   }
-  const candidate = props.resource.type === 'comic'
-    ? listComicPages({ projectId: props.resource.bookId }).find(page => page.id === props.resource.id)
-    : listNarrativeAssets({ projectId: props.resource.bookId }).find(asset => asset.id === props.resource.id)
+  const candidate = listNarrativeAssets({ projectId: props.resource.bookId }).find(asset => asset.id === props.resource.id)
   if (!candidate) { item.value = null; return }
   emit('title', candidate.title || '')
   if (props.resource.contentHash && props.resource.contentHash !== candidate.contentHash) notice.value = '来源内容已更新，当前显示最新版本。'
-  if (props.resource.type === 'comic') {
-    const page = await hydrateComicPageTakes(candidate)
-    if (!disposed && ticket === sequence) item.value = page
-  } else {
-    item.value = candidate
-    const data = candidate.image?.data || (candidate.image?.mediaAssetId ? await getMediaAssetDataUrl(candidate.image.mediaAssetId) : '')
-    if (!disposed && ticket === sequence) image.value = data
-  }
+  item.value = candidate
+  const data = candidate.image?.data || (candidate.image?.mediaAssetId ? await getMediaAssetDataUrl(candidate.image.mediaAssetId) : '')
+  if (!disposed && ticket === sequence) image.value = data
 }
 function openSource(reference) {
   if (reference.projectId && reference.projectId !== props.resource.bookId) return
-  const type = ({ chapter: 'chapter', 'worldbook-entry': 'entry', 'narrative-asset': 'asset', 'comic-page': 'comic' })[reference.refType]
+  const type = ({ chapter: 'chapter', 'worldbook-entry': 'entry', 'narrative-asset': 'asset' })[reference.refType]
   if (type) host?.openResource({ type, bookId: props.resource.bookId, id: reference.refId })
 }
 function updateShots(shots, meta = {}) {
@@ -93,9 +84,7 @@ async function openWorkbench() {
     await router.push({ name: 'authoring', query: { bookId: props.resource.bookId, tool: 'illustrator' } })
     return
   }
-  const resource = props.resource.type === 'comic'
-    ? { type: 'comic-editor', bookId: props.resource.bookId, pageId: props.resource.id }
-    : { type: 'materials-editor', bookId: props.resource.bookId, assetId: props.resource.id }
+  const resource = { type: 'materials-editor', bookId: props.resource.bookId, assetId: props.resource.id }
   if (!host.openResource(resource) || !await host.move(true)) notice.value = host.state.notice || '暂时无法打开工作台，参考内容仍保留。'
 }
 
@@ -106,8 +95,8 @@ async function openWorkbench() {
     <p v-if="notice" role="status">{{ tr(notice) }}</p>
     <template v-if="item">
       <VideoPanel v-if="resource.type === 'video' && videoContext" ref="videoRef" embedded :context="videoContext" :project-id="resource.bookId" :stale="stale" :validate-context="currentVideoMatches" @shots-updated="updateShots" />
-      <template v-else><div class="workspace-media-actions"><span>{{ tr('参考内容') }}</span><button type="button" class="control-quiet" @click="openWorkbench">{{ tr(resource.type === 'comic' ? '打开漫画工作台' : '打开画师') }}</button></div><h1>{{ item.title }}</h1><ComicPagePreview v-if="resource.type === 'comic'" :page="item" /><img v-else-if="image" class="workspace-media-image" :src="image" :alt="item.title" /><pre v-if="item.content">{{ item.content }}</pre>
-        <nav v-if="references.length" :aria-label="tr('查看来源')"><button v-for="source in references.filter(ref => ['chapter', 'worldbook-entry', 'narrative-asset', 'comic-page'].includes(ref.refType))" :key="`${source.refType}:${source.refId}`" type="button" class="control-quiet" @click="openSource(source)">{{ tr('查看来源') }} · {{ source.excerpt || source.refId }}</button></nav>
+      <template v-else><div class="workspace-media-actions"><span>{{ tr('参考内容') }}</span><button type="button" class="control-quiet" @click="openWorkbench">{{ tr('打开画师') }}</button></div><h1>{{ item.title }}</h1><img v-if="image" class="workspace-media-image" :src="image" :alt="item.title" /><pre v-if="item.content">{{ item.content }}</pre>
+        <nav v-if="references.length" :aria-label="tr('查看来源')"><button v-for="source in references.filter(ref => ['chapter', 'worldbook-entry', 'narrative-asset'].includes(ref.refType))" :key="`${source.refType}:${source.refId}`" type="button" class="control-quiet" @click="openSource(source)">{{ tr('查看来源') }} · {{ source.excerpt || source.refId }}</button></nav>
       </template>
     </template>
     <p v-else>{{ tr('这份内容已不存在或不属于当前作品。') }} <button type="button" class="control-quiet" @click="refresh">{{ tr('刷新') }}</button></p>

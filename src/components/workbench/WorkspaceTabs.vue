@@ -22,11 +22,9 @@ const scrollRef = ref(null)
 const SURFACE_ICONS = {
   authoring: 'writing',
   materials: 'folder',
-  canvas: 'canvas',
   settings: 'worldbook',
   sources: 'sources',
   map: 'map',
-  comics: 'comics',
   experience: 'adventure',
   docs: 'guide',
   'settings-worldbook': 'worldbook',

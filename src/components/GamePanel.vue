@@ -77,6 +77,7 @@
         :turn-speaker="displayName(msg)"
         :compression-complete="isCompressionCompleteMessage(msg)"
         :can-edit="(msg.role || msg.type) !== 'system'"
+        :can-renarrate="msg.role === 'user' && Boolean(gameStore.findTurnByMessageId(msg.id)?.postRuntimeSnapshot)"
         :can-collect-writing="canCollectWriting(msg)"
         :reply-variants="variants"
         :branch-busy="gameStore.isLoading"
@@ -85,9 +86,11 @@
         @body-click="onTextWrapperClick(index, msg, $event)"
         @editor-keydown="onEditorKeydown"
         @save-edit="saveEdit(index)"
+        @replay-edit="saveEdit(index, true)"
         @cancel-edit="cancelEdit"
         @edit="startEdit(index, msg.content)"
         @delete="gameStore.deleteMessage(index)"
+        @renarrate="gameStore.executeExperienceAction({ type: 'retry', payload: { index, narrationOnly: true }, source: 'renarrate-btn' })"
         @regenerate="gameStore.executeExperienceAction({ type: 'retry', payload: { index }, source: 'regenerate-btn' })"
         @switch-candidate="onSwitchCandidate(variants, $event)"
         @undo-extension="gameStore.executeExperienceAction({ type: 'undo-extension', payload: { messageId: msg.id }, source: 'undo-btn' })"
@@ -216,13 +219,14 @@ const onSwitchCandidate = (variants, step) => {
   if (branch && branch !== gameStore.activeBranchId) gameStore.switchBranch(branch)
 }
 
-const saveEdit = (index) => {
+const saveEdit = (index, replay = false) => {
   const editor = document.querySelector(
     `.prose[data-global-index="${index}"] .prose__editor`
   )
   const text = (editor?.innerText ?? '').replace(/\u00a0/g, ' ').trimEnd()
   if (text.trim()) {
-    gameStore.updateMessage(index, text)
+    if (replay) gameStore.executeExperienceAction({ type: 'retry', payload: { index, replacementInput: text }, source: 'edit-replay' })
+    else gameStore.updateMessage(index, text)
   }
   editingIndex.value = -1
 }

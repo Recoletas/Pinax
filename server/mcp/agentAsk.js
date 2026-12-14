@@ -1,5 +1,3 @@
-import fs from 'node:fs'
-import path from 'node:path'
 import {
   AGENT_CONTEXT_MAX_CHARS,
   buildAgentContextEnvelope,
@@ -11,12 +9,9 @@ import {
   resolveLegacyTaskAlias
 } from '../../shared/agentCapabilityContract.js'
 import { AGENT_CONTEXT_PROFILES } from '../../shared/agentContextProfiles.js'
-import { createLocalMirrorService } from '../services/localMirrorService.js'
-import { assertNoPendingMirrorTransaction, listChapters, readChapter, readOutline, readWorldbook, resolveProject } from './localProjects.js'
-
-// 批次 2：只读问答桥。MCP 只负责把「本地项目文件夹」装成既有 Agent 上下文信封，
-// 再调用既有的 /api/advisor/task；不复制推理链、不改 advisor、不落盘。
-const service = createLocalMirrorService()
+import { decodeText } from '../services/dataKernel/files.mjs'
+import { withKernelProject } from '../services/dataKernel/projectAccess.mjs'
+import { kernelChapter, kernelChapters, outlineSummary, paginateChapter, projectRules, resolveProject } from './localProjects.js'
 
 export const READ_ONLY_EFFECT_POLICIES = Object.freeze(['review-only', 'ephemeral', 'metrics-only'])
 
@@ -83,25 +78,8 @@ function clipEntry(text, cap = ENTRY_CHAR_CAP) {
   return value.length > cap ? `${value.slice(0, cap)}\n……（已截断，原文 ${value.length} 字）` : value
 }
 
-function ruleBlocks(root, allowedKinds) {
-  assertNoPendingMirrorTransaction(root)
-  const result = service.readRuleFiles(root)
-  const warnings = [...(result.warnings || [])]
-  const rules = []
-  const styles = []
-  for (const file of result.files || []) {
-    const body = `${header(`约束：${file.name}`, file.truncated ? '读取时已截断' : '')}\n${file.content}`
-    if (file.kind === 'style' && allowedKinds.includes('style')) {
-      styles.push({ content: body, ref: file.sourceRef })
-    } else {
-      rules.push({ content: body, ref: file.sourceRef })
-    }
-  }
-  return { rules, styles, warnings }
-}
-
-function chapterBlock(root, { chapterIndex, chapterTitle, taskType, allowedKinds, chapterPolicy = 'auto' }) {
-  const explicit = (chapterIndex !== undefined && chapterIndex !== null)
+function chapterBlock({ chapterId, chapterIndex, chapterTitle, taskType, allowedKinds, chapterPolicy = 'auto', query }) {
+  const explicit = Boolean(chapterId) || (chapterIndex !== undefined && chapterIndex !== null)
     || (typeof chapterTitle === 'string' && chapterTitle.trim())
   const wants = chapterPolicy === 'none'
     ? false
@@ -110,15 +88,15 @@ function chapterBlock(root, { chapterIndex, chapterTitle, taskType, allowedKinds
 
   const warnings = []
   let index = chapterIndex
-  if ((index === undefined || index === null) && !String(chapterTitle || '').trim()) {
-    const chapters = listChapters(root)
+  if (!explicit) {
+    const chapters = kernelChapters(query)
     if (!chapters.length) {
       return { block: null, chapter: null, warnings: ['项目没有可读章节，未附带正文。'] }
     }
     index = chapters[chapters.length - 1].index
     warnings.push(`未指定章节，默认使用最后一章：${chapters[chapters.length - 1].title}`)
   }
-  const chapter = readChapter(root, { index, title: chapterTitle, maxChars: 200000 })
+  const chapter = paginateChapter(kernelChapter(query, { chapterId, index, title: chapterTitle }), { maxChars: 200000 })
   const kind = allowedKinds.includes('selection')
     ? 'selection'
     : (allowedKinds.includes('scene') ? 'scene' : null)
@@ -140,9 +118,8 @@ function chapterBlock(root, { chapterIndex, chapterTitle, taskType, allowedKinds
   }
 }
 
-function outlineBlock(root, allowedKinds) {
-  if (!allowedKinds.includes('outline')) return { block: null, warnings: [] }
-  const outline = readOutline(root, { maxNodes: OUTLINE_NODE_CAP })
+function outlineBlock(query) {
+  const outline = outlineSummary(query('narrative.read', { kind: 'outline' }).data, { maxNodes: OUTLINE_NODE_CAP })
   if (!outline.nodes.length) {
     return { block: null, warnings: outline.warnings || [] }
   }
@@ -181,96 +158,101 @@ function worldbookMentionKeys(entry) {
   return [...keys]
 }
 
-function worldbookBlocks(root, { allowedKinds, names, limit, question }) {
-  if (!allowedKinds.includes('worldbook') || limit <= 0) return { blocks: [], warnings: [] }
-  const { worldbook, warnings } = readWorldbook(root)
-  const entries = (Array.isArray(worldbook?.entries) ? worldbook.entries : [])
-    .filter((entry) => String(entry.content || '').trim())
-
-  let picked
+function worldbookBlocks({ allowedKinds, names, limit, question, query }) {
+  if (!allowedKinds.includes('worldbook') || limit <= 0) return []
+  const rows = new Map()
   if (Array.isArray(names) && names.length) {
-    picked = []
-    for (const raw of names) {
-      const wanted = String(raw || '').trim()
-      if (!wanted) continue
-      const hit = entries.find((entry) => entry.id === wanted || entry.name === wanted)
-        || entries.find((entry) => String(entry.name || '').includes(wanted))
-        || entries.find((entry) => (Array.isArray(entry.keys) ? entry.keys : []).includes(wanted))
-      if (hit && !picked.includes(hit)) picked.push(hit)
+    for (const raw of names.slice(0, 12)) {
+      const name = String(raw || '').trim()
+      if (!name) continue
+      const matches = query('object.query', { name, exactName: true, status: 'canon', limit: 2 })
+      if (matches.length === 1) rows.set(matches[0].id, matches[0])
     }
   } else {
-    const asked = String(question || '')
-    const scored = entries.map((entry, order) => {
-      const mentioned = worldbookMentionKeys(entry).filter((key) => asked.includes(key)).length
-      return { entry, order, mentioned }
-    })
-    picked = scored
-      .sort((a, b) => (b.mentioned - a.mentioned) || (a.order - b.order))
-      .slice(0, limit)
-      .map((item) => item.entry)
+    const asked = String(question || '').toLowerCase()
+    // Scan compact metadata for actual name matches, then dereference only the selected entries.
+    for (let offset = 0; offset <= 100000 && rows.size < limit; offset += 500) {
+      const page = query('object.query', { status: 'canon', limit: 500, offset })
+      for (const row of page) {
+        const entry = { name: row.title, keys: row.aliases }
+        if (worldbookMentionKeys(entry).some(key => asked.includes(key.toLowerCase()))) rows.set(row.id, row)
+        if (rows.size >= limit) break
+      }
+      if (page.length < 500) break
+    }
   }
-
-  return {
-    blocks: picked.slice(0, limit).map((entry) => ({
-      kind: 'worldbook',
-      content: `${header(`世界书：${entry.name || entry.id || '未命名'}`, String(entry.type || 'general'))}\n${clipEntry(entry.content)}`,
-      ref: `local-worldbook:${entry.id || entry.name || ''}`
-    })),
-    warnings: warnings || []
+  const picked = new Map()
+  const related = new Map()
+  for (const row of [...rows.values()].slice(0, limit)) {
+    const hits = query('assistant.findSettings', { query: row.id, review: true, limit: Math.min(limit, 16) })
+    for (const hit of hits) {
+      const entry = { id: hit.id, name: hit.name, type: hit.type, keys: hit.aliases, content: hit.excerpt }
+      if (hit.id === row.id) picked.set(hit.id, entry)
+      else if (hit.relation && [hit.relation.sourceId, hit.relation.targetId].includes(row.id)) related.set(hit.id, entry)
+    }
   }
+  const entries = [...picked.values(), ...[...related.values()].filter(entry => !picked.has(entry.id))].slice(0, limit)
+  return entries.filter(entry => entry.content).map(entry => ({
+    kind: 'worldbook',
+    content: header('世界书：' + entry.name, entry.type) + '\n' + clipEntry(entry.content),
+    ref: 'local-worldbook:' + entry.id
+  }))
 }
 
 /** 按任务 profile 的块白名单与顺序组装；profile 之外的块不塞进去，只记 warning。 */
-export function assembleAskContext({ root, manifest, taskType, question, options = {} }) {
+function assembleAskContext({ projectRevision, taskType, question, options = {}, query }) {
   const { definition, profile } = resolveAskTask(taskType)
   const allowedKinds = profile.blocks
   const warnings = []
 
-  const rules = ruleBlocks(root, allowedKinds)
-  warnings.push(...rules.warnings)
+  const rules = []
+  if (taskType !== 'authoring.review.chapter' && allowedKinds.includes('rules')) {
+    for (const file of projectRules(query)) {
+      const { base64 } = query('document.read', { id: file.id, expectedHash: file.contentHash })
+      const kind = allowedKinds.includes(file.kind) ? file.kind : 'rules'
+      const content = header('写作约束：' + file.name) + '\n' + clipEntry(decodeText(Buffer.from(base64, 'base64')))
+      rules.push({ kind, content, ref: 'local-document:' + file.id })
+    }
+    const preferences = query('author.readPreferences', { format: 'editor' })
+    if (preferences.text) rules.push({ kind: 'rules', content: header('作者偏好') + '\n' + preferences.text, ref: 'pinax-author:preferences.md' })
+    const direction = query('narrative.read', { kind: 'direction' }).data
+    const intent = [direction?.authorIntent, direction?.currentFocus].filter(Boolean).join('\n')
+    if (intent) rules.push({ kind: 'rules', content: header('作品创作方向') + '\n' + intent, ref: 'local-narrative:direction.json' })
+  }
 
-  const chapter = chapterBlock(root, {
+  const chapter = chapterBlock({
     chapterIndex: options.chapterIndex,
     chapterTitle: options.chapterTitle,
+    chapterId: options.chapterId,
     taskType,
     allowedKinds,
-    chapterPolicy: options.chapterPolicy
+    chapterPolicy: options.chapterPolicy,
+    query
   })
   warnings.push(...chapter.warnings)
 
-  const wantsOutline = options.includeOutline !== false
+  const wantsOutline = options.includeOutline !== false && taskType !== 'authoring.review.chapter'
   const outline = wantsOutline && allowedKinds.includes('outline')
-    ? outlineBlock(root, allowedKinds)
+    ? outlineBlock(query)
     : { block: null, warnings: [] }
   if (wantsOutline && !allowedKinds.includes('outline')) warnings.push('该任务上下文 profile 不含大纲块，已跳过大纲。')
   warnings.push(...outline.warnings)
 
-  const worldbook = worldbookBlocks(root, {
+  const worldbook = worldbookBlocks({
     allowedKinds,
     names: options.worldbookNames,
     limit: Number.isInteger(options.worldbookLimit) ? options.worldbookLimit : 8,
-    question
+    question,
+    query
   })
   if (!allowedKinds.includes('worldbook')) warnings.push('该任务上下文 profile 不含世界书块，已跳过世界书。')
-  warnings.push(...worldbook.warnings)
 
-  const byKind = {
-    rules: rules.rules.map((item) => ({ ...item, kind: 'rules' })),
-    style: rules.styles.map((item) => ({ ...item, kind: 'style' })),
-    selection: chapter.block && chapter.block.kind === 'selection' ? [chapter.block] : [],
-    scene: chapter.block && chapter.block.kind === 'scene' ? [chapter.block] : [],
-    outline: outline.block ? [outline.block] : [],
-    worldbook: worldbook.blocks
-  }
-
-  const entries = []
-  for (const item of byKind.rules) entries.push({ kind: 'rules', ...item })
-  for (const item of byKind.style) entries.push({ kind: 'style', ...item })
-  for (const kind of ['selection', 'scene']) {
-    for (const item of byKind[kind]) entries.push({ kind, ...item })
-  }
-  for (const item of byKind.outline) entries.push({ kind: 'outline', ...item })
-  for (const item of byKind.worldbook) entries.push({ kind: 'worldbook', ...item })
+  const entries = [
+    ...rules,
+    chapter.block,
+    outline.block,
+    ...worldbook
+  ].filter(Boolean)
 
   // 与 src/services/agents/agentContextResolver.js 同口径：按 profile 顺序给优先级，
   // 排在后面的块先被预算裁剪。
@@ -285,16 +267,14 @@ export function assembleAskContext({ root, manifest, taskType, question, options
   const requestedMax = Number(options.maxChars) || profileMax
   const maxChars = Math.max(2000, Math.min(profileMax, requestedMax, AGENT_CONTEXT_MAX_CHARS))
 
-  const revision = chapter.chapter
-    ? `local-chapter:${chapter.chapter.index}:${fileMtimeMs(root, chapter.chapter.file)}`
-    : `local-project:${manifest?.updatedAt || 'unknown'}`
+  const revision = chapter.chapter?.contentHash ?? projectRevision
 
   const envelope = clipAgentContextEnvelope(
     buildAgentContextEnvelope({
       surface: definition.owner,
       target: {
         type: 'chapter',
-        id: chapter.chapter ? String(chapter.chapter.index) : null,
+        id: chapter.chapter?.chapterId ?? null,
         revision
       },
       budget: { maxChars },
@@ -321,14 +301,6 @@ export function assembleAskContext({ root, manifest, taskType, question, options
     chapter: chapter.chapter
       ? { index: chapter.chapter.index, title: chapter.chapter.title, chars: chapter.chapter.chars }
       : null
-  }
-}
-
-function fileMtimeMs(root, relative) {
-  try {
-    return Math.round(fs.statSync(path.join(root, relative)).mtimeMs)
-  } catch {
-    return 0
   }
 }
 
@@ -382,13 +354,9 @@ export async function askAdvisor({ projectPath, projectId, question, options = {
 
   const resolved = resolveProject({ projectPath, projectId })
   const { taskType } = resolveAskTask(options.taskType)
-  const context = assembleAskContext({
-    root: resolved.root,
-    manifest: resolved.manifest,
-    taskType,
-    question: asked,
-    options
-  })
+  const context = withKernelProject(resolved, (query, _command, health) => assembleAskContext({
+    projectRevision: health.contentHash, taskType, question: asked, options, query
+  }))
 
   const timeoutMs = Math.max(5000, Math.min(MAX_TIMEOUT_MS, Number(options.timeoutMs) || DEFAULT_TIMEOUT_MS))
 
@@ -412,7 +380,7 @@ export async function askAdvisor({ projectPath, projectId, question, options = {
       budget: data.meta?.budget || context.envelope.budget
     },
     context: {
-      project: resolved.manifest?.name || path.basename(resolved.root),
+      project: resolved.manifest.name,
       chapter: context.chapter,
       blocks: context.blocks,
       ledger: context.ledger,

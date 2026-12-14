@@ -64,7 +64,7 @@ export async function stageProjectText(root, stagedPath, text) {
   }
 }
 
-export async function publishNewProjectText(root, relativePath, stagedPath, text) {
+export async function publishNewProjectText(root, relativePath, stagedPath, text, { exclusive = false } = {}) {
   const target = await resolveProjectPath(root, relativePath)
   const staged = await resolveProjectPath(root, stagedPath, { allowPinax: true })
   const content = await stageProjectText(root, stagedPath, text)
@@ -73,7 +73,7 @@ export async function publishNewProjectText(root, relativePath, stagedPath, text
     try {
       await link(staged, target)
     } catch (error) {
-      if (error.code !== 'EEXIST') throw error
+      if (exclusive || error.code !== 'EEXIST') throw error
       const existing = await readProjectText(root, relativePath)
       if (existing.contentHash !== content.contentHash) throw desktopError(DESKTOP_ERROR_CODES.STALE_REVISION, 'A different chapter file already exists')
     }

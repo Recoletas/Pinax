@@ -26,8 +26,6 @@ try {
   await warm.close()
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
   await context.route('**/api/**', route => {
-    const url = route.request().url()
-    if (url.includes('localmirror/capabilities')) return route.fulfill({ json: { ok: true, available: false } })
     return route.fulfill({ status: 503, json: { error: 'offline protocol fixture: no real provider' } })
   })
   const page = await context.newPage()

@@ -1,3 +1,4 @@
+import { editToolReceipt } from './editToolReceipt.js'
 import { isAssistantContextOverflow } from './assistantErrors.js'
 import { ASSISTANT_WRITING_METHODS, resolveWritingMethods } from './assistantWritingMethods.js'
 import { createAssistantMethodTool } from './assistantMethodTool.js'
@@ -44,7 +45,8 @@ export function createAssistantTask(req, snapshot, emit = () => {}, pendingPropo
       payload.proposalChanges = combined
       payload.acceptedTotal = combined.length
     }
-    return { ...result, content: [{ type: 'text', text: JSON.stringify(payload) }] }
+    if (!payload.ok) return result
+    return pendingResult(payload, payload.changes)
   } }]
   if (narrativeTool) tools.push({ ...narrativeTool, execute: async (...args) => {
     if (state.delivery?.outcome === 'needs_input') return failure('正在等待作者回答。')
@@ -65,7 +67,7 @@ export function createAssistantTask(req, snapshot, emit = () => {}, pendingPropo
       const changes = validateAssistantChanges({ changes: [...previous.filter(item => item !== same), change].map(item => ({ ...item, groupId })) })
       state.proposal = { changes }
       state.narrativeFinishCallId = request.finishTask ? args[0] : null
-      return { content: [{ type: 'text', text: JSON.stringify({ ok: true, phase: 'generated', proposalChanges: changes }) }] }
+      return pendingResult({ ok: true, phase: 'generated', proposalChanges: changes }, [change])
     } catch (error) { return failure(error.message) }
   } })
   tools.push(createAssistantMethodTool(req, state))
@@ -107,6 +109,9 @@ export function createAssistantTask(req, snapshot, emit = () => {}, pendingPropo
   return { state, tools, exchange }
 }
 function proposalKey(change) { return JSON.stringify([change.kind, change.targetId, change.field, change.operation, change.before]) }
+function pendingResult(payload, changes) {
+  return { content: [{ type: 'text', text: JSON.stringify({ ok: true, ...editToolReceipt('pending', changes) }) }], details: { proposalPayload: payload } }
+}
 function failure(error) { return { isError: true, content: [{ type: 'text', text: JSON.stringify({ ok: false, error }) }] } }
 function promptBlockText(block) {
   if (block.kind !== 'author-edit-decisions') return String(block.text || '')
@@ -141,7 +146,11 @@ export function assistantSystemPrompt(req, tools) {
     `可按需加载的方法：${ASSISTANT_WRITING_METHODS.map(({ id, label, description }) => `${id}（${label}）：${description}`).join('；')}`,
     `本轮授权（无法自行扩大）：${JSON.stringify(req.assistantPolicy || { mode: 'read' })}`,
     `可用工具：${tools.join('、')}`,
-    ...(req.kernel.blocks || []).filter(block => block.kind !== 'assistant-policy').map(block => `【${block.title || block.kind}】\n${promptBlockText(block)}`),
+    ...(req.kernel.blocks || []).filter(block => block.kind !== 'assistant-policy').map(block => {
+      const content = `【${block.title || block.kind}】\n${promptBlockText(block)}`
+      return block.kind === 'writing-constraints' && block.title === '作品创作方向'
+        ? '<pinax-writing-context>\n' + content + '\n</pinax-writing-context>' : content
+    }),
     req.resources?.coverage ? `读取快照覆盖：${JSON.stringify(req.resources.coverage)}` : '', req.formatInstructions || ''
   ].filter(Boolean).join('\n\n')
 }

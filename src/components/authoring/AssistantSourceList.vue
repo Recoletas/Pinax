@@ -10,7 +10,11 @@ const preview = computed(() => unique.value.slice(0, 2).map(source => source.lab
 </script>
 <template>
   <div v-if="unique.length" class="assistant-sources">
-    <button type="button" class="assistant-sources__summary" :aria-expanded="open" @click="open = !open"><WorkbenchIcon name="sources" :size="13" /><span>{{ tr('{count} 个来源', { count: unique.length }) }}<small> · {{ preview }}</small></span><WorkbenchIcon :name="open ? 'chevron-down' : 'chevron-right'" :size="12" /></button>
+    <button type="button" class="assistant-sources__summary" :aria-expanded="open" @click="open = !open">
+      <WorkbenchIcon name="sources" :size="13" />
+      <span>{{ tr('{count} 个来源', { count: unique.length }) }}<small v-if="!open"> · {{ preview }}</small></span>
+      <WorkbenchIcon :name="open ? 'chevron-down' : 'chevron-right'" :size="12" />
+    </button>
     <ol v-if="open"><li v-for="source in unique" :key="source.sourceRef"><button type="button" @click="$emit('open', source, $event.currentTarget)">{{ source.label }}</button></li></ol>
   </div>
 </template>
@@ -22,7 +26,8 @@ const preview = computed(() => unique.value.slice(0, 2).map(source => source.lab
 .assistant-sources__summary svg { flex: none; }
 .assistant-sources small { color: var(--text-muted); font: inherit; }
 .assistant-sources ol { margin: 4px 0; padding-inline-start: 24px; }
-.assistant-sources li button { overflow-wrap: anywhere; }
+.assistant-sources li button { padding: 0 4px; font-size: 13px; overflow-wrap: anywhere; color: var(--text-primary); }
+.assistant-sources li button:hover { text-decoration: underline; text-underline-offset: 3px; }
 .assistant-sources button:hover { color: var(--text-primary); }
 .assistant-sources button:focus-visible { outline: 2px solid var(--workbench-focus); }
 @media(max-width:720px) { .assistant-sources button { min-height: 44px; } }

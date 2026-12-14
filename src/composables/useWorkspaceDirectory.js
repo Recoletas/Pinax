@@ -1,3 +1,4 @@
+import { workspaceLayoutStorage } from '../services/workspace/workspaceLayoutStorage.js'
 import { computed, reactive, ref, watch } from 'vue'
 
 // Explorer visibility belongs to the shell, independently of document owners.
@@ -15,7 +16,7 @@ export function useWorkspaceDirectory({ state, scope, libraryVisible }) {
     if (!preferences[key]) {
       let saved
       try {
-        const raw = localStorage.getItem(storageKey(key))
+        const raw = workspaceLayoutStorage().getItem(storageKey(key))
         saved = raw === 'chapters' || raw === 'files' ? { mode: raw } : JSON.parse(raw)
       } catch { /* A display preference must never block access to a book. */ }
       preferences[key] = { mode: modes.includes(saved?.mode) ? saved.mode : 'files', expanded: typeof saved?.expanded === 'boolean' ? saved.expanded : Boolean(key), width: Math.min(360, Math.max(200, Number(saved?.width) || 248)) }
@@ -23,7 +24,7 @@ export function useWorkspaceDirectory({ state, scope, libraryVisible }) {
     return preferences[key]
   }
   function persist(key) {
-    try { localStorage.setItem(storageKey(key), JSON.stringify(preference(key))) } catch { /* Content has its own explicit save errors. */ }
+    try { workspaceLayoutStorage().setItem(storageKey(key), JSON.stringify(preference(key))) } catch { /* Content has its own explicit save errors. */ }
   }
   const mode = computed({
     get: () => preference(bookKey.value).mode,

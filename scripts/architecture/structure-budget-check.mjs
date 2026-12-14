@@ -5,11 +5,12 @@ import process from 'node:process'
 const root = resolve(import.meta.dirname, '../..')
 const srcRoot = join(root, 'src')
 const limits = new Map([
-  ['src/pages/Authoring.vue', [10900, 125]],
-  ['src/pages/Notes.vue', [3300, 18]],
-  ['src/pages/ProseEssay.vue', [3450, 18]],
-  ['src/pages/Experience.vue', [3550, 28]],
-  ['src/stores/gameStore.js', [2300, 30]]
+  ['src/components/writing/WritingNotebookEditor.vue', [1131, 25]],
+  ['src/pages/WorldBookEditor.vue', [1268, 21]],
+  ['src/pages/Authoring.vue', [6025, 88]],
+  ['src/pages/Experience.vue', [100, 6]],
+  ['src/composables/useWorkspaceHost.js', [450, 8]],
+  ['src/stores/gameStore.js', [88, 16]]
 ])
 
 function filesUnder(directory) {
@@ -41,12 +42,13 @@ function resolveRelative(from, specifier) {
   if (!specifier.startsWith('.')) return ''
   const base = resolve(dirname(from), specifier)
   for (const candidate of [base, `${base}.js`, `${base}.vue`, join(base, 'index.js')]) {
-    try { if (statSync(candidate).isFile()) return candidate } catch {}
+    if (modules.has(candidate)) return candidate
   }
   return ''
 }
 
 const productionFiles = filesUnder(srcRoot).filter((path) => ['.js', '.vue'].includes(extname(path)) && !posixPath(path).includes('/__tests__/'))
+const modules = new Set(productionFiles)
 const graph = new Map(productionFiles.map((path) => [path, moduleEdges(readFileSync(path, 'utf8'))
   .map((edge) => resolveRelative(path, edge)).filter(Boolean)]))
 const cycles = []
@@ -70,24 +72,26 @@ const rows = [...limits].map(([path, [lineLimit, importLimit]]) => {
   const code = source(path)
   return { path, lines: code.split(/\r?\n/).length, imports: moduleEdges(code).length, lineLimit, importLimit }
 })
+const serviceRootLimit = 15
 const serviceRootCount = readdirSync(join(srcRoot, 'services')).filter((name) => name.endsWith('.js')).length
 const experimentalEdges = productionFiles.flatMap((path) => moduleEdges(readFileSync(path, 'utf8'))
   .filter((edge) => edge.includes('experimental/')).map((edge) => `${relative(root, path)} -> ${edge}`))
 const repositoryEdges = productionFiles.filter((path) => posixPath(path).includes('/pages/')).flatMap((path) => moduleEdges(readFileSync(path, 'utf8'))
   .filter((edge) => /Repository|Storage|Store/.test(edge)).map((edge) => `${relative(root, path)} -> ${edge}`))
 
-console.log('file/root\tlines/imports\tlimit')
-for (const row of rows) console.log(`${row.path}\t${row.lines}/${row.imports}\t${row.lineLimit}/${row.importLimit}`)
-console.log(`src/services root JS\t${serviceRootCount}\t20`)
-console.log(`production cycles\t${cycles.length}\t0`)
-console.log(`production experimental edges\t${experimentalEdges.length}\t0`)
-console.log(`page repository/storage imports\t${repositoryEdges.length}\treport-only`)
-for (const cycle of cycles) console.log(`cycle: ${cycle.join(' -> ')}`)
-for (const edge of experimentalEdges) console.log(`experimental: ${edge}`)
-for (const edge of repositoryEdges) console.log(`page-owner: ${edge}`)
+const report = line => process.stdout.write(line + '\n')
+report('file/root\tlines/imports\tlimit')
+for (const row of rows) report(`${row.path}\t${row.lines}/${row.imports}\t${row.lineLimit}/${row.importLimit}`)
+report(`src/services root JS\t${serviceRootCount}\t${serviceRootLimit}`)
+report(`production cycles\t${cycles.length}\t0`)
+report(`production experimental edges\t${experimentalEdges.length}\t0`)
+report(`page repository/storage imports\t${repositoryEdges.length}\treport-only`)
+for (const cycle of cycles) report(`cycle: ${cycle.join(' -> ')}`)
+for (const edge of experimentalEdges) report(`experimental: ${edge}`)
+for (const edge of repositoryEdges) report(`page-owner: ${edge}`)
 
 if (process.argv.includes('--enforce')) {
   const failed = rows.some((row) => row.lines > row.lineLimit || row.imports > row.importLimit)
-    || serviceRootCount > 20 || cycles.length > 0 || experimentalEdges.length > 0
+    || serviceRootCount > serviceRootLimit || cycles.length > 0 || experimentalEdges.length > 0
   if (failed) process.exitCode = 1
 }

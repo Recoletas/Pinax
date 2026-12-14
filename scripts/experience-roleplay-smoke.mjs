@@ -37,7 +37,17 @@ function check(name, condition, detail = '') {
   }
 }
 
-async function fulfillTaskReview(route, body) {
+async function fulfillStructuredStep(route, body) {
+  if (body.tools?.some(tool => tool.name === 'submit_world_turn')) {
+    const events = [
+      { type: 'step.start', stepId: 'settle' },
+      { type: 'tool.input.delta', callId: 'world', input: { summary: '守灯人回应了行动', mutations: [] } },
+      { type: 'tool.call', callId: 'world', toolName: 'submit_world_turn' },
+      { type: 'step.finish', finishReason: 'tool_calls' }
+    ]
+    await route.fulfill({ contentType: 'text/event-stream', body: events.map(event => 'data: ' + JSON.stringify({ schemaVersion: 1, ...event })).join('\n\n') + '\n\n' })
+    return true
+  }
   const messages = body.messages || []
   if (!messages[0]?.content?.includes('你是正文发布前的任务验收器')) return false
   const { contract, requiredChecks } = JSON.parse(messages[1].content)
@@ -356,7 +366,7 @@ try {
       // 正文请求 toolChoice=auto → 纯文本流。
       let body = {}
       try { body = route.request().postDataJSON() } catch { body = {} }
-      if (await fulfillTaskReview(route, body)) return
+      if (await fulfillStructuredStep(route, body)) return
       const planChoice = body?.toolChoice?.function?.name || body?.options?.toolChoice?.function?.name || ''
       const isPlanPhase = planChoice === 'submit_narrative_beat_plan'
       let sse
@@ -611,7 +621,7 @@ try {
     await page.route('**/api/generate/agent-step/stream', async (route) => {
       let body = {}
       try { body = route.request().postDataJSON() } catch { body = {} }
-      if (await fulfillTaskReview(route, body)) return
+      if (await fulfillStructuredStep(route, body)) return
       const planChoice = body?.toolChoice?.function?.name || body?.options?.toolChoice?.function?.name || ''
       const isPlanPhase = planChoice === 'submit_narrative_beat_plan'
       const sse = isPlanPhase
@@ -689,7 +699,7 @@ try {
     await page.route('**/api/generate/agent-step/stream', async (route) => {
       let body = {}
       try { body = route.request().postDataJSON() } catch { body = {} }
-      if (await fulfillTaskReview(route, body)) return
+      if (await fulfillStructuredStep(route, body)) return
       const planChoice = body?.toolChoice?.function?.name || body?.options?.toolChoice?.function?.name || ''
       const isPlan = planChoice === 'submit_narrative_beat_plan'
       if (faultMode === 'truncated-json') {
@@ -813,8 +823,6 @@ try {
       const bookA = await worldStore.createWorldbook({ name: '双书测试甲' })
       const bookB = await worldStore.createWorldbook({ name: '双书测试乙' })
       const sessionA = gameStore.createSession({ worldbookId: bookA.id, inheritRuntimeState: false })
-      // createSession 的 id 来自 Date.now()：同一毫秒会碰撞，间隔后再建 B。
-      await new Promise((resolve) => setTimeout(resolve, 5))
       const sessionB = gameStore.createSession({ worldbookId: bookB.id, inheritRuntimeState: false })
       gameStore.flushSaveSessions()
       return { a: sessionA.id, b: sessionB.id }
@@ -955,7 +963,7 @@ try {
     await page.route('**/api/generate/agent-step/stream', async (route) => {
       let body = {}
       try { body = route.request().postDataJSON() } catch { body = {} }
-      if (await fulfillTaskReview(route, body)) return
+      if (await fulfillStructuredStep(route, body)) return
       const planChoice = body?.toolChoice?.function?.name || body?.options?.toolChoice?.function?.name || ''
       const isPlanPhase = planChoice === 'submit_narrative_beat_plan'
       if (isPlanPhase) {
@@ -1084,7 +1092,7 @@ try {
     await page.route('**/api/generate/agent-step/stream', async (route) => {
       let body = {}
       try { body = route.request().postDataJSON() } catch { body = {} }
-      if (await fulfillTaskReview(route, body)) return
+      if (await fulfillStructuredStep(route, body)) return
       const planChoice = body?.toolChoice?.function?.name || body?.options?.toolChoice?.function?.name || ''
       const isPlanPhase = planChoice === 'submit_narrative_beat_plan'
       const sse = isPlanPhase

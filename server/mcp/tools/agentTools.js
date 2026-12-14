@@ -1,15 +1,5 @@
+import { projectRef } from '../localProjects.js'
 import { ASK_TASK_TYPES, askAdvisor } from '../agentAsk.js'
-
-const projectRef = {
-  projectPath: {
-    type: 'string',
-    description: '本地项目文件夹的绝对路径（目录内须有 .pinax/project.json）。'
-  },
-  projectId: {
-    type: 'string',
-    description: '注册表中的 projectId，或已绑定到本地文件夹的 bookId。'
-  }
-}
 
 export const agentTools = [
   {
@@ -42,6 +32,7 @@ export const agentTools = [
           minimum: 0,
           description: '附带哪一章正文（从 0 开始的章节序号，见 pinax_chapter_list）。'
         },
+        chapterId: { type: 'string', minLength: 1, maxLength: 120, description: 'Data Kernel 作品的稳定章节 ID。' },
         chapterTitle: {
           type: 'string',
           description: '按章节标题附带正文；chapterIndex 优先。'
@@ -85,6 +76,7 @@ export const agentTools = [
       options: {
         taskType: args.taskType,
         chapterIndex: args.chapterIndex,
+        chapterId: args.chapterId,
         chapterTitle: args.chapterTitle,
         worldbookNames: args.worldbookNames,
         worldbookLimit: args.worldbookLimit,

@@ -41,7 +41,7 @@ import {
   getServerTaskTypes,
   validateServerTaskType
 } from '../../server/services/agentTaskAllowlist'
-import { buildOpenClawUserMessage } from '../../server/services/openclawService'
+import { buildAdvisorUserMessage } from '../../server/services/advisorPromptBuilder'
 import { runTextModelAgent } from '../../server/services/textModelAgentProvider'
 import { runAdvisorAgent } from '../../server/services/advisorAgentRunner'
 import {
@@ -213,6 +213,45 @@ import { createModelRoundGuard } from '../../shared/modelLoopGuard.js'
 describe('agentContracts', function () {
   it('covers task registry, context budget, result lifecycle, and legacy compatibility', async function () {
     {
+    const { assessRevisionProposal } = await import('../../shared/revisionModeContract.js')
+    const editChapter = { kind: 'chapter', field: 'content', operation: 'replace', targetId: 'one', before: '旧名', after: '新名', baseline: '旧名', anchor: { from: 0, to: 2 } }
+    const proposalFor = change => ({ changes: [change] })
+    expect(() => assessRevisionProposal(proposalFor(editChapter), 'invalid')).toThrow(RangeError)
+    expect(assessRevisionProposal(proposalFor({ ...editChapter, after: '新名\n另一段' }), 'polish').scopeWarning.code).toBe('scope-exceeded')
+    expect(assessRevisionProposal(proposalFor(editChapter), 'rewrite').scopeWarning).toBeTruthy()
+    expect(assessRevisionProposal(proposalFor(editChapter), 'spot-fix', [{ sourceDocumentId: 'one', sourceLocator: '0-2', text: '旧名' }]).scopeWarning).toBeUndefined()
+    const { mentionedWritingMethods } = await import('../../shared/writingSkillMethodContract.js')
+    expect(mentionedWritingMethods('@技法/铺垫与兑现 查一查')[0]).toMatchObject({ id: 'setup-payoff', oneTurnOnly: true, grantsWritePermission: false })
+    expect(() => mentionedWritingMethods('@技法/missing')).toThrow()
+    expect(mentionedWritingMethods('继续')).toEqual([])
+    const { SUMMARY_HEADINGS, verifyAssistantSummary } = await import('../../shared/assistantSummaryPolicy.js')
+    const summary = SUMMARY_HEADINGS.map(heading => heading + '\n无').join('\n')
+    expect(verifyAssistantSummary(summary)).toBe(summary)
+    expect(() => verifyAssistantSummary(summary.replace('无', '薄雾没过钟楼。'), '> 薄雾没过钟楼。')).toThrow()
+    const { draftStyleProfile, formatStyleProfile } = await import('../services/writing/authorStyleProfile.js')
+    const styleBook = { chapters: [{ id: 'first', content: '我踩过覆霜的青石。\n“渡船还没来。”' }] }
+    styleBook.styleProfile = draftStyleProfile(styleBook)
+    expect(formatStyleProfile(styleBook, true)).toContain('我踩过覆霜的青石。')
+    styleBook.chapters[0].content = '新的原稿。'
+    expect(formatStyleProfile(styleBook)).not.toContain('我踩过覆霜的青石。')
+    expect(() => formatStyleProfile(styleBook, true)).toThrow()
+    const notes = { id: 'style-book', authorIntent: 'a'.repeat(800), currentFocus: 'b'.repeat(800),
+      styleProfile: { dialogue: '对白克制', forbiddenWords: ['不禁'] }, chapters: [] }
+    expect(formatStyleProfile(notes)).toContain('对白风格：对白克制')
+    expect(formatStyleProfile(notes)).toContain('禁用词：不禁')
+    expect(() => formatStyleProfile(notes, true)).toThrow()
+    const { buildProjectWritingContext, formatProjectWritingContext } = await import('../services/writing/projectWritingContext.js')
+    const { readPersonalizationRequest, forbiddenWordFromSelection } = await import('../services/writing/assistantPersonalization.js')
+    const { stripTransientWritingContext } = await import('../../shared/assistantSummaryPolicy.js')
+    const direction = formatProjectWritingContext(buildProjectWritingContext({ book: notes, authorPreferences: ['少写情绪总结', '长'.repeat(400)] }))
+    expect(direction.length).toBeLessThanOrEqual(2800)
+    expect(direction).toContain('少写情绪总结')
+    expect(direction).toContain('对白克制')
+    expect(readPersonalizationRequest('以后不要替人物总结心理。')).toMatchObject({ kind: 'preference' })
+    expect(readPersonalizationRequest('接下来三章重点写主角和工会的暗中博弈')).toMatchObject({ kind: 'focus' })
+    expect(readPersonalizationRequest('这段不要用总结来收尾')).toBeNull()
+    expect(forbiddenWordFromSelection('  不禁  ')).toBe('不禁')
+    expect(stripTransientWritingContext('本轮明确约束<pinax-writing-context>旧作者档案</pinax-writing-context>')).toBe('本轮明确约束')
     const { prepareAssistantProposal, applyAssistantProposal } = await import('../services/agents/storyagent/assistantEditTransaction.js')
     const baseBook = { id: 'book-proposal', worldbookId: 'world-proposal', chapters: [{ id: 'chapter-proposal', title: '第一章', content: '甲推开门。' }], outlineNodes: [{ id: 'outline-proposal', title: '相遇', intent: '在码头见面' }] }
     const baseWorld = { id: 'world-proposal', entries: [{ id: 'person-proposal', name: '甲', type: 'character', content: '甲是船员。', injection: { constant: true }, metadata: { reviewed: true } }] }
@@ -243,7 +282,7 @@ describe('agentContracts', function () {
     expect(restoredBlank.book.worldbookId).toBe('')
     expect(restoredBlank.worldbook).toBeNull()
 
-    const { normalizeAssistantPermission, assistantChangeAllowed } = await import('../../shared/assistantPermission.js')
+    const { normalizeAssistantPermission, assistantChangeAllowed, evaluateAssistantPermission } = await import('../../shared/assistantPermission.js')
     const { createAssistantPolicyStore } = await import('../../server/services/assistantPolicyStore.js')
     const { preserveStoryAgentJournals } = await import('../../server/services/storyAgentJournals.js')
     const filesystem = await import('node:fs'); const os = await import('node:os'); const paths = await import('node:path')
@@ -260,7 +299,7 @@ describe('agentContracts', function () {
       expect(filesystem.readFileSync(paths.join(durable, 'task-synthetic.jsonl'), 'utf8')).toBe('{"status":"other"}\n')
     } finally { filesystem.rmSync(journals, { recursive: true, force: true }) }
     const permission = normalizeAssistantPermission({ mode: 'review', scope: 'current' }, { bookId: baseBook.id, sessionId: 'session', chapterId: 'chapter-proposal' })
-    expect(assistantChangeAllowed(permission, edit.changes[0])).toBe(true)
+    expect(evaluateAssistantPermission(permission, [edit.changes[0]], baseBook.id).reasons).toContain('high-impact-write')
     expect(assistantChangeAllowed(permission, edit.changes[1])).toBe(false)
     expect(assistantChangeAllowed({ ...permission, mode: 'read' }, edit.changes[0])).toBe(false)
     let time = 1000
@@ -644,7 +683,7 @@ describe('agentContracts', function () {
     // NC07：memory.extraction 追加入目录（结构化记忆提取，review-draft）。
     expect(getTasksBySurface('observer').length).toBe(7)
     expect(getTask('memory.extraction')).toMatchObject({ owner: 'observer', resultSchema: 'memory-extraction-proposals.v1', effectPolicy: 'review-draft' })
-    const memoryPrompt = buildOpenClawUserMessage({ sourceText: '林岚把信交给周渡。' }, '提取事实', { taskType: 'memory.extraction' })
+    const memoryPrompt = buildAdvisorUserMessage({ sourceText: '林岚把信交给周渡。' }, '提取事实', { taskType: 'memory.extraction' })
     expect(memoryPrompt).toContain('proposals')
     expect(memoryPrompt).toContain('不得改写')
     expect(memoryPrompt).toContain('不得拆成已经完成的事实')
@@ -715,13 +754,13 @@ describe('agentContracts', function () {
     expect(validateAgentContextEnvelope(directionEnvelope, getTask('authoring.scene.directions'))).toMatchObject({ valid: true })
     expect(directionEnvelope.blocks.map((item) => item.kind)).toEqual(expect.arrayContaining(['scene', 'worldbook']))
     // 20261008 直连退役：按任务的 max_tokens 限额随直连档一起退役，预算统一交内核缺省（4096）兜底。
-    var directionPrompt = buildOpenClawUserMessage(directionEnvelope, '规划本场方向', {
+    var directionPrompt = buildAdvisorUserMessage(directionEnvelope, '规划本场方向', {
       taskType: 'authoring.scene.directions', options: { toolChoice: 'none' }
     })
     expect(directionPrompt).toContain('immediateGain')
     expect(directionPrompt).toContain('insufficient-evidence')
     expect(directionPrompt).toContain('不得创造未知人物')
-    var knowledgePrompt = buildOpenClawUserMessage(directionEnvelope, '艾德加此前在哪几章出现？', {
+    var knowledgePrompt = buildAdvisorUserMessage(directionEnvelope, '艾德加此前在哪几章出现？', {
       taskType: 'authoring.knowledge.query', options: { toolChoice: 'none' }
     })
     expect(knowledgePrompt).toContain('evidenceRefs')
@@ -820,7 +859,7 @@ describe('agentContracts', function () {
       typedActions: [],
       action: []
     })
-    expect(buildOpenClawUserMessage(
+    expect(buildAdvisorUserMessage(
       buildMaterialsAgentContext({ selectedAssets: materialAssets }).context,
       '分类',
       { taskType: 'materials.classify' }
@@ -3253,7 +3292,7 @@ describe('agentContracts', function () {
       type: 'canvas-layout',
       payload: { moves: [{ cardId: 'selected', x: 140, y: 180 }] }
     })
-    expect(buildOpenClawUserMessage(
+    expect(buildAdvisorUserMessage(
       canvasContext.context,
       '整理',
       { taskType: 'canvas.organize' }
@@ -3379,7 +3418,7 @@ describe('agentContracts', function () {
       allowedCandidateIds: ['candidate-ledger'],
       allowedEvidenceRefs: experienceContext.target.allowedEvidenceRefs
     })).toMatchObject({ valid: false, reason: 'invalid-emergence-payload' })
-    expect(buildOpenClawUserMessage(
+    expect(buildAdvisorUserMessage(
       experienceContext.envelope,
       '生成下一步',
       { taskType: 'experience.next-actions', target: experienceContext.envelope.target }
@@ -3518,7 +3557,7 @@ describe('agentContracts', function () {
       taskType: 'storyboard.video.prompt',
       target: generationContext.target
     }).valid).toBe(true)
-    expect(buildOpenClawUserMessage(
+    expect(buildAdvisorUserMessage(
       generationContext.envelope,
       '准备视频请求',
       { taskType: 'storyboard.video.prompt', target: generationContext.envelope.target }
@@ -3708,7 +3747,7 @@ describe('agentContracts', function () {
       requestId: 'review-provider-trace',
       clientStartedAt: 2
     })
-    var reviewProviderPrompt = buildOpenClawUserMessage(
+    var reviewProviderPrompt = buildAdvisorUserMessage(
       reviewProviderPayload.envelope,
       reviewProviderPayload.question,
       {
@@ -3718,7 +3757,7 @@ describe('agentContracts', function () {
       }
     )
     var englishPolicy = { manuscriptLanguage: 'en', assistantLanguage: 'zh-CN', outputLanguage: 'en' }
-    var englishPrompt = buildOpenClawUserMessage(reviewProviderPayload.envelope, reviewProviderPayload.question, {
+    var englishPrompt = buildAdvisorUserMessage(reviewProviderPayload.envelope, reviewProviderPayload.question, {
       taskType: reviewProviderPayload.taskType,
       target: reviewProviderPayload.target,
       options: { ...reviewProviderPayload.options, languagePolicy: englishPolicy }
@@ -3733,7 +3772,7 @@ describe('agentContracts', function () {
     expect(reviewProviderPrompt.match(/艾德加在钟楼下停住脚步。/g)).toHaveLength(1)
     expect(reviewProviderPrompt).not.toContain('worldbook-entry:review-secret')
     expect(reviewProviderPrompt).not.toContain('UNAUTHORIZED WORLDBOOK REVIEW EVIDENCE')
-    var serverPrompt = buildOpenClawUserMessage(requestPayload.envelope, requestPayload.question, {
+    var serverPrompt = buildAdvisorUserMessage(requestPayload.envelope, requestPayload.question, {
       taskType: requestPayload.taskType,
       target: requestPayload.target,
       options: {

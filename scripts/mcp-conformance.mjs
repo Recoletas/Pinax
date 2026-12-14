@@ -9,11 +9,15 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { ToolSchema } from '@modelcontextprotocol/sdk/types.js'
+import { createHash } from 'node:crypto'
+import { serializeWorldObject } from '@pinax/core/domain/worldObjectContract'
+import { openDataKernel } from '../server/services/dataKernel/dataKernel.mjs'
 
 // MCP 协议与工具 schema 合规检查：官方 SDK Client + 原始 HTTP 探针。
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'pinax-mcp-conformance-'))
 const projectRoot = path.join(temp, '项目')
+const kernelRoot = path.join(temp, '内核项目')
 const appData = path.join(temp, 'appdata')
 const results = []
 const EXPECTED_TOOL_COUNT = 21
@@ -27,22 +31,48 @@ function write(file, text) {
 }
 
 write(path.join(projectRoot, '.pinax', 'project.json'), JSON.stringify({
-  schemaVersion: 1, spec: 'pinax-project@1', projectId: 'proj_conf', name: '合规项目', kind: 'novel',
+  schemaVersion: 1, projectId: 'proj_conf', name: '合规项目',
   createdAt: '2026-10-26T00:00:00.000Z', updatedAt: '2026-10-26T00:00:00.000Z'
 }, null, 2))
-const chapterFile = path.join(projectRoot, '正文', '001-开篇.md')
+const chapterFile = path.join(projectRoot, 'manuscript', '001-开篇.md')
 const uniqueQuote = '本章唯一的原句。'
 const repeatedQuote = '重复句。'
 const chapterText = `  ${repeatedQuote}\r\n${'甲'.repeat(20100)}\r\n${repeatedQuote}😀${uniqueQuote}\r\n  `
 write(chapterFile, chapterText)
-write(path.join(appData, 'projects.registry.json'), JSON.stringify({ schema: 'pinax-project@1', projects: [] }, null, 2))
+write(path.join(projectRoot, 'manuscript', 'order.json'), JSON.stringify({
+  volumes: [], chapters: [{ chapterId: 'opening', title: '开篇', relativePath: 'manuscript/001-开篇.md' }]
+}))
+const kernelChapterFile = path.join(kernelRoot, 'manuscript', 'source.txt')
+const kernelText = '  开门。\r\n重复句。\r\n😀重复句。\r\n'
+const kernelProjectId = 'proj_kernel'
+write(path.join(kernelRoot, '.pinax', 'project.json'), JSON.stringify({ schemaVersion: 1, projectId: kernelProjectId, name: '内核项目' }))
+write(path.join(kernelRoot, 'manuscript', 'order.json'), JSON.stringify({ volumes: [], chapters: [
+  { chapterId: 'kernel-chapter', title: '入口', relativePath: 'manuscript/source.txt' },
+  { chapterId: 'earlier-name', title: '入口外', relativePath: 'manuscript/a.txt' }
+] }))
+write(kernelChapterFile, kernelText)
+write(path.join(kernelRoot, 'manuscript', 'a.txt'), '另一章。')
+write(path.join(kernelRoot, 'narrative', 'outline.json'), JSON.stringify({ nodes: [{ id: 'outline', title: '目标' }] }))
+const object = {
+  id: 'machine', title: '以太机', type: 'entity', status: 'canon', domains: ['technology'], aliases: ['Ether Engine'],
+  canonical_facts: '需要冷却。', in_universe_notes: '传闻', open_questions: '未决', author_notes: '末卷伏笔',
+  relations: [{ type: 'requires', target: 'water' }, { type: 'hides', target: 'old' },
+    { type: 'secret_link', target: 'water', covert: true }, { type: 'unverified', target: 'water', confidence: 'disputed' }],
+  updatedAt: '2026-12-11T00:00:00.000Z'
+}
+for (const entry of [object,
+  { ...object, id: 'water', type: 'concept', title: '冷却剂', canonical_facts: '储存在水箱中。', aliases: [], relations: [] },
+  { ...object, id: 'old', title: '旧机器', status: 'deprecated', aliases: [] }]) {
+  write(path.join(kernelRoot, 'objects', entry.id + '.md'), serializeWorldObject(entry))
+}
 
-function stdioTransport() {
+function stdioTransport(advisorPort) {
   return new StdioClientTransport({
     command: process.execPath,
     args: [path.join(repoRoot, 'server/mcp/index.js')],
     cwd: repoRoot,
-    env: { ...process.env, PINAX_APP_DATA: appData, PINAX_MIRROR_ROOT: path.join(temp, 'mirror'), PINAX_PUBLIC_ORIGINS: '' },
+    env: { ...process.env, PINAX_APP_DATA: appData, PINAX_PUBLIC_ORIGINS: '',
+      PINAX_KERNEL_PROJECT_ROOT: kernelRoot, PINAX_SERVER_URL: 'http://127.0.0.1:' + advisorPort },
     stderr: 'pipe'
   })
 }
@@ -79,8 +109,8 @@ async function startServer() {
       ...process.env,
       PORT: String(port),
       PINAX_APP_DATA: path.join(temp, 'server-appdata'),
-      PINAX_MIRROR_ROOT: path.join(temp, 'server-mirror'),
-      PINAX_PUBLIC_ORIGINS: ''
+      PINAX_PUBLIC_ORIGINS: '',
+      PINAX_KERNEL_PROJECT_ROOT: kernelRoot
     },
     stdio: ['ignore', 'pipe', 'pipe']
   })
@@ -90,8 +120,8 @@ async function startServer() {
   const deadline = Date.now() + 45000
   while (Date.now() < deadline) {
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/api/localmirror/capabilities`)
-      if (response.status < 500) return { port, child }
+      const response = await fetch(`http://127.0.0.1:${port}/mcp`)
+      if (response.status === 405) return { port, child }
     } catch { /* 等待 */ }
     await new Promise((resolve) => setTimeout(resolve, 500))
   }
@@ -116,10 +146,14 @@ async function checkReviewEvidence(client) {
     { ...finding, sourceRefs: [{ quote: '虚构的原句。' }] },
     { ...finding, sourceRefs: [{ quote: repeatedQuote, offset: offset + 1 }] },
     { ...finding, sourceRefs: [{ quote: '\ud83d', offset: offset + repeatedQuote.length }] },
-    { ...finding, sourceRefs: [] }
-  ], text: '客户端附带的旧全文' })
-  const directory = path.join(projectRoot, '.pinax', 'reviews')
-  const saved = id => id ? JSON.parse(fs.readFileSync(path.join(directory, `${id}.json`), 'utf8')) : {}
+    { ...finding, sourceRefs: [{ quote: uniqueQuote, offset: 0 }] }
+  ] })
+  const reports = () => {
+    const kernel = openDataKernel(projectRoot)
+    try { return kernel.query('runtime.listReviews', { chapterId: 'opening' }).value }
+    finally { kernel.close() }
+  }
+  const saved = id => reports().find(row => row.id === id)?.payload
   const receipt = submission.structuredContent
   check('结构化核对只接收有可核对原句的意见', submission.isError !== true &&
     receipt?.acceptedFindings === 1 && receipt?.discardedFindings === 5)
@@ -129,16 +163,12 @@ async function checkReviewEvidence(client) {
     refs[0].offset === offset && refs[0].line === 3 && refs[1].quote === uniqueQuote && refs[1].line === 3 &&
     refs[1].offset === offset + repeatedQuote.length + '😀'.length && report.findings[0].judgement === 'uncertain')
   check('保存的报告正文来自通过校验的意见', report.text?.includes(uniqueQuote) &&
-    !report.text.includes('客户端附带的旧全文') && !report.text.includes('虚构的原句。'))
+    !report.text.includes('虚构的原句。'))
 
-  const before = fs.readdirSync(directory).length
-  const invalid = await submit({ findings: [{ ...finding, sourceRefs: [] }], text: '不可降级为旧格式' })
+  const before = reports().length
+  const invalid = await submit({ findings: [{ ...finding, sourceRefs: [{ quote: '原文里不存在。' }] }] })
   check('全部意见无效时拒绝保存', invalid.isError === true &&
-    invalid.structuredContent?.code === 'ERR_REVIEW_EVIDENCE_REQUIRED' && fs.readdirSync(directory).length === before)
-  const legacy = await submit({ text: '旧版报告。' })
-  const legacyReport = saved(legacy.structuredContent?.id)
-  check('旧版纯文本核对报告仍可保存', legacy.isError !== true &&
-    legacyReport.text === '旧版报告。' && !Object.hasOwn(legacyReport, 'findings'))
+    invalid.structuredContent?.code === 'ERR_REVIEW_EVIDENCE_REQUIRED' && reports().length === before)
   const empty = await submit({ findings: [] })
   check('显式提交零条意见仍保存本次核对', empty.isError !== true &&
     empty.structuredContent?.acceptedFindings === 0 && saved(empty.structuredContent?.id).findings?.length === 0)
@@ -148,10 +178,81 @@ async function checkReviewEvidence(client) {
     stale.structuredContent?.code === 'ERR_REVIEW_STALE_CHAPTER')
 }
 
-async function checkStdio() {
-  const client = new Client({ name: 'pinax-conformance', version: '1.0.0' }, { capabilities: {} })
-  await client.connect(stdioTransport())
+async function checkKernelTools(client, advisorRequests) {
+  const call = (name, args) => client.callTool({ name, arguments: args }).then(result => result.structuredContent)
+  const ref = { projectId: kernelProjectId }
+  const projects = await call('pinax_project_list', {})
+  check('MCP 列出已配置的 Data Kernel 作品', projects.projects?.some(row => row.projectId === kernelProjectId && row.storage === 'data-kernel'))
+  const opened = await call('pinax_project_open', ref)
+  check('MCP 打开 Data Kernel 作品并统计章目、大纲和有效条目', opened.counts?.chapters === 2 &&
+    opened.counts.outlineNodes === 1 && opened.counts.worldbookEntries === 2, JSON.stringify(opened))
+  const chapters = await call('pinax_chapter_list', { ...ref, limit: 1 })
+  check('Data Kernel 章节使用稳定 ID 和章序，保持准确的总数', chapters.chapters?.[0]?.chapterId === 'kernel-chapter' &&
+    chapters.total === 2 && chapters.truncated === true)
+  const read = await call('pinax_chapter_read', { ...ref, chapterId: 'kernel-chapter' })
+  check('Data Kernel MCP 读回真实原稿偏移与字节哈希', read.content === kernelText &&
+    read.contentHash === createHash('sha256').update(kernelText).digest('hex'))
+  const context = await call('pinax_project_context', ref)
+  check('Data Kernel 上下文使用统一索引与叙事大纲', context.catalog?.storage === 'data-kernel' && context.outline?.nodes?.[0]?.id === 'outline')
+  const objects = await call('pinax_worldbook_list', { ...ref, type: 'entity', domain: 'technology' })
+  const lookup = await call('pinax_worldbook_read', { ...ref, name: 'Ether Engine' })
+  check('Data Kernel 设定可按领域与别名查阅，并隔离非正式正文', objects.total === 1 &&
+    objects.entries?.[0]?.id === 'machine' && lookup.entry?.content === '需要冷却。' &&
+    lookup.entry.relations.length === 1 && lookup.entry.relations[0].targetId === 'water' &&
+    !/传闻|未决|末卷伏笔|secret_link|unverified/.test(JSON.stringify(lookup)), JSON.stringify(lookup))
+  const find = query => call('pinax_project_catalog', { ...ref, action: 'search', query })
+  const found = await find('需要冷却')
+  const hidden = await find('末卷伏笔')
+  const catalogChapter = await call('pinax_project_catalog', { ...ref, action: 'read', kind: 'chapter', id: 'kernel-chapter' })
+  check('Data Kernel 目录走全文索引，私有正文无法通过关键词推断', found.items?.[0]?.id === 'machine' && hidden.total === 0)
+  check('Data Kernel 目录使用稳定 ID 读取章节，始终返回原稿哈希', catalogChapter.item?.contentHash === read.contentHash)
+  const ask = await call('pinax_agent_ask', { ...ref, taskType: 'authoring.review.chapter', chapterId: 'kernel-chapter',
+    question: '请核对本章 Ether Engine 的描述。' })
+  const forwarded = advisorRequests.at(-1)?.envelope
+  const worldbook = forwarded?.blocks?.find(block => block.kind === 'worldbook')?.content
+  check('MCP 问答使用稳定章节 ID 与文件哈希，只发送命中的正式事实', ask.advice === '已收到模拟请求' &&
+    forwarded?.target?.id === 'kernel-chapter' && forwarded.target.revision === read.contentHash &&
+    worldbook?.includes('需要冷却') && !/传闻|未决|末卷伏笔/.test(worldbook))
+  check('本机审稿按公开关系展开一跳，不引入大纲、待定或隐秘边', forwarded?.blocks?.some(block =>
+    block.kind === 'worldbook' && block.content.includes('储存在水箱中')) &&
+    !forwarded.blocks.some(block => block.kind === 'outline') && !/传闻|未决|末卷伏笔|secret_link|unverified/.test(JSON.stringify(forwarded)))
+  const submit = args => call('pinax_chapter_review_submit', { projectPath: kernelRoot, chapterId: 'kernel-chapter',
+    contentHash: read.contentHash, ...args })
+  const report = await submit({ findings: [{
+    category: '连贯性', judgement: 'uncertain', message: '确认用词。', sourceRefs: [{ quote: '重复句。', offset: kernelText.lastIndexOf('重复句。') }]
+  }] })
+  const kernel = openDataKernel(kernelRoot)
   try {
+    const saved = kernel.query('runtime.listReviews', { chapterId: 'kernel-chapter' }).value?.find(row => row.id === report.id)
+    check('Data Kernel 核对报告验证原句后保存到运行库', report.acceptedFindings === 1 && saved?.payload.findings?.length === 1 &&
+      saved?.contentHash === read.contentHash && fs.readFileSync(kernelChapterFile, 'utf8') === kernelText &&
+      !fs.existsSync(path.join(kernelRoot, '.pinax', 'reviews')))
+  } finally { kernel.close() }
+  const proposal = await call('pinax_chapter_write', { ...ref, chapterId: 'kernel-chapter', contentHash: read.contentHash, content: '新的开头。' })
+  const preview = await call('pinax_chapter_read', { ...ref, chapterId: 'kernel-chapter', proposalId: proposal.proposal?.id })
+  check('改稿按稳定 ID 绑定到原稿版本，提案可读且原稿未改变', preview.content === '新的开头。' &&
+    preview.contentHash === read.contentHash && fs.readFileSync(kernelChapterFile, 'utf8') === kernelText)
+  write(kernelChapterFile, kernelText + '改动')
+  const stale = await submit({ findings: [] })
+  check('Data Kernel 审阅拒绝过期原稿哈希', stale.code === 'ERR_REVIEW_STALE_CHAPTER')
+  const blocked = await call('pinax_chapter_write', { ...ref, chapterIndex: 0, contentHash: read.contentHash, content: '另一份提案。' })
+  check('章节改变后阻止过期改稿提交', blocked.code === 'CONFLICT')
+  write(kernelChapterFile, kernelText)
+}
+
+async function checkStdio() {
+  const advisorRequests = []
+  const advisor = http.createServer(async (req, res) => {
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    advisorRequests.push(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+    res.setHeader('Content-Type', 'application/json')
+    res.end(JSON.stringify({ advice: '已收到模拟请求' }))
+  })
+  await new Promise(resolve => advisor.listen(0, '127.0.0.1', resolve))
+  const client = new Client({ name: 'pinax-conformance', version: '1.0.0' }, { capabilities: {} })
+  try {
+    await client.connect(stdioTransport(advisor.address().port))
     const info = client.getServerVersion()
     check('stdio serverInfo 合规', info?.name === 'pinax-local' && /^\d+\.\d+\.\d+$/u.test(String(info?.version)), JSON.stringify(info))
     const capabilities = client.getServerCapabilities() || {}
@@ -178,7 +279,7 @@ async function checkStdio() {
       const annotations = tool.annotations || {}
       return ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint'].every((key) => annotations[key] === undefined || typeof annotations[key] === 'boolean')
     }))
-    const writeTools = ['pinax_chapter_review_submit', 'pinax_chapter_write', 'pinax_project_init', 'pinax_rule_write', 'pinax_worldbook_write', 'pinax_chapter_import', 'pinax_project_import', 'pinax_project_index', 'pinax_project_catalog']
+    const writeTools = ['pinax_chapter_review_submit', 'pinax_chapter_write', 'pinax_project_init', 'pinax_rule_write', 'pinax_worldbook_write', 'pinax_chapter_import', 'pinax_project_import', 'pinax_project_index']
     check('写类工具 readOnlyHint=false', tools.filter((tool) => writeTools.includes(tool.name)).every((tool) => tool.annotations?.readOnlyHint === false), tools.filter((tool) => writeTools.includes(tool.name)).map((tool) => `${tool.name}:${tool.annotations?.readOnlyHint}`).join(','))
     check('只读工具 readOnlyHint=true', tools.filter((tool) => !writeTools.includes(tool.name)).every((tool) => tool.annotations?.readOnlyHint === true), tools.filter((tool) => !writeTools.includes(tool.name) && tool.annotations?.readOnlyHint !== true).map((tool) => tool.name).join(','))
 
@@ -206,14 +307,17 @@ async function checkStdio() {
     const business = await client.callTool({ name: 'pinax_project_open', arguments: { projectPath: temp } })
     let businessPayload = {}
     try { businessPayload = JSON.parse(business.content?.[0]?.text || '{}') } catch { businessPayload = {} }
-    check('业务错误用 isError=true 返回', business.isError === true && businessPayload.code === 'ERR_NOT_LOCAL_PROJECT', `${business.isError} ${businessPayload.code}`)
-    check('业务错误带 structuredContent', business.structuredContent?.code === 'ERR_NOT_LOCAL_PROJECT', JSON.stringify(business.structuredContent || null).slice(0, 200))
+    check('业务错误用 isError=true 返回', business.isError === true && businessPayload.code === 'NOT_FOUND', `${business.isError} ${businessPayload.code}`)
+    check('业务错误带 structuredContent', business.structuredContent?.code === 'NOT_FOUND', JSON.stringify(business.structuredContent || null).slice(0, 200))
 
     await checkReviewEvidence(client)
+    await checkKernelTools(client, advisorRequests)
     await client.ping()
     check('ping 返回正常', true)
   } finally {
     await client.close().catch(() => {})
+    advisor.closeAllConnections()
+    await new Promise(resolve => advisor.close(resolve))
   }
 }
 
@@ -229,6 +333,9 @@ async function checkHttp(port) {
     check(`HTTP tools/list ${EXPECTED_TOOL_COUNT} 个`, (listed.tools || []).length === EXPECTED_TOOL_COUNT, String((listed.tools || []).length))
     const opened = await client.callTool({ name: 'pinax_project_open', arguments: { projectPath: projectRoot } })
     check('HTTP 读取工具可用', opened.isError !== true && opened.structuredContent?.ok === true, JSON.stringify(opened.structuredContent || null).slice(0, 160))
+    const kernelChapter = await client.callTool({ name: 'pinax_chapter_read',
+      arguments: { projectId: kernelProjectId, chapterId: 'kernel-chapter' } })
+    check('HTTP MCP 复用 Data Kernel 读取原稿', kernelChapter.structuredContent?.content === kernelText)
   } finally {
     await client.close().catch(() => {})
   }
