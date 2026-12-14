@@ -143,6 +143,17 @@ import { Extension, getMarkRange } from '@tiptap/core'
 import { marked } from 'marked'
 import { DOMParser as ProseMirrorDOMParser, Fragment, Slice } from '@tiptap/pm/model'
 import { createAssistantEditDecorations, assistantEditDecorationKey } from '../../services/writing/assistantEditDecorations.js'
+import { createInlineSuggestionExtension, inlineSuggestionPluginKey } from '../../services/writing/inlineSuggestionExtension.js'
+import { createLiveMarkdownExtension, liveMarkdownPluginKey } from '../../services/writing/liveMarkdownExtension.js'
+import {
+  annotationPluginKey, createAnnotationDecorationExtension, resolveAnnotationDocumentRange,
+  worldbookMentionPluginKey, createWorldbookMentionExtension,
+  focusParagraphPluginKey, createFocusParagraphExtension
+} from '../../services/writing/readonlyHighlightExtensions.js'
+import {
+  collectDirectWritingBlocks, editorBlockPlainText,
+  editorBlockTextOffsetAtPosition, editorDocumentPositionAtBlockOffset
+} from '../../services/writing/writingEditorBlocks.js'
 import { AllSelection, NodeSelection, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { closeHistory, isHistoryTransaction, redoNoScroll, undoNoScroll } from '@tiptap/pm/history'
@@ -178,7 +189,6 @@ import {
 import { normalizeParagraphsTransaction } from '../../services/writing/writingParagraphNormalize.js'
 import {
   canOpenWritingCommandMenu,
-  getLiveMarkdownPrefix,
   resolveCurrentLineOverlayGeometry,
   resolveWritingCommandMenuPosition,
   resolveWritingCommandMenuKey,
@@ -292,12 +302,7 @@ const activeWritingSection = computed(() => (
 ))
 const activeWritingCommands = computed(() => activeWritingSection.value?.children || availableWritingMenuItems.value)
 
-const annotationPluginKey = new PluginKey('writingAnnotationDecorations')
-const worldbookMentionPluginKey = new PluginKey('writingWorldbookMentionDecorations')
-const liveMarkdownPluginKey = new PluginKey('writingLiveMarkdownDecorations')
-const inlineSuggestionPluginKey = new PluginKey('writingInlineSuggestion')
 const blockGapPluginKey = new PluginKey('writingBlockGap')
-const focusParagraphPluginKey = new PluginKey('writingFocusParagraphDecorations')
 const writingUnitIntegrityPluginKey = new PluginKey('writingUnitIntegrity')
 const inlineSuggestionAnchor = ref(null)
 let commandMenuLiteralBypass = ''
@@ -565,199 +570,6 @@ const BlockGapDecorations = Extension.create({
             return true
           }
           return false
-        }
-      }
-    })]
-  }
-})
-
-function createInlineSuggestionDecorations(state) {
-  const suggestion = String(props.inlineSuggestion || '')
-  const visible = props.inlineSuggestionVisible && suggestion
-  const generating = Boolean(props.inlineSuggestionGenerating)
-  const error = String(props.inlineSuggestionError || '')
-  if (isInlineSuggestionLayerBlocked() || (!visible && !generating && !error) || !state.selection.empty) {
-    return DecorationSet.empty
-  }
-  if (inlineSuggestionAnchor.value == null) inlineSuggestionAnchor.value = state.selection.from
-  if (state.selection.from !== inlineSuggestionAnchor.value) return DecorationSet.empty
-
-  return DecorationSet.create(state.doc, [Decoration.widget(inlineSuggestionAnchor.value, () => {
-    const widget = document.createElement('span')
-    widget.className = `writing-inline-suggestion${generating ? ' is-generating' : error ? ' is-error' : ''}`
-    widget.setAttribute('aria-label', generating ? 'AI 正在联想' : error ? `AI 联想失败：${error}` : `AI 续写建议：${suggestion}`)
-    widget.title = generating ? '正在联想' : error ? '点击重试；Esc 忽略' : '点击采纳；Tab 全部采纳；Ctrl/Command + 右方向键采纳一句；Esc 忽略'
-
-    const content = document.createElement('span')
-    content.className = 'writing-inline-suggestion__content'
-    content.textContent = generating ? '正在联想…' : error ? error : suggestion
-    widget.append(content)
-
-    const hint = document.createElement('span')
-    hint.className = 'writing-inline-suggestion__hint'
-    hint.textContent = generating ? '' : error ? '点击重试 · Esc 忽略' : 'Tab 采用 · ⌥[ / ⌥] 换方向 · Esc 忽略'
-    if (hint.textContent) widget.append(hint)
-    widget.addEventListener('mousedown', (event) => {
-      if (event.button !== 0) return
-      event.preventDefault()
-      if (error) emit('retry-inline-suggestion')
-      else if (visible) emit('accept-inline-suggestion', 'all')
-    })
-    return widget
-  }, {
-    side: 1,
-    key: `writing-inline-${inlineSuggestionAnchor.value}-${generating ? 'generating' : error ? `error:${error}` : `suggestion:${suggestion}`}`
-  })])
-}
-
-const InlineSuggestionDecorations = Extension.create({
-  name: 'writingInlineSuggestion',
-  addProseMirrorPlugins() {
-    return [new Plugin({
-      key: inlineSuggestionPluginKey,
-      state: {
-        init: (_, state) => createInlineSuggestionDecorations(state),
-        apply: (transaction, previous, _oldState, newState) => (
-          transaction.selectionSet || transaction.docChanged || transaction.getMeta(inlineSuggestionPluginKey)
-            ? createInlineSuggestionDecorations(newState)
-            : previous
-        )
-      },
-      props: {
-        decorations: (state) => inlineSuggestionPluginKey.getState(state),
-        handleKeyDown: (view, event) => {
-          const active = Boolean((props.inlineSuggestionVisible && props.inlineSuggestion)
-            || props.inlineSuggestionRequesting || props.inlineSuggestionError)
-          if (!active || event.isComposing || view.composing || isInlineSuggestionLayerBlocked()) return false
-          if (event.key === 'Escape') {
-            stopHandledKey(event)
-            emit('dismiss-inline-suggestion')
-            return true
-          }
-          if (props.inlineSuggestionError && event.key === 'Enter') {
-            stopHandledKey(event)
-            emit('retry-inline-suggestion')
-            return true
-          }
-          if (!props.inlineSuggestionVisible || !props.inlineSuggestion) return false
-          if (event.key === 'Tab') {
-            stopHandledKey(event)
-            emit('accept-inline-suggestion', 'all')
-            return true
-          }
-          if (event.key === 'ArrowRight' && (event.ctrlKey || event.metaKey)) {
-            stopHandledKey(event)
-            emit('accept-inline-suggestion', 'unit')
-            return true
-          }
-          const pureAlt = event.altKey
-            && !event.ctrlKey
-            && !event.metaKey
-            && !event.getModifierState?.('AltGraph')
-          if (pureAlt && (event.code === 'BracketRight' || event.key === ']')) {
-            stopHandledKey(event)
-            emit('cycle-inline-suggestion', 1)
-            return true
-          }
-          if (pureAlt && (event.code === 'BracketLeft' || event.key === '[')) {
-            stopHandledKey(event)
-            emit('cycle-inline-suggestion', -1)
-            return true
-          }
-          return false
-        }
-      }
-    })]
-  }
-})
-
-function createLiveMarkdownDecorations(state) {
-  const { $from } = state.selection
-  const decorations = []
-  for (let depth = $from.depth; depth > 0; depth -= 1) {
-    const node = $from.node(depth)
-    if (node.type.name !== 'writingUnit') continue
-    const from = $from.before(depth)
-    decorations.push(Decoration.node(from, from + node.nodeSize, {
-      class: 'is-current-writing-unit'
-    }))
-    if (props.blockMenuEnabled) decorations.push(Decoration.widget(from + 1, () => {
-      const button = document.createElement('button')
-      button.type = 'button'
-      button.className = 'writing-unit-menu'
-      button.contentEditable = 'false'
-      button.textContent = '⋯'
-      button.setAttribute('aria-label', '当前文本块操作')
-      button.title = '当前文本块操作（也可右键或 Shift+F10）'
-      button.addEventListener('pointerdown', (event) => event.preventDefault())
-      button.addEventListener('click', (event) => { event.stopPropagation(); emit('context-menu', event, { keyboardTriggered: true, anchorRect: button.getBoundingClientRect() }) })
-      return button
-    }, { side: -1, key: `unit-menu:${node.attrs.unitId}`, stopEvent: () => true }))
-    break
-  }
-  if (props.taskUnitId) state.doc.descendants((node, pos) => {
-    if (node.type.name === 'writingUnit' && node.attrs.unitId === props.taskUnitId) decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: 'is-task-writing-unit' }))
-  })
-  for (let depth = $from.depth; depth > 0; depth -= 1) {
-    const node = $from.node(depth)
-    if (!node.isTextblock) continue
-    const from = $from.before(depth)
-    const classes = ['is-current-writing-line']
-    const attrs = { class: classes.join(' ') }
-    if (isDirectWritingUnitParagraph($from) && canOpenWritingCommandMenu({
-      selectionEmpty: state.selection.empty,
-      nodeType: node.type.name,
-      parentOffset: $from.parentOffset,
-      contentSize: node.content.size
-    })) {
-      classes.push('is-empty-command-line')
-      attrs.class = classes.join(' ')
-      attrs['data-empty-hint'] = '按空格或 / 调出工具'
-    }
-    decorations.push(Decoration.node(from, from + node.nodeSize, attrs))
-    break
-  }
-  for (let depth = $from.depth; depth > 0; depth -= 1) {
-    const node = $from.node(depth)
-    const prefix = getLiveMarkdownPrefix({ type: node.type.name, attrs: node.attrs })
-    if (!prefix) continue
-    const from = $from.before(depth)
-    decorations.push(Decoration.node(from, from + node.nodeSize, {
-      class: 'is-live-markdown-active',
-      'data-markdown-prefix': prefix
-    }))
-    break
-  }
-
-  return decorations.length
-    ? DecorationSet.create(state.doc, decorations)
-    : DecorationSet.empty
-}
-
-const LiveMarkdownDecorations = Extension.create({
-  name: 'writingLiveMarkdownDecorations',
-  addProseMirrorPlugins() {
-    return [new Plugin({
-      key: liveMarkdownPluginKey,
-      state: {
-        init: (_, state) => createLiveMarkdownDecorations(state),
-        apply: (transaction, previous, _oldState, newState) => (
-          transaction.docChanged || transaction.selectionSet || transaction.getMeta(liveMarkdownPluginKey)
-            ? createLiveMarkdownDecorations(newState)
-            : previous
-        )
-      },
-      props: {
-        decorations: (state) => liveMarkdownPluginKey.getState(state),
-        handleDOMEvents: {
-          focus: (view) => {
-            view.dispatch(view.state.tr.setMeta(liveMarkdownPluginKey, 'focus'))
-            return false
-          },
-          blur: () => {
-            closeCommandMenu()
-            return false
-          }
         }
       }
     })]
@@ -1257,175 +1069,6 @@ const WritingCommandMenu = Extension.create({
   }
 })
 
-function annotationText(annotation) {
-  return String(
-    annotation?.range?.startSelector?.exact
-      || annotation?.selector?.exact
-      || (annotation?.range?.start?.nodeId === annotation?.range?.end?.nodeId ? annotation?.range?.exact : '')
-      || ''
-  )
-}
-
-function annotationStart(annotation) {
-  return Number(
-    annotation?.range?.start?.offset
-      ?? annotation?.selector?.start
-      ?? 0
-  )
-}
-
-function createAnnotationDecorations(doc) {
-  const decorations = []
-  const annotations = Array.isArray(props.annotations) ? props.annotations : []
-  const annotationIds = new Set(annotations.map((annotation) => annotation?.id).filter(Boolean))
-  const visible = annotations.filter((annotation) => (
-    annotation?.status !== 'orphaned'
-      && (!annotation?.parentId || !annotationIds.has(annotation.parentId))
-      && (annotation?.status !== 'resolved' || annotation.id === props.activeAnnotationId)
-      && annotationText(annotation)
-  ))
-  const blockPositions = new Map()
-  collectDirectWritingBlocks(doc).forEach(({ node, pos }) => {
-    if (node.attrs?.nodeId) blockPositions.set(node.attrs.nodeId, { node, pos })
-  })
-
-  visible.forEach((annotation) => {
-    const range = resolveAnnotationDocumentRange(annotation, blockPositions)
-    if (!range) return
-    const { from, to } = range
-    if (to <= from) return
-    const state = annotation.status === 'resolved' ? 'resolved' : 'open'
-    const active = annotation.id === props.activeAnnotationId
-    decorations.push(Decoration.inline(from, to, {
-      class: `writing-annotation-anchor is-${state}${active ? ' is-active' : ''}`,
-      'data-annotation-id': annotation.id,
-      title: annotation.body || '打开批注'
-    }, { annotationId: annotation.id }))
-  })
-  return DecorationSet.create(doc, decorations)
-}
-
-function resolveAnnotationDocumentRange(annotation, nodePositions) {
-  const startNodeId = annotation?.range?.start?.nodeId || annotation?.target?.nodeId
-  const endNodeId = annotation?.range?.end?.nodeId || startNodeId
-  const startNode = nodePositions.get(startNodeId)
-  const endNode = nodePositions.get(endNodeId)
-  if (!startNode || !endNode) return null
-
-  const startText = editorBlockPlainText(startNode.node)
-  const endText = editorBlockPlainText(endNode.node)
-  const startOffset = Math.max(0, Math.min(startText.length, annotationStart(annotation)))
-  const fallbackLength = annotationText(annotation).length
-  const endOffset = annotation?.range?.end?.offset ?? (startOffset + fallbackLength)
-  const safeEndOffset = Math.max(0, Math.min(endText.length, Number(endOffset) || 0))
-  const from = editorDocumentPositionAtBlockOffset(startNode, startOffset)
-  const to = editorDocumentPositionAtBlockOffset(endNode, safeEndOffset)
-  if (!Number.isFinite(from) || !Number.isFinite(to)) return null
-  return to >= from ? { from, to } : null
-}
-
-const AnnotationDecorations = Extension.create({
-  name: 'writingAnnotationDecorations',
-  addProseMirrorPlugins() {
-    return [new Plugin({
-      key: annotationPluginKey,
-      state: {
-        init: (_, state) => createAnnotationDecorations(state.doc),
-        apply: (transaction, oldDecorations, _oldState, newState) => (
-          transaction.docChanged || transaction.getMeta(annotationPluginKey)
-            ? createAnnotationDecorations(newState.doc)
-            : oldDecorations
-        )
-      },
-      props: {
-        decorations: (state) => annotationPluginKey.getState(state),
-        handleClick: (_view, _pos, event) => {
-          const marker = event.target?.closest?.('[data-annotation-id]')
-          if (!marker) return false
-          emit('annotation-click', marker.dataset.annotationId)
-          return true
-        }
-      }
-    })]
-  }
-})
-
-function createWorldbookMentionDecorations(doc) {
-  const nodePositions = new Map()
-  collectDirectWritingBlocks(doc).forEach(({ node, pos }) => {
-    if (node.attrs?.nodeId) nodePositions.set(node.attrs.nodeId, { node, pos })
-  })
-  const decorations = []
-  for (const mention of props.worldbookMentions || []) {
-    const location = nodePositions.get(mention?.nodeId)
-    if (!location) continue
-    const textLength = editorBlockPlainText(location.node).length
-    const start = Math.max(0, Math.min(textLength, Number(mention.start) || 0))
-    const end = Math.max(start, Math.min(textLength, Number(mention.end) || start))
-    if (end <= start) continue
-    const from = editorDocumentPositionAtBlockOffset(location, start)
-    const to = editorDocumentPositionAtBlockOffset(location, end)
-    if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) continue
-    decorations.push(Decoration.inline(from, to, {
-      class: `writing-worldbook-mention is-${mention.entryType || 'general'}`,
-      'data-worldbook-entry-id': mention.entryId,
-      'data-worldbook-entry-ids': JSON.stringify(mention.entryIds || [mention.entryId])
-    }, { worldbookEntryId: mention.entryId }))
-  }
-  return DecorationSet.create(doc, decorations)
-}
-
-const WorldbookMentionDecorations = Extension.create({
-  name: 'writingWorldbookMentionDecorations',
-  addProseMirrorPlugins() {
-    return [new Plugin({
-      key: worldbookMentionPluginKey,
-      state: {
-        init: (_, state) => createWorldbookMentionDecorations(state.doc),
-        apply: (transaction, oldDecorations, _oldState, newState) => (
-          transaction.docChanged || transaction.getMeta(worldbookMentionPluginKey)
-            ? createWorldbookMentionDecorations(newState.doc)
-            : oldDecorations
-        )
-      },
-      props: {
-        decorations: (state) => worldbookMentionPluginKey.getState(state)
-      }
-    })]
-  }
-})
-
-// 段落聚焦装饰（P0c）：光标所在段落打 is-focus-current-block 标记，
-// 其余段落由 CSS 淡化到 35%。用 PM 原生 decoration 而非命令式 class——
-// 命令式标记会被 ProseMirror 的 DOM 重渲染抹掉。
-const FocusParagraphDecorations = Extension.create({
-  name: 'writingFocusParagraphDecorations',
-  addProseMirrorPlugins() {
-    return [new Plugin({
-      key: focusParagraphPluginKey,
-      props: {
-        decorations(state) {
-          if (!props.focusParagraph || !state.selection.empty) return DecorationSet.empty
-          const { from } = state.selection
-          let target = null
-          state.doc.forEach((unit, unitOffset) => {
-            if (target) return
-            if (from < unitOffset || from > unitOffset + unit.nodeSize) return
-            unit.forEach((block, blockOffset) => {
-              const start = unitOffset + 1 + blockOffset
-              const end = start + block.nodeSize
-              if (!target && from >= start && from <= end) {
-                target = Decoration.node(start, end, { class: 'is-focus-current-block' })
-              }
-            })
-          })
-          return target ? DecorationSet.create(state.doc, [target]) : DecorationSet.empty
-        }
-      }
-    })]
-  }
-})
-
 function writingUnitIds(doc) {
   const ids = []
   doc.forEach((node) => {
@@ -1681,30 +1324,6 @@ function resolveEditorBlockSelection(currentEditor, probePosition, cursorPositio
   return null
 }
 
-function editorBlockPlainText(node) {
-  if (node?.type?.name === 'blockquote') {
-    const parts = []
-    node.forEach((child) => parts.push(child.textContent || ''))
-    return parts.join('\n\n')
-  }
-  return String(node?.textContent || '')
-}
-
-function collectDirectWritingBlocks(doc) {
-  const blocks = []
-  doc?.forEach?.((unit, unitPos) => {
-    if (unit.type.name !== 'writingUnit') return
-    unit.forEach((node, blockOffset) => {
-      blocks.push({
-        node,
-        pos: unitPos + 1 + blockOffset,
-        text: editorBlockPlainText(node)
-      })
-    })
-  })
-  return blocks
-}
-
 function buildEditorPlainTextSnapshot(currentEditor, startBlockSelection, endBlockSelection) {
   const { from, to } = currentEditor.state.selection
   const blocks = collectDirectWritingBlocks(currentEditor.state.doc)
@@ -1739,47 +1358,6 @@ function buildEditorPlainTextSnapshot(currentEditor, startBlockSelection, endBlo
     beforeText: fullText.slice(0, start),
     afterText: fullText.slice(Math.max(start, end))
   }
-}
-
-function editorBlockTextOffsetAtPosition(node, nodePos, documentPos) {
-  const text = editorBlockPlainText(node)
-  if (!node || node.type.name !== 'blockquote') {
-    return Math.max(0, Math.min(text.length, documentPos - nodePos - 1))
-  }
-  let plainOffset = 0
-  let childPos = nodePos + 1
-  for (let index = 0; index < node.childCount; index += 1) {
-    const child = node.child(index)
-    const childTextLength = child.textContent.length
-    const childTextStart = childPos + 1
-    const childTextEnd = childTextStart + child.content.size
-    if (documentPos <= childTextEnd) {
-      return Math.max(0, Math.min(text.length, plainOffset + documentPos - childTextStart))
-    }
-    plainOffset += childTextLength
-    childPos += child.nodeSize
-    if (index < node.childCount - 1) plainOffset += 2
-  }
-  return text.length
-}
-
-function editorDocumentPositionAtBlockOffset(location, requestedOffset = 0) {
-  const node = location?.node
-  const nodePos = Number(location?.pos)
-  if (!node || !Number.isFinite(nodePos)) return null
-  const text = editorBlockPlainText(node)
-  let remaining = Math.max(0, Math.min(text.length, Number(requestedOffset) || 0))
-  if (node.type.name !== 'blockquote') return nodePos + 1 + remaining
-  let childPos = nodePos + 1
-  for (let index = 0; index < node.childCount; index += 1) {
-    const child = node.child(index)
-    const childTextLength = child.textContent.length
-    if (remaining <= childTextLength) return childPos + 1 + remaining
-    remaining -= childTextLength
-    childPos += child.nodeSize
-    if (index < node.childCount - 1) remaining = Math.max(0, remaining - 2)
-  }
-  return Math.max(nodePos + 1, nodePos + node.nodeSize - 1)
 }
 
 function buildSelectionSnapshot(currentEditor) {
@@ -1920,14 +1498,39 @@ const editor = useEditor({
     WritingUnitIntegrity,
     BlankAreaClickSync,
     SelectAllHandler,
-    AnnotationDecorations,
-    WorldbookMentionDecorations,
+    createAnnotationDecorationExtension({
+      getAnnotations: () => props.annotations,
+      getActiveAnnotationId: () => props.activeAnnotationId,
+      onAnnotationClick: id => emit('annotation-click', id)
+    }),
+    createWorldbookMentionExtension({ getMentions: () => props.worldbookMentions }),
     BlockGapDecorations,
-    FocusParagraphDecorations,
+    createFocusParagraphExtension({ isEnabled: () => props.focusParagraph }),
     LiveMarkdownInput,
-    LiveMarkdownDecorations,
+    createLiveMarkdownExtension({
+      isBlockMenuEnabled: () => props.blockMenuEnabled,
+      getTaskUnitId: () => props.taskUnitId,
+      isDirectWritingUnitParagraph,
+      onContextMenu: (event, detail) => emit('context-menu', event, detail),
+      onBlur: closeCommandMenu
+    }),
     WritingCommandMenu,
-    InlineSuggestionDecorations,
+    createInlineSuggestionExtension({
+      getState: () => ({
+        suggestion: String(props.inlineSuggestion || ''),
+        visible: Boolean(props.inlineSuggestionVisible && props.inlineSuggestion),
+        generating: Boolean(props.inlineSuggestionGenerating),
+        requesting: Boolean(props.inlineSuggestionRequesting),
+        error: String(props.inlineSuggestionError || '')
+      }),
+      isBlocked: isInlineSuggestionLayerBlocked,
+      getAnchor: () => inlineSuggestionAnchor.value,
+      setAnchor: (value) => { inlineSuggestionAnchor.value = value },
+      onAccept: (mode) => emit('accept-inline-suggestion', mode),
+      onDismiss: () => emit('dismiss-inline-suggestion'),
+      onRetry: () => emit('retry-inline-suggestion'),
+      onCycle: (delta) => emit('cycle-inline-suggestion', delta)
+    }),
     createAssistantEditDecorations({ getReview: () => props.assistantReview, getDocument: () => currentDocument.value, act: payload => emit('assistant-edit-action', payload) }),
     UniqueID.configure({
       types: ['paragraph', 'heading', 'horizontalRule', 'blockquote', 'mediaReference'],
@@ -3095,11 +2698,7 @@ function getRootElement() {
 
 function getAnnotationAnchorMetrics(annotation) {
   if (!editor.value || !annotation) return null
-  const blockPositions = new Map()
-  collectDirectWritingBlocks(editor.value.state.doc).forEach(({ node, pos }) => {
-    if (node.attrs?.nodeId) blockPositions.set(node.attrs.nodeId, { node, pos })
-  })
-  const range = resolveAnnotationDocumentRange(annotation, blockPositions)
+  const range = resolveAnnotationDocumentRange(annotation, editor.value.state.doc)
   if (!range) return null
   try {
     const startDom = editor.value.view.domAtPos(range.from, 1)

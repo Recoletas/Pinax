@@ -61,6 +61,8 @@ F 版《铅青时分》的 68 章绑定到桌面「铅青时分／修订稿」�
 
 ## Recently done
 
+- **2026-12-14 正文编辑器扩展拆分（`feat/framework-optimization`，组合验证）**　行内联想、实时 Markdown、批注、设定提及和段落聚焦已抽为独立扩展。批注定位与提及高亮共享文档位置索引，同块内移动光标复用聚焦装饰。第二轮隔离副本 `npm run verify:full` 退出码 0（30 文件、290 例），Chromium J3、J8–J10 通过。[验证范围](./LOG.md)
+
 - **2026-12-01 本地版本收口与双仓同步（main）**。已清理本机冗余目录（`pinax-f-desktop/dist-*-candidate`×11、早期 Next 目录×3、`pinax-f-original-source`），保留运行中的 `pinax-f-desktop/dist`、三座仓库与作者原稿；独立内核仓 `pinax-core` 已同步至 `v0.45.0`（`ab404ff`，`vitest` 9 文件 / 85 用例与 `npm run smoke` exit 0）并推送 `main` 与 `v0.45.0` 标签；`pinax` 主仓已整合桌面版全局助手（`GlobalAssistant.vue` 等 5 模块及路由/顶栏入口）与既有桌面运行器/改稿改动，保留通用 Electron 打包入口与响应式兼容，已通过 `npm run verify:full`（exit 0，`Authoring.vue 10889/125`）与 `npm run smoke:desktop-foundation`（exit 0）。未重启本地运行中的 3001/5173/5180/8451 服务，未改动 `server-version`。
 
 - **2026-12-01 pinax0.0.2 发布文档**。软件规格与设计说明书、用户手册和 UML 源文件位于 `docs/releases/pinax0.0.2/`。封面和目录分成独立页，用例按作者目标编排。助手规约和操作步骤依据桌面实现，注明 API、Codex、Antigravity 各自的查阅与修改范围。数据库设计包含两张 SQLite 物理 ER 图和两张账本逻辑 ER 图。已在内存库执行项目 SQL、目录 SQL 和只读核对查询，并校验账本索引。

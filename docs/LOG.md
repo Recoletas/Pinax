@@ -1,5 +1,9 @@
 # 开发日志
 
+- 2026-12-14（`feat/framework-optimization`，第二轮）将批注、世界书提及和段落聚焦移入 `readonlyHighlightExtensions.js`，正文块与偏移换算共用 `writingEditorBlocks.js`。批注定位与渲染按 ProseMirror 文档共享索引。临时对照脚本核验 33 个光标位置和 1,792 组范围，新旧结果一致。20 万字符样稿中，这三套插件初始化后各执行 100 次无关事务、批注定位和同块光标移动，没有额外遍历顶层文档。该计数仅覆盖这三套插件。批注浏览器用例改用现有作品目录建章和切章。Node 22.22.3 隔离副本 `npm run verify:full`（30 文件、290 例）、`JOURNEYS=local ONLY=j3 npm run smoke:authoring-journeys` 和 `JOURNEYS=deterministic npm run smoke:authoring-journeys` 均退出 0。缺少 storyflow-kit，跨仓桥和工具清单未对照。未调用真实模型或系统输入法。
+
+- 2026-12-14（`feat/framework-optimization`）将 `WritingNotebookEditor.vue` 的行内联想、快捷键和实时 Markdown 装饰拆到 `inlineSuggestionExtension.js` 与 `liveMarkdownExtension.js`。组件保留联想锚点和菜单状态，任务高亮只遍历顶层写作单元。用实际事件验证重试、取消、按句采纳和切换方向。浏览器用例通过菜单开启自动联想，读取正文时排除文本块按钮，并核对有明确指令时直接生成一次正文。Node 22.22.3 隔离副本 `npm run verify:full` 退出码 0（30 文件、290 例，缺少 storyflow-kit 的桥和工具清单对照跳过）。原版与重构版 `JOURNEYS=deterministic npm run smoke:authoring-journeys` 均以 0 退出，覆盖空行菜单、合成输入法事件和草稿编辑、采纳及刷新恢复。使用模拟模型，未验证系统输入法或真实模型。
+
 - 交付 pinax0.0.2 软件规格与设计说明书及用户手册，提供 Word、PDF 和可编辑 UML。
 
 - 反重力聊天保存 ACP 会话 ID。切换对话、运行器退出或重启桌面时，优先恢复已保存的运行器会话。需要新建会话时使用有限的历史，手动压缩后使用新的摘要。

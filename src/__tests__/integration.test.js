@@ -579,7 +579,27 @@ describe('PromptBuilder', () => {
     notebook.find('.ProseMirror').element.dispatchEvent(altGraphSlashEvent)
     expect(altGraphSlashEvent.defaultPrevented).toBe(false)
     expect(notebook.emitted('command-menu-change')).toBeUndefined()
-    await notebook.setProps({ inlineSuggestionVisible: false, inlineSuggestion: '' })
+    const surface = notebook.get('.ProseMirror')
+    await surface.trigger('keydown', { key: 'ArrowRight', ctrlKey: true })
+    expect(notebook.emitted('accept-inline-suggestion').at(-1)).toEqual(['unit'])
+    await surface.trigger('keydown', { key: ']', altKey: true })
+    expect(notebook.emitted('cycle-inline-suggestion')).toEqual([[1]])
+    await notebook.setProps({
+      inlineSuggestionVisible: false,
+      inlineSuggestion: '',
+      inlineSuggestionGenerating: true,
+      inlineSuggestionRequesting: true
+    })
+    expect(notebook.get('.writing-inline-suggestion.is-generating').text()).toContain('正在联想')
+    await surface.trigger('keydown', { key: 'Escape' })
+    expect(notebook.emitted('dismiss-inline-suggestion')).toHaveLength(1)
+    await notebook.setProps({ inlineSuggestionGenerating: false, inlineSuggestionRequesting: false, inlineSuggestionError: '暂时不可用' })
+    expect(notebook.get('.writing-inline-suggestion.is-error').text()).toContain('暂时不可用')
+    await surface.trigger('keydown', { key: 'Enter' })
+    expect(notebook.emitted('retry-inline-suggestion')).toHaveLength(1)
+    expect(notebook.emitted('update:document')).toBeUndefined()
+    await notebook.setProps({ inlineSuggestionError: '' })
+    expect(notebook.find('.writing-inline-suggestion').exists()).toBe(false)
     notebook.vm.editor.commands.setTextSelection(2)
     await flushPromises()
     notebookPublicationOrder.length = 0
@@ -634,7 +654,7 @@ describe('PromptBuilder', () => {
     const multilineSource = createWritingDocument('开头。')
     const multilineNotebook = mount(WritingNotebookEditor, {
       attachTo: document.body,
-      props: { document: multilineSource }
+      props: { document: multilineSource, blockMenuEnabled: true }
     })
     await flushPromises()
     // jsdom 没有完整的 Range geometry；这里只为设定插入位置，不测试
@@ -684,6 +704,12 @@ describe('PromptBuilder', () => {
     })
     expect(batch).toMatchObject({ ok: true, unitIds: [expect.any(String), expect.any(String)] })
     expect(new Set(batch.unitIds).size).toBe(2)
+    await multilineNotebook.setProps({ taskUnitId: batch.unitIds[0] })
+    expect(multilineNotebook.get('.is-task-writing-unit').attributes('data-unit-id')).toBe(batch.unitIds[0])
+    await multilineNotebook.get('.is-current-writing-unit .writing-unit-menu').trigger('click')
+    expect(multilineNotebook.emitted('context-menu').at(-1)[1]).toMatchObject({ keyboardTriggered: true, anchorRect: expect.anything() })
+    await multilineNotebook.setProps({ taskUnitId: '' })
+    expect(multilineNotebook.find('.is-task-writing-unit').exists()).toBe(false)
     expect(multilineNotebook.vm.editor.getJSON().content.slice(-2).map((unit) => unit.attrs.sceneId))
       .toEqual(['scene-beat-1', 'scene-beat-1'])
     expect(multilineNotebook.vm.undo()).toBe(true)
@@ -902,6 +928,7 @@ describe('PromptBuilder', () => {
       selectionLocalStart: 3,
       selectionLocalEnd: 5
     })
+    expect(quoteNotebook.get('blockquote.is-live-markdown-active').attributes('data-markdown-prefix')).toBe('> ')
     expect(quoteNotebook.vm.getCommandAvailability()).toMatchObject({ cut: false, copy: true })
     expect(quoteNotebook.vm.replaceNodeText(quoteNodeId, '新甲。\n新乙。', { origin: 'writing-agent' })).toBe(true)
     await flushPromises()
@@ -921,6 +948,20 @@ describe('PromptBuilder', () => {
       selectionLocalStart: 0,
       selectionLocalEnd: 8
     })
+    await quoteNotebook.setProps({
+      focusParagraph: true,
+      annotations: [{
+        id: 'quote', range: {
+          start: { nodeId: quoteNodeId, offset: 1 },
+          end: { nodeId: quoteNodeId, offset: 7 },
+          exact: '一。\n\n段二'
+        }
+      }],
+      worldbookMentions: [{ nodeId: quoteNodeId, start: 5, end: 7, entryId: 'second' }]
+    })
+    quoteNotebook.vm.editor.commands.setTextSelection(quoteNotebook.vm.editor.state.selection.to)
+    expect(quoteNotebook.get('blockquote.is-focus-current-block .writing-worldbook-mention').text()).toBe('段二')
+    expect(quoteNotebook.findAll('[data-annotation-id="quote"]').map(marker => marker.text()).join('')).toBe('一。段二')
     quoteNotebook.unmount()
 
     const identitySource = createWritingDocument('节点身份不能丢。')
@@ -1161,6 +1202,8 @@ describe('PromptBuilder', () => {
     })
     await flushPromises()
     const shortcutSurface = shortcutNotebook.find('.ProseMirror').element
+    const currentUnit = shortcutNotebook.get('.is-current-writing-unit')
+    expect(currentUnit.get('.is-current-writing-line.is-empty-command-line').attributes('data-empty-hint')).toBe('按空格或 / 调出工具')
     shortcutSurface.dispatchEvent(new KeyboardEvent('keydown', {
       bubbles: true,
       cancelable: true,
@@ -1303,6 +1346,36 @@ describe('PromptBuilder', () => {
     })
     expect(annotation).not.toHaveProperty('blockId')
     expect(annotation).not.toHaveProperty('blockRevision')
+    {
+      const resolved = { ...annotation, id: 'resolved', status: 'resolved' }
+      const notebook = mount(WritingNotebookEditor, {
+        attachTo: document.body,
+        props: {
+          document: annotationDocument,
+          annotations: [resolved, { ...annotation, id: 'reply', parentId: resolved.id }, { ...annotation, status: 'orphaned' }]
+        }
+      })
+      await flushPromises()
+      expect(notebook.find('.writing-annotation-anchor').exists()).toBe(false)
+      await notebook.setProps({ activeAnnotationId: resolved.id, focusParagraph: true })
+      const anchor = notebook.get('.writing-annotation-anchor.is-resolved.is-active')
+      expect(anchor.text()).toBe('唯一锚点')
+      const view = notebook.vm.editor.view
+      view.someProp('handleClick', handler => handler(view, view.posAtDOM(anchor.element, 0), { target: anchor.element }))
+      expect(notebook.emitted('annotation-click')).toEqual([[resolved.id]])
+      expect(notebook.get('.is-focus-current-block').text()).toBe('甲。')
+      const second = notebook.vm.findNodeRange(annotationNode.attrs.nodeId)
+      notebook.vm.editor.commands.setTextSelection(second.from)
+      expect(notebook.get('.is-focus-current-block').text()).toBe('唯一锚点。')
+      notebook.vm.editor.commands.setTextSelection({ from: second.from, to: second.to })
+      expect(notebook.find('.is-focus-current-block').exists()).toBe(false)
+      notebook.vm.editor.commands.setTextSelection(second.to)
+      await notebook.setProps({ activeAnnotationId: null, focusParagraph: false })
+      expect(notebook.find('.is-focus-current-block, .writing-annotation-anchor').exists()).toBe(false)
+      expect(notebook.emitted('update:document')).toBeUndefined()
+      expect(notebook.vm.getCommandAvailability().undo).toBe(false)
+      notebook.unmount()
+    }
     const qualityReport = buildWritingQualityReport({
       document: annotationDocument,
       annotations: [{ ...annotation, kind: 'review-finding', severity: 'high', status: 'open' }]
