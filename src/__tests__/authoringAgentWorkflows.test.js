@@ -778,6 +778,27 @@ describe('authoring project adapter', () => {
     const restoredAgent = mountAgent(useAuthoringKnowledgeAssistant, { projectId: agentProject, agentEngine })
     expect(restoredAgent.messages.value.at(-1)).toMatchObject({ kind: 'agent', adopted: true, text: '续接候选' })
     const existingSession = agentAssistant.sessions.value[0].sessionId
+    const failingStore = {
+      load: () => ({ ok: true, conversation: {
+        activeSessionId: 'original', messages: [
+          { role: 'user', id: 'question', question: '原提问', answerVersionIndex: 0, answerVersions: [null, [{ role: 'assistant', id: 'other-answer' }]] },
+          { role: 'assistant', id: 'answer', text: '保留原回答' }
+        ],
+        agentSessions: [{ sessionId: 'other', messages: [] }]
+      } }),
+      saveConversation: vi.fn(() => ({ ok: true })),
+      saveDraft: () => ({ ok: true })
+    }
+    const guarded = mountAgent(useAuthoringKnowledgeAssistant, { projectId: ref('failed-switch'), conversationStore: failingStore })
+    for (const change of [() => guarded.selectSession('other'), () => guarded.continueFromMessage('answer'), () => guarded.selectAnswerVersion('answer', 1)]) {
+      failingStore.saveConversation.mockReturnValueOnce({ ok: true }).mockReturnValueOnce({ ok: false, error: '空间不足' })
+      expect(change()).toBe(false)
+      expect(guarded.sessions.value.find(item => item.active)?.sessionId).toBe('original')
+      expect(guarded.sessions.value).toHaveLength(2)
+      expect(guarded.answerVersionInfo('answer').index).toBe(0)
+      expect(guarded.messages.value.at(-1).text).toBe('保留原回答')
+      expect(guarded.persistenceError.value).toBe('空间不足')
+    }
     expect(agentAssistant.newConversation()).toBe(true)
     expect(agentAssistant.messages.value).toEqual([])
     expect(agentAssistant.agentState.value.taskId).toBe('')
@@ -1019,6 +1040,13 @@ describe('authoring project adapter', () => {
       await vi.waitFor(() => expect(retainedAssistant.agentState.value.stopPending).toBe(false))
       expect(retainedEngine.cancel).toHaveBeenCalledTimes(2)
       expect(retainedMessage.proposal.actionConfirmation.level).toBe('high-impact-write')
+      retainedEngine.authorize.mockImplementationOnce(async () => {
+        retainedMessage.proposal.changes[1].after = '授权期间变更的正文。'
+      })
+      expect(await retainedAssistant.decideAction(retainedMessage, true)).toBe(false)
+      expect(retainedAssistant.error.value).toContain('重新确认')
+      expect(retainedEngine.applyProposal).not.toHaveBeenCalled()
+      retainedMessage.proposal.changes[1].after = completeDraft
       expect(await retainedAssistant.decideAction(retainedMessage, true)).toBe(true)
       expect(retainedBook.chapters[0].content).toBe(`原正文。\n\n${completeDraft}`)
       expect(retainedWorld.entries[0].content).toBe('新设定。')

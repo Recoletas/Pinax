@@ -69,8 +69,17 @@ export function useAuthoringAnnotationSession({
     annotationDraft.value.trim() && canCreateTarget()
   ))
 
+  const supplements = computed(() => {
+    const groups = new Map()
+    for (const item of getAnnotations()) {
+      if (!item.parentId) continue
+      if (!groups.has(item.parentId)) groups.set(item.parentId, [])
+      groups.get(item.parentId).push(item)
+    }
+    return groups
+  })
   function getAnnotationSupplements(annotation) {
-    return getAnnotations().filter((item) => item.parentId === annotation?.id)
+    return supplements.value.get(annotation?.id) || []
   }
 
   function closeAnnotationComposer({ restoreFocus = true } = {}) {

@@ -4,7 +4,7 @@ import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { isNavigationFailure, NavigationFailureType, RouterView, useRoute, useRouter } from 'vue-router'
 import WorkspaceProjectNavigation from '../components/workbench/WorkspaceProjectNavigation.vue'
 import FolioSurface from '../components/folio/FolioSurface.vue'
-import SettingsPopup from '../components/workbench/SettingsPopup.vue'
+import { useOnDemandPanel } from '../composables/useOnDemandPanel.js'
 import WorkbenchIcon from '../components/workbench/WorkbenchIcon.vue'
 import WorkspaceTabs from '../components/workbench/WorkspaceTabs.vue'
 import WorkbenchTooltip from '../components/workbench/WorkbenchTooltip.vue'
@@ -85,6 +85,12 @@ const currentProjectSurface = computed(() => {
 // Workspace tabs replace the page directly; exit animations delay editor ownership.
 
 const settingsPopup = useSettingsPopup()
+const SettingsPopup = useOnDemandPanel(
+  settingsPopup.isOpen,
+  () => import('../components/workbench/SettingsPopup.vue'),
+  settingsPopup.close,
+  () => { projectNavigationError.value = tr('设置加载失败，请重新打开设置') }
+)
 const workspaceRecent = useWorkspaceRecentStore()
 workspaceRecent.hydrate()
 const { isDark, toggleTheme } = useTheme()
@@ -98,6 +104,7 @@ function openDocs() {
 }
 
 watch(() => route.fullPath, () => {
+  settingsPopup.close()
   drawerOpen.value = false
 })
 
@@ -196,7 +203,7 @@ onBeforeUnmount(() => {
     </Teleport>
     <p v-if="workspaceRecent.persistenceNotice && route.name !== 'welcome'" class="shell-navigation-notice" role="status">{{ tr(workspaceRecent.persistenceNotice) }}</p>
       <Transition name="modal-fade">
-        <SettingsPopup v-if="settingsPopup.isOpen.value" />
+        <SettingsPopup v-if="settingsPopup.isOpen.value && SettingsPopup" />
       </Transition>
 
       <Transition name="modal-fade">

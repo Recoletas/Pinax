@@ -14,7 +14,7 @@ try {
   const origin = 'http://127.0.0.1:' + vite.httpServer.address().port
   async function openProfile() {
     browser = await chromium.launchPersistentContext(profile)
-    await browser.route('**/api/**', route => route.fulfill({ status: 503, body: 'offline' }))
+    await browser.route(url => url.pathname.startsWith('/api/'), route => route.fulfill({ status: 503, body: 'offline' }))
     await browser.addInitScript(() => {
       window.shelfWrites = []
       const request = navigator.locks.request.bind(navigator.locks)

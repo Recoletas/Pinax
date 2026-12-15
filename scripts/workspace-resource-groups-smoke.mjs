@@ -21,7 +21,7 @@ try {
     const page = await context.newPage()
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
-    await page.route('**/api/**', route => route.fulfill({ json: { ok: true, localFiles: false, projects: [], tasks: [], data: [] } }))
+    await page.route(url => url.pathname.startsWith('/api/'), route => route.fulfill({ json: { ok: true, localFiles: false, projects: [], tasks: [], data: [] } }))
     await page.goto(`${base}/authoring?bookId=workspace-book&chapterId=workspace-chapter`, { waitUntil: 'networkidle' })
     await page.locator('.workspace-primary-group .ProseMirror').waitFor({ state: 'visible' })
     async function openContent(title, destination) {

@@ -1,29 +1,24 @@
 import { Extension } from '@tiptap/core'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
-import { collectDirectWritingBlocks, editorDocumentPositionAtBlockOffset } from './writingEditorBlocks.js'
+import { writingBlockIndex } from './writingSelectionIndex.js'
+import { editorDocumentPositionAtBlockOffset } from './writingEditorBlocks.js'
 
 export const annotationPluginKey = new PluginKey('writingAnnotationDecorations')
 export const worldbookMentionPluginKey = new PluginKey('writingWorldbookMentionDecorations')
 export const focusParagraphPluginKey = new PluginKey('writingFocusParagraphDecorations')
 
-// ProseMirror 文档不可变。批注、提及和批注滚动共用同一份位置表，换稿后按新文档取值。
-const positionsByDocument = new WeakMap()
-
-function blockPositions(doc) {
-  let positions = positionsByDocument.get(doc)
-  if (!positions) {
-    positions = new Map()
-    for (const block of collectDirectWritingBlocks(doc)) {
-      const id = block.node.attrs.nodeId
-      if (id) positions.set(id, block)
-    }
-    positionsByDocument.set(doc, positions)
-  }
-  return positions
+// 多步事务的每一步都处于不同坐标系。只对单步、段内的普通文本编辑复用装饰。
+function canMapAnnotations(tr, previous) {
+  if (tr.steps.length !== 1) return false
+  const step = tr.steps[0]
+  if (!step.slice || step.slice.openStart || step.slice.openEnd || step.structure) return false
+  const start = tr.before.resolve(step.from)
+  if (!start.parent.isTextblock || !start.sameParent(tr.before.resolve(step.to))) return false
+  return previous.find(step.from, step.to).length === 0
 }
 
-function createHighlightExtension({ name, key, build, selectionChanged, handleClick }) {
+function createHighlightExtension({ name, key, build, selectionChanged, handleClick, canMap }) {
   return Extension.create({
     name,
     addProseMirrorPlugins() {
@@ -31,11 +26,11 @@ function createHighlightExtension({ name, key, build, selectionChanged, handleCl
         key,
         state: {
           init: (_, state) => build(state),
-          apply: (tr, previous, oldState, state) => (
-            tr.docChanged || tr.getMeta(key) || (tr.selectionSet && selectionChanged?.(oldState.selection, state.selection))
-              ? build(state)
-              : previous
-          )
+          apply(tr, previous, oldState, state) {
+            if (tr.getMeta(key) || (tr.selectionSet && selectionChanged?.(oldState.selection, state.selection))) return build(state)
+            if (!tr.docChanged) return previous
+            return canMap?.(tr, previous) ? previous.map(tr.mapping, tr.doc) : build(state)
+          }
         },
         props: {
           decorations: state => key.getState(state),
@@ -64,7 +59,7 @@ function annotationStart(annotation) {
 }
 
 export function resolveAnnotationDocumentRange(annotation, doc) {
-  const nodePositions = blockPositions(doc)
+  const nodePositions = writingBlockIndex(doc).byNodeId
   const startNodeId = annotation?.range?.start?.nodeId || annotation?.target?.nodeId
   const endNodeId = annotation?.range?.end?.nodeId || startNodeId
   const startNode = nodePositions.get(startNodeId)
@@ -87,6 +82,7 @@ export function createAnnotationDecorationExtension({ getAnnotations, getActiveA
   return createHighlightExtension({
     name: 'writingAnnotationDecorations',
     key: annotationPluginKey,
+    canMap: canMapAnnotations,
     build({ doc }) {
       const annotations = getAnnotations()
       if (!Array.isArray(annotations) || !annotations.length) return DecorationSet.empty
@@ -125,7 +121,7 @@ export function createWorldbookMentionExtension({ getMentions }) {
     build({ doc }) {
       const mentions = getMentions()
       if (!mentions?.length) return DecorationSet.empty
-      const positions = blockPositions(doc)
+      const positions = writingBlockIndex(doc).byNodeId
       const decorations = []
       for (const mention of mentions) {
         const block = positions.get(mention?.nodeId)

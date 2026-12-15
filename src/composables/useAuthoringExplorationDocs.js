@@ -1,7 +1,7 @@
 import { writingChapterRowLabel } from '../services/writing/writingChapterLabels.js'
 import { tr, uiLocale } from '../i18n/index.js'
 import { ref, shallowRef, computed, watch, nextTick } from 'vue'
-import { markdownToHtml, htmlToMarkdown } from '../services/writing/writingHtmlConversion.js'
+import { htmlToMarkdown } from '../services/writing/writingHtmlConversion.js'
 import { loadWritingBooks } from '../services/writing/writingBooksRepository.js'
 import { getWritingDocumentMarkdown } from '../services/writing/writingDocumentSchema.js'
 import {
@@ -21,7 +21,7 @@ export function explorationKey(bookId, documentId) {
 
 export function useAuthoringExplorationDocs({
   books, chapters, selectedBookId, selectedChapterId, writingDocument, markdownContent,
-  editorContent, loadChapterDocument, readChapterSource, syncMarkdownToEditor,
+  loadChapterDocument, readChapterSource, syncMarkdownToEditor,
   resetAnnotationWorkspaceScope, notify, dismissAuxiliary, hasPendingAdoption, prepareSwitch,
   saveCurrentChapter, buildCurrentChapterObserverBoundary, dispatchChapterBoundary,
   readRecovery, beforeSave, afterSave, removeReference
@@ -170,7 +170,6 @@ export function useAuthoringExplorationDocs({
       const { raw, format } = readChapterSource(chapter)
       const fallbackMarkdown = format === 'md' ? raw : htmlToMarkdown(raw)
       markdownContent.value = loadChapterDocument(chapter, fallbackMarkdown)
-      editorContent.value = markdownToHtml(markdownContent.value)
       syncMarkdownToEditor()
     }
     wt3PreviousChapterId.value = null

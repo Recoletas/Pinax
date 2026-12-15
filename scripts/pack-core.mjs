@@ -17,7 +17,10 @@ const manifest = JSON.parse(readFileSync(join(coreDir, 'package.json'), 'utf8'))
 if (manifest.name !== '@pinax/core') throw new Error('来源不是 @pinax/core')
 const distDir = join(root, 'vendor/core')
 mkdirSync(distDir, { recursive: true })
-if (existsSync(join(distDir, `pinax-core-${manifest.version}.tgz`))) throw new Error('该版本产物已存在；不要覆盖同版本，请在独立 Core 仓库升级版本')
+const artifact = join(distDir, 'pinax-core-' + manifest.version)
+if (existsSync(artifact + '.tgz') || existsSync(artifact + '.provenance.json')) {
+  throw new Error('该版本产物或来源记录已存在；不要覆盖同版本，请在独立 Core 仓库升级版本')
+}
 const packed = JSON.parse(execFileSync('npm', ['pack', coreDir, '--ignore-scripts', '--pack-destination', distDir, '--json'], { cwd: root, encoding: 'utf8' }))[0]
 const provenance = {
   package: manifest.name, version: manifest.version,

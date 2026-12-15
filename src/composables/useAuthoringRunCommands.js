@@ -1,5 +1,4 @@
 import { tr } from '../i18n/index.js'
-import { countWritingText } from '../../shared/writingTextMetrics.js'
 import { ref, shallowRef, computed, onBeforeUnmount } from 'vue'
 import { extractWritingSuggestionWindow } from '../services/agents/authoring/writingSuggestion'
 import { readProjectWritingContext, readChapterWritingDirection } from '../services/agents/context/writingContextReaders.js'
@@ -41,11 +40,11 @@ export function useAuthoringRunCommands({
   previousBlockDraftText, ifBaselineRun, ifSettings, cancelCopilot
 }) {
   const {
-    gameStore, books, currentBook, selectedBookId, selectedChapterId, currentChapterTitle,
+    gameStore, books, selectedBookId, selectedChapterId, currentChapterTitle,
     boundWorldbook, chapterOutlineItems
   } = project
   const {
-    writingDocument, markdownContent, editorMode, editorContent, notebookEditorActive,
+    writingDocument, markdownContent, editorMode, wordCount, notebookEditorActive,
     notebookEditorRef, notebookSelection, selectedText, currentChapterDocumentText,
     currentDocumentRevision, readLiveWritingSelectionSnapshot, getWritingSelectionSnapshot,
     getWritingParagraphSnapshot, syncMarkdownToEditor
@@ -648,7 +647,7 @@ export function useAuthoringRunCommands({
       bookTitle: selectedBook?.title || '',
       chapterId: selectedChapterId.value,
       chapterTitle: currentChapterTitle.value || currentChapter?.title || '',
-      wordCount: countWritingText(editorContent.value, currentBook.value?.manuscriptLanguage),
+      wordCount: wordCount.value,
       selectedText: selection.text || selectedText.value || '',
       selectionStart: selection.start,
       selectionEnd: selection.end,

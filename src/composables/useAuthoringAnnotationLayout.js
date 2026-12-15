@@ -1,4 +1,4 @@
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { resolveAnnotationLaneLayout } from '../services/writing/writingAnnotations.js'
 
 /** Desktop margin-note geometry and observer lifecycle. */
@@ -14,7 +14,7 @@ export function useAuthoringAnnotationLayout({
   getAnchorMetrics
 }) {
   const annotationLaneRef = ref(null)
-  const annotationLaneLayout = ref({})
+  const annotationLaneLayout = shallowRef({})
   const annotationLaneHeight = ref(240)
   const annotationNoteRefs = new Map()
   let annotationLayoutFrame = 0
@@ -27,6 +27,7 @@ export function useAuthoringAnnotationLayout({
 
   function setAnnotationNoteRef(element, annotationId) {
     const previous = annotationNoteRefs.get(annotationId)
+    if (previous === element) return
     if (previous && previous !== element) annotationResizeObserver?.unobserve(previous)
     if (element) {
       annotationNoteRefs.set(annotationId, element)
@@ -47,7 +48,18 @@ export function useAuthoringAnnotationLayout({
     }
   }
 
+  function panelVisible() {
+    return inspectorOpen.value && inspectorTab.value === 'comments' && window.matchMedia?.('(min-width: 981px)').matches
+  }
+
   function scheduleAnnotationLayout() {
+    if (!panelVisible()) {
+      annotationResizeObserver?.disconnect()
+      annotationResizeObserver = null
+      if (annotationLayoutFrame) cancelAnimationFrame(annotationLayoutFrame)
+      annotationLayoutFrame = 0
+      return
+    }
     if (annotationLayoutFrame) cancelAnimationFrame(annotationLayoutFrame)
     annotationLayoutFrame = requestAnimationFrame(() => {
       annotationLayoutFrame = 0
@@ -67,16 +79,10 @@ export function useAuthoringAnnotationLayout({
   }
 
   function refreshAnnotationLayout() {
+    if (!panelVisible()) return
+    if (annotationLayoutFrame) cancelAnimationFrame(annotationLayoutFrame)
+    annotationLayoutFrame = 0
     setupAnnotationResizeObserver()
-    if (
-      !window.matchMedia?.('(min-width: 981px)').matches
-      || !inspectorOpen.value
-      || inspectorTab.value !== 'comments'
-    ) {
-      annotationLaneLayout.value = {}
-      annotationLaneHeight.value = 0
-      return
-    }
     const lane = annotationLaneRef.value
     const root = getEditorRoot()
     if (!lane || !root) return
@@ -87,22 +93,46 @@ export function useAuthoringAnnotationLayout({
     const layoutAnnotations = draftAnchor.value
       ? [...annotations.value, draftAnchor.value]
       : annotations.value
-    const items = layoutAnnotations.map((annotation) => {
-      const note = annotationNoteRefs.get(annotation.id)
-      const metrics = annotation.status === 'orphaned' ? null : getAnchorMetrics(annotation)
-      return {
+    // 先测视口附近和活动项。其余卡片沿用上次读数，分帧补齐，避免漏掉滚动目标。
+    const previous = annotationLaneLayout.value
+    const pending = []
+    let laneTop = laneRect.top
+    const items = layoutAnnotations.map((annotation, index) => {
+      const old = previous[annotation.id]
+      const top = laneRect.top + (old?.top ?? index * 78) * safeScale
+      const item = {
         id: annotation.id,
-        height: note?.offsetHeight || 64,
-        desiredCenter: metrics ? (metrics.viewportY - laneRect.top) / safeScale : undefined
+        height: old?.height || 64,
+        desiredCenter: old?.anchored ? old.top + old.height / 2 + old.anchorOffset : undefined
       }
+      const measure = () => {
+        const metrics = annotation.status === 'orphaned' ? null : getAnchorMetrics(annotation)
+        item.height = annotationNoteRefs.get(annotation.id)?.offsetHeight || 64
+        item.desiredCenter = metrics ? (metrics.viewportY - laneTop) / safeScale : undefined
+      }
+      if (annotation.id === activeAnnotationId.value || annotation === draftAnchor.value
+        || (top + item.height * safeScale >= -600 && top <= window.innerHeight + 600)) measure()
+      else pending.push(measure)
+      return item
     })
-    const layout = resolveAnnotationLaneLayout(items, { gap: 14 })
-    annotationLaneLayout.value = layout
-    const notesBottom = Object.values(layout).reduce(
-      (maximum, item) => Math.max(maximum, item.top + item.height),
-      0
-    )
-    annotationLaneHeight.value = Math.max(240, (rootRect.bottom - laneRect.top) / safeScale, notesBottom + 24)
+    function publish() {
+      const layout = resolveAnnotationLaneLayout(items, { gap: 14 })
+      annotationLaneLayout.value = layout
+      const bottom = Object.values(layout).reduce((max, item) => Math.max(max, item.top + item.height), 0)
+      annotationLaneHeight.value = Math.max(240, (rootRect.bottom - laneRect.top) / safeScale, bottom + 24)
+    }
+    publish()
+    let cursor = 0
+    function measureBatch() {
+      annotationLayoutFrame = 0
+      if (!panelVisible() || lane !== annotationLaneRef.value) return
+      laneTop = lane.getBoundingClientRect().top
+      const end = Math.min(cursor + 64, pending.length)
+      while (cursor < end) pending[cursor++]()
+      if (cursor < pending.length) annotationLayoutFrame = requestAnimationFrame(measureBatch)
+      else publish()
+    }
+    if (pending.length) annotationLayoutFrame = requestAnimationFrame(measureBatch)
   }
 
   function captureAnnotationLaneScroll() {
@@ -119,7 +149,7 @@ export function useAuthoringAnnotationLayout({
   watch(
     [annotations, draftAnchor, activeAnnotationId, inspectorOpen, inspectorTab, () => getDocumentRevision()],
     scheduleAnnotationLayout,
-    { deep: true, flush: 'post' }
+    { flush: 'post' }
   )
 
   onMounted(() => {

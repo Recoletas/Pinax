@@ -1,8 +1,7 @@
 import { latestEditState } from '../services/agents/authoring/assistantHistory.js'
 import { queueAuthorPreference, readPersonalizationRequest, saveBookPersonalization } from '../services/writing/assistantPersonalization.js'
-import { fatigueVocabulary } from '../../shared/fatigueReview.js'
 import { sha256HexOfText } from '../services/storage/backupHash.js'
-import { evaluateAssistantProposal } from '../../shared/assistantPermission.js'
+import { createAssistantPermissionPreference, evaluateAssistantProposal } from '../../shared/assistantPermission.js'
 import { assistantActionRisk } from '../../shared/assistantActionRisk.js'
 import { mentionedWritingMethods } from '../../shared/writingSkillMethodContract.js'
 import { getWritingSkillMethodText } from '../services/agents/authoring/writingSkillMethods/writingSkillMethods.js'
@@ -15,14 +14,10 @@ import { writingMethodText } from '@pinax/core/agent/assistantWritingMethods'
 import { questionWithSelections } from '../services/agents/authoring/assistantSelectionQuotes.js'
 import { askDesktopAssistant, desktopConversationDelta, desktopEditAnswerText, runDesktopAssistant, selectedRuntime, updateDesktopReply } from './useDesktopAssistantRuntime.js'
 import { assistantErrorText } from '../../shared/assistantErrors.js'
-import { assistantChangeGroup } from '../services/agents/authoring/assistantChangeDiff.js'
-import { pendingAssistantEdit, resolveAssistantEditReview, assistantConversationWorkingSet, assistantEditActionGroups } from '../services/agents/authoring/assistantEditReviewState.js'
 import { assistantInputCandidate } from '../services/agents/authoring/assistantSuggestions.js'
-import { createAssistantPermissionPreference } from '../../shared/assistantPermission.js'
 import { createAssistantInputQueue } from './useAssistantInputQueue.js'
 import { assistantContextMessages, assistantEditDecisions, assistantQuestionWithContext, createAssistantContextSummarizer, summarizeAssistantContext } from '../services/agents/authoring/assistantConversationContext.js'
-import { toResolvedTextApiSettings } from '../services/textProviderConfigStore.js'
-import { resolveSelectedTextProviderConfig } from '../services/textProviderConfigStore.js'
+import { toResolvedTextApiSettings, resolveSelectedTextProviderConfig } from '../services/textProviderConfigStore.js'
 import { formatAssistantAnswers } from '../../shared/assistantUserInput.js'
 import { runAuthoringAgentTurn } from '../services/agents/storyagent/authoringAgentTurn.js'
 import { normalizeAssistantSampling } from '../services/agents/authoring/assistantRegenerateOptions.js'
@@ -30,34 +25,22 @@ import { computed, onScopeDispose, reactive, ref, unref, watch } from 'vue'
 import { useComposableWorkspace } from './useComposableWorkspace.js'
 import { recordAgentRequestTrace } from '../services/agents/agentRequestTrace.js'
 import { requestAdvisorTask } from '../services/advisorTaskService.js'
-import {
-  createAuthoringKnowledgeAnswer,
-  reconcileAuthoringKnowledgeAnswer
-} from '../services/agents/authoring/authoringKnowledgeAnswerContract.js'
+import { createAuthoringKnowledgeAnswer, reconcileAuthoringKnowledgeAnswer } from '../services/agents/authoring/authoringKnowledgeAnswerContract.js'
 import { createAuthoringKnowledgeQuerySession } from '../services/agents/authoring/lazyAuthoringKnowledgeQuerySession.js'
 import { readAssistantEditReceipt } from '../services/storage/kernelAssistantStorage.js'
 import { createBrowserStorageRepository } from '../services/storage/browserStorageRepository.js'
-import { ASSISTANT_STOP_MESSAGES, createAuthoringAssistantConversationStore, retainAssistantSessions } from '../services/agents/authoring/authoringAssistantConversationStore.js'
+import { ASSISTANT_STOP_MESSAGES, createAuthoringAssistantConversationStore } from '../services/agents/authoring/authoringAssistantConversationStore.js'
+import { messageId, normalizedText, cloneQueryInput } from './authoringAssistantSnapshots.js'
+import { createAssistantSessions } from './authoringAssistantSessions.js'
+import { createAssistantProposals } from './authoringAssistantProposals.js'
 
 function valueOf(value) {
   return typeof value === 'function' ? value() : unref(value)
 }
 
-function normalizedText(value) {
-  return String(value ?? '').trim()
-}
-
-function messageId(prefix = 'knowledge') {
-  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-}
-
 function errorMessage(error) {
   if (error?.code === 'AGENT_REQUEST_ABORTED' || error?.code === 'knowledge-read-model-aborted') return ''
   return assistantErrorText(error?.message || '助手暂时没有完成查询，请稍后重试。')
-}
-
-function reviewableProposal(message) {
-  return Boolean(message?.proposal?.changes?.length && ['running', 'completed', 'cancelled', 'interrupted', 'failed', 'needs_input', 'blocked'].includes(message.status))
 }
 
 // 受限 I0 开关（round-3 K34，O0 冻结）：存储键缺省关闭；无设置页，测试经
@@ -130,18 +113,6 @@ function knowledgeSeamStopMessage(reason) {
   return KNOWLEDGE_SEAM_STOP_MESSAGES[reason]
     ?? '聚焦的资料当前无法查询，本次查询已停止；请重新选择来源后再试。'
 }
-
-function cloneQueryInput(value) {
-  function freeze(input) {
-    if (input && typeof input === 'object') {
-      Object.values(input).forEach(freeze)
-      Object.freeze(input)
-    }
-    return input
-  }
-  return value == null ? null : freeze(JSON.parse(JSON.stringify(value)))
-}
-
 
 export function useAuthoringKnowledgeAssistant(options = {}) {
   const workspace = useComposableWorkspace()
@@ -243,265 +214,14 @@ export function createAuthoringKnowledgeAssistant({
     entry.state.persistenceError = entry.runtime.conversationError || entry.runtime.draftError || entry.runtime.traceError || ''
   }
 
-  function syncSession(entry) {
-    const state = entry.state
-    if (!state.activeSessionId) return
-    const previous = state.agentSessions.find(session => session.sessionId === state.activeSessionId)
-    const record = { sessionId: state.activeSessionId, projectId: entry.projectId, title: (previous?.title !== '新对话' ? previous?.title : '') || state.messages.find(message => message.question)?.question?.slice(0, 40) || '新对话',
-      archived: Boolean(previous?.archived), lastRequest: state.lastRequest, error: state.error, revisionModeId: state.revisionModeId, agentPermission: state.agentPermission, updatedAt: Date.now(), messages: state.messages, pendingMessages: state.pendingMessages, draft: state.draft, selectedIntent: state.selectedIntent, agentTaskId: state.agentTaskId, contextCheckpoint: state.contextCheckpoint, contextCompactedAt: state.contextCompactedAt, agentRefs: state.agentRefs, agentSkills: state.agentSkills }
-    state.agentSessions = retainAssistantSessions([record, ...state.agentSessions.filter(session => session.sessionId !== state.activeSessionId)])
-  }
-  function selectSession(sessionId) {
-    const entry = activeEntry.value
-    if (entry.state.busy || entry.state.agentStopPending || entry.state.agentAdoptionBusy || entry.state.activeSessionId === sessionId) return false
-    persistConversation(entry)
-    const saved = sessionId ? entry.state.agentSessions.find(session => session.sessionId === sessionId) : {}
-    if (!saved) return false
-    entry.runtime.token += 1
-    entry.runtime.staleToken += 1
-    agentEngine?.revokePermission?.()
-    entry.state.agentPermission = createAssistantPermissionPreference(saved.agentPermission)
-    reviewedMessageId.value = ''
-    entry.state.activeSessionId = sessionId
-    entry.state.revisionModeId = saved.revisionModeId || 'polish'
-    entry.state.messages = JSON.parse(JSON.stringify(saved.messages || []))
-    entry.state.draft = saved.draft || ''
-    entry.state.selectedIntent = saved.selectedIntent || 'free'
-    entry.state.agentTaskId = saved.agentTaskId || ''
-    entry.state.contextCheckpoint = saved.contextCheckpoint || null
-    entry.state.contextCompactedAt = Number(saved.contextCompactedAt) || 0
-    entry.state.pendingMessages = saved.pendingMessages || []; entry.state.queuePaused = true
-    entry.state.agentSkills = saved.agentSkills || []
-    entry.state.agentRefs = saved.agentRefs || []
-    entry.state.lastRequest = saved.lastRequest || null
-    entry.state.error = saved.error || ''
-    entry.state.status = entry.state.messages.at(-1)?.status || 'idle'
-    entry.state.hasUnread = false
-    persistConversation(entry); persistDraft(entry); scheduleStalenessRefresh()
-    return true
-  }
-  function newConversation() {
-    const entry = activeEntry.value
-    if (entry.state.busy || entry.state.agentStopPending || entry.state.agentAdoptionBusy) return false
-    if (!entry.state.activeSessionId) { entry.state.draft = ''; entry.state.agentRefs = []; entry.state.revisionModeId = 'polish'; return true }
-    return selectSession('')
-  }
-  function branchConversation(id, { before = false } = {}) {
-    const entry = activeEntry.value
-    const state = entry.state
-    if (state.busy || state.agentStopPending || state.agentAdoptionBusy || disposed || !entry.runtime.canSaveConversation) return false
-    const index = state.messages.findIndex(message => message.id === id)
-    if (index < 0 || persistConversation(entry)?.ok !== true) return false
-    const previous = JSON.parse(JSON.stringify(state))
-    const history = state.messages.slice(0, index + (before ? 0 : 1)).map(message => {
-      const copy = JSON.parse(JSON.stringify(message))
-      copy.id = messageId(copy.role === 'user' ? 'question' : 'answer')
-      // A branch is conversation history, not another editable copy of old proposals.
-      for (const key of ['proposal', 'adoptionReceipt', 'toolResults', 'taskId', 'beatPlan', 'answerVersions', 'answerVersionIndex', 'answerVersionQuestions']) delete copy[key]
-      return copy
-    })
-    const sessionId = messageId('session')
-    const source = state.agentSessions.find(session => session.sessionId === state.activeSessionId)
-    state.agentSessions.unshift({ sessionId, projectId: entry.projectId, title: `${source?.title || '对话'} · 分支`.slice(0, 80), messages: history, updatedAt: Date.now(), agentTaskId: '', agentRefs: [], agentSkills: state.agentSkills })
-    if (!selectSession(sessionId) || persistConversation(entry)?.ok !== true) {
-      Object.assign(state, previous)
-      persistConversation(entry)
-      return false
-    }
-    return true
-  }
-  async function editQuestion(id, text) {
-    const question = activeEntry.value.state.messages.find(item => item.id === id && item.role === 'user')
-    const edited = normalizedText(text)
-    if (!question || !edited) return false
-    return regenerateQuestion(question, null, edited)
-  }
-  function answerVersionInfo(id) {
-    const history = activeEntry.value.state.messages
-    const index = history.findIndex(message => message.id === id && message.role === 'assistant')
-    const question = index < 0 ? null : history.slice(0, index).findLast(message => message.role === 'user')
-    return { question, index: question?.answerVersionIndex || 0, count: question?.answerVersions?.length || 1 }
-  }
-  function setVersionQuestion(message, text) {
-    if (message.request) message.request = { ...message.request, question: text }
-    message.question = questionWithSelections(text, message.request?.reviewPassage ? [message.request.reviewPassage] : message.request?.refs)
-  }
-  function selectAnswerVersion(id, index) {
-    const entry = activeEntry.value, state = entry.state
-    const info = answerVersionInfo(id), question = info.question
-    if (!question || state.busy || state.agentAdoptionBusy || disposed || !Number.isInteger(index)
-      || index < 0 || index >= info.count || index === info.index || persistConversation(entry)?.ok !== true) return false
-    const questionIndex = state.messages.indexOf(question)
-    const previous = JSON.parse(JSON.stringify(state.messages))
-    question.answerVersions[info.index] = JSON.parse(JSON.stringify(state.messages.slice(questionIndex + 1)))
-    const selected = question.answerVersions[index]
-    if (!Array.isArray(selected)) return false
-    question.answerVersionIndex = index
-    setVersionQuestion(question, question.answerVersionQuestions?.[index] ?? question.request?.question ?? question.question)
-    state.contextCheckpoint = null
-    state.contextCompactedAt = 0
-    state.messages = [...state.messages.slice(0, questionIndex + 1), ...JSON.parse(JSON.stringify(selected))]
-    state.error = ''; state.lastRequest = null
-    state.status = state.messages.at(-1)?.status || 'idle'
-    reviewedMessageId.value = ''
-    state.agentTaskId = ''
-    agentEngine?.revokePermission?.()
-    if (persistConversation(entry)?.ok !== true) { state.messages = previous; return false }
-    scheduleStalenessRefresh()
-    return true
-  }
-  async function regenerateAnswer(id, params = null) {
-    return regenerateQuestion(answerVersionInfo(id).question, params)
-  }
-  async function regenerateQuestion(question, params = null, editedText = null) {
-    const entry = activeEntry.value, state = entry.state
-    const sampling = params ? normalizeAssistantSampling(params) : null
-    if (!question || params && (!sampling || !agentEngine) || state.busy || state.agentAdoptionBusy
-      || disposed || !editorAttached() || !entry.runtime.canSaveConversation) return false
-    if (entry.runtime.cancellation || state.agentStopPending) {
-      if (!await confirmTaskStopped(entry) || entry !== activeEntry.value || state.busy || disposed || !state.messages.includes(question)) return false
-    }
-    if (entry.runtime.agentTurn) {
-      await entry.runtime.agentTurn.settled
-      if (entry !== activeEntry.value || state.busy || disposed || !state.messages.includes(question)) return false
-    }
-    if (question.request?.chapterId && question.request.chapterId !== String(agentEngine?.destination?.()?.chapterId || '')) {
-      state.error = '这条请求属于另一章，请切回原章重试。'
-      return false
-    }
-    if (persistConversation(entry)?.ok !== true) return false
-    const previous = JSON.parse(JSON.stringify(state.messages))
-    const questionIndex = state.messages.indexOf(question)
-    const versions = question.answerVersions || []
-    const currentIndex = question.answerVersionIndex || 0
-    versions[currentIndex] = JSON.parse(JSON.stringify(state.messages.slice(questionIndex + 1)))
-    // Versions belong to this question, never to a new conversation/session.
-    const currentText = question.request?.question ?? question.question
-    const questions = versions.map((_, index) => question.answerVersionQuestions?.[index] ?? currentText)
-    question.answerVersions = [...versions.slice(-7), null]
-    question.answerVersionQuestions = [...questions.slice(-7), editedText ?? currentText]
-    setVersionQuestion(question, editedText ?? currentText)
-    question.answerVersionIndex = question.answerVersions.length - 1
-    state.contextCheckpoint = null
-    state.contextCompactedAt = 0
-    state.messages = state.messages.slice(0, questionIndex + 1)
-    agentEngine?.revokePermission?.()
-    state.agentTaskId = ''
-    reviewedMessageId.value = ''
-    if (persistConversation(entry)?.ok !== true) { state.messages = previous; return false }
-    const original = question.request
-    const questionText = editedText ?? original?.question ?? question.question
-    const pending = ask({ ...original, question: questionText, intent: sampling?.intent || question.intent || 'free', ...(sampling ? { sampling } : {}) }, { appendUser: false, historyBranch: true })
-    const succeeded = await pending
-    if (state.messages.length === questionIndex + 1) { state.messages = previous; persistConversation(entry) }
-    return succeeded
-  }
-  function continueFromMessage(id) {
-    const message = activeEntry.value.state.messages.find(item => item.id === id && item.role === 'assistant')
-    if (!message || activeEntry.value.state.busy || activeEntry.value.state.agentAdoptionBusy) return false
-    return branchConversation(id)
-  }
-  function renameConversation(sessionId, title) {
-    const entry = activeEntry.value
-    const saved = entry.state.agentSessions.find(session => session.sessionId === sessionId)
-    if (!saved || !normalizedText(title) || entry.state.busy || entry.state.agentAdoptionBusy || !entry.runtime.canSaveConversation) return false
-    const previous = saved.title
-    saved.title = normalizedText(title).slice(0, 80)
-    if (persistConversation(entry, { historyOnly: true })?.ok !== true) { entry.state.agentSessions.find(session => session.sessionId === sessionId).title = previous; return false }
-    return true
-  }
-  function archiveConversation(sessionId, archived = true) {
-    const entry = activeEntry.value, state = entry.state
-    if (state.busy || state.agentStopPending || state.agentAdoptionBusy || !entry.runtime.canSaveConversation) return false
-    if (persistConversation(entry)?.ok !== true) return false
-    const saved = state.agentSessions.find(session => session.sessionId === sessionId)
-    if (!saved) return false
-    const previous = Boolean(saved.archived)
-    saved.archived = Boolean(archived)
-    if (persistConversation(entry)?.ok !== true) { state.agentSessions.find(session => session.sessionId === sessionId).archived = previous; return false }
-    if (archived && state.activeSessionId === sessionId) {
-      const next = state.agentSessions.find(session => !session.archived && session.sessionId !== sessionId)
-      return next ? selectSession(next.sessionId) : newConversation()
-    }
-    return true
-  }
-  function rateMessage(id, reaction) {
-    const entry = activeEntry.value
-    const message = entry.state.messages.find(item => item.id === id && item.role === 'assistant')
-    if (!message || !['up', 'down'].includes(reaction) || entry.state.busy || entry.state.agentAdoptionBusy || !entry.runtime.canSaveConversation) return false
-    const previous = message.reaction || ''
-    message.reaction = previous === reaction ? '' : reaction
-    if (persistConversation(entry)?.ok !== true) { message.reaction = previous; return false }
-    return true
-  }
-  function conversationDetails(id) {
-    const entry = activeEntry.value
-    if (persistConversation(entry)?.ok !== true) return null
-    const session = entry.state.agentSessions.find(item => item.sessionId === id)
-    return session ? JSON.parse(JSON.stringify({ ...session, storageKey: `authoring_assistant_conversation:${encodeURIComponent(entry.projectId)}` })) : null
-  }
-  function deleteConversation(sessionId) {
-    const entry = activeEntry.value
-    const state = entry.state
-    if (state.busy || state.agentStopPending || state.agentAdoptionBusy || !entry.runtime.canSaveConversation) return false
-    if (persistConversation(entry)?.ok === false) return false
-    if (!state.agentSessions.some(session => session.sessionId === sessionId)) return false
-    const previous = JSON.parse(JSON.stringify(state))
-    state.agentSessions = state.agentSessions.filter(session => session.sessionId !== sessionId)
-    if (state.activeSessionId === sessionId) {
-      agentEngine?.revokePermission?.(); state.agentPermission = createAssistantPermissionPreference()
-      reviewedMessageId.value = ''
-      const next = state.agentSessions[0]
-      state.activeSessionId = next?.sessionId || ''
-      state.messages = JSON.parse(JSON.stringify(next?.messages || []))
-      state.draft = next?.draft || ''; state.selectedIntent = next?.selectedIntent || 'free'
-      state.pendingMessages = next?.pendingMessages || []; state.queuePaused = true
-      state.contextCheckpoint = next?.contextCheckpoint || null
-      state.contextCompactedAt = Number(next?.contextCompactedAt) || 0
-      state.agentTaskId = next?.agentTaskId || ''; state.agentRefs = next?.agentRefs || []; state.agentSkills = next?.agentSkills || []
-      state.error = next?.error || ''
-      state.lastRequest = next?.lastRequest || null
-      state.revisionModeId = next?.revisionModeId || 'polish'
-      state.status = state.messages.at(-1)?.status || 'idle'
-      state.hasUnread = false
-      entry.runtime.token += 1; entry.runtime.staleToken += 1
-    }
-    const saved = persistConversation(entry, { historyOnly: true })
-    if (!saved?.ok) { Object.assign(state, previous); syncPersistenceError(entry); return false }
-    persistDraft(entry)
-    scheduleStalenessRefresh()
-    return true
-  }
-  const sessions = computed(() => {
-    const state = activeEntry.value.state
-    const list = !state.activeSessionId || state.agentSessions.some(session => session.sessionId === state.activeSessionId)
-      ? state.agentSessions : [{ sessionId: state.activeSessionId, title: '新对话', updatedAt: Date.now() }, ...state.agentSessions]
-    return list.map(session => ({ sessionId: session.sessionId, title: session.title, updatedAt: session.updatedAt, archived: Boolean(session.archived), active: session.sessionId === state.activeSessionId }))
+  const {
+    sessions, selectSession, newConversation, editQuestion, continueFromMessage, regenerateAnswer,
+    answerVersionInfo, selectAnswerVersion, renameConversation, archiveConversation, rateMessage,
+    conversationDetails, deleteConversation, syncSession, persistConversation, persistDraft, scheduleDraftSave
+  } = createAssistantSessions({
+    activeEntry, reviewedMessageId, conversationStore, agentEngine, editorAttached, isDisposed: () => disposed,
+    ask, confirmTaskStopped, scheduleStalenessRefresh, syncPersistenceError
   })
-  function persistConversation(entry, { historyOnly = false } = {}) {
-    if (!entry.state.activeSessionId && !historyOnly) return { ok: true }
-    if (!entry.projectId || !entry.runtime.canSaveConversation) return
-    syncSession(entry)
-    const result = conversationStore.saveConversation(entry.projectId, entry.state)
-    entry.runtime.conversationError = result.ok ? '' : result.error
-    syncPersistenceError(entry)
-    return result
-  }
-
-  function persistDraft(entry) {
-    if (entry.runtime.draftTimer) clearTimeout(entry.runtime.draftTimer)
-    entry.runtime.draftTimer = null
-    if (!entry.projectId || !entry.runtime.canSaveDraft || !entry.state.activeSessionId) return
-    const result = conversationStore.saveDraft(entry.projectId, entry.state.draft)
-    entry.runtime.draftError = result.ok ? '' : result.error
-    syncPersistenceError(entry)
-  }
-
-  function scheduleDraftSave(entry) {
-    if (!entry.projectId) return
-    if (entry.runtime.draftTimer) clearTimeout(entry.runtime.draftTimer)
-    entry.runtime.draftTimer = setTimeout(() => persistDraft(entry), 450)
-  }
 
   function cancelEntry(entry, { reason = 'user-cancelled', restoreDraft = false } = {}) {
     const wasBusy = entry.state.busy
@@ -1118,176 +838,14 @@ export function createAuthoringKnowledgeAssistant({
     }
   })
 
-  const allProposalMessages = computed(() => {
-    const state = activeEntry.value.state
-    // A working set belongs to the selected conversation. Old conversations
-    // retain their edits, but never join a new "accept all" implicitly.
-    return state.messages.filter(message => message.proposal)
+  const {
+    undoAgentProposal, undoChapterProposal, canUndoProposal, editProposals, pendingProposals,
+    proposalReview, reviewProposal, adoptSettingsProposal, adoptAllPending, applyAllProposalEdits,
+    applyProposalEditsByGroup, applyAgentProposal, actOnProposal, decideAction, adoptAgentAnswer
+  } = createAssistantProposals({
+    activeEntry, reviewedMessageId, batchAdoptionBusy, manualAdoptionCount, agentEngine, editorAttached,
+    onReviewProposal, selectSession, persistConversation, setAgentPermission, confirmTaskStopped
   })
-  const editReceiptRevision = ref(0)
-  const editProposals = computed(() => {
-    void editReceiptRevision.value
-    return assistantConversationWorkingSet(allProposalMessages.value.filter(reviewableProposal), readAssistantEditReceipt)
-  })
-  const pendingProposals = computed(() => {
-    const writing = new Set(allProposalMessages.value.filter(message => message.applyingDesktopEdit).map(message => message.id))
-    return editProposals.value.filter(proposal => !writing.has(proposal.messageId) && proposal.changes.some(change => pendingAssistantEdit(proposal, change)))
-  })
-  const proposalReview = computed(() => activeEntry.value.state.messages.find(message => message.id === reviewedMessageId.value && reviewableProposal(message))?.proposal || null)
-  const chapterUndo = computed(() => {
-    void editReceiptRevision.value
-    let latest = null
-    for (const message of [...allProposalMessages.value].reverse()) {
-      const proposal = resolveAssistantEditReview(message.proposal, readAssistantEditReceipt)
-      const undo = agentEngine?.chapterUndoTarget?.(proposal)
-      if (undo && (!latest || undo.adoptedAt > latest.adoptedAt)) latest = { ...undo, messageId: message.id }
-    }
-    return latest
-  })
-  const canUndoProposal = computed(() => Boolean(chapterUndo.value))
-  function undoChapterProposal() {
-    const target = chapterUndo.value
-    if (!target || !reviewProposal(target.messageId, { locate: false })) return false
-    return applyAgentProposal({ undo: true, changeIds: target.changeIds })
-  }
-  function reviewProposal(id, { locate = true, changeId } = {}) {
-    const state = activeEntry.value.state
-    if (state.agentAdoptionBusy) { state.error = '正在保存修改，请稍候。'; return false }
-    let message = state.messages.find(item => item.id === id)
-    if (!message) {
-      const session = state.agentSessions.find(session => session.messages?.some(item => item.id === id))
-      if (!session) { state.error = '找不到建议所属的会话，修改未应用。'; return false }
-      if (!selectSession(session.sessionId)) { state.error = '请先等待当前任务结束或确认停止，再打开其他会话的建议。'; return false }
-      message = state.messages.find(item => item.id === id)
-    }
-    if (!reviewableProposal(message)) { state.error = '这条消息没有可审阅的修改建议。'; return false }
-    const stored = resolveAssistantEditReview(message.proposal, readAssistantEditReceipt)
-    if (stored) message.proposal = stored
-    reviewedMessageId.value = id
-    if (locate) onReviewProposal?.(
-      message.proposal.changes.find(change => change.changeId === changeId) ||
-      message.proposal.changes.find(change => !change.status || change.status === 'pending') ||
-      message.proposal.changes[0], message.proposal.id
-    )
-    return true
-  }
-  async function adoptSettingsProposal(id) {
-    if (!reviewProposal(id, { locate: false })) return false
-    const proposal = proposalReview.value
-    if (!proposal || !['pending', 'partial'].includes(proposal.status) || !proposal.changes?.length) return false
-    return applyAgentProposal()
-  }
-  async function undoAgentProposal(id) {
-    const message = activeEntry.value.state.messages.find(item => item.id === id)
-    if (!message?.proposal?.receipt?.changes?.length) return false
-    reviewedMessageId.value = id
-    return applyAgentProposal({ undo: true })
-  }
-  async function applyAgentProposal({ confirmAction = false, undo = false, discard = false, changeIds = null, automatic = false, permission = null, acknowledge = null } = {}) {
-    const entry = activeEntry.value
-    let proposal = proposalReview.value
-    const confirmedChanges = confirmAction ? JSON.stringify(proposal?.changes) : ''
-    if (!editorAttached()) { entry.state.error = '请返回作品编辑页面后采纳修改，建议已保留。'; return false }
-    if (!undo && !discard && proposal?.actionConfirmation && !confirmAction) {
-      entry.state.error = '请在对话中确认本次修改范围。'
-      return false
-    }
-    if (automatic && proposal?.scopeWarning) return false
-    if (!proposal) { entry.state.error = '请先打开要采纳的修改建议。'; return false }
-    if (entry.state.agentAdoptionBusy) { entry.state.error = '正在保存修改，请稍候。'; return false }
-    const messageId = reviewedMessageId.value
-    const adoptionPermission = cloneQueryInput(permission || (automatic ? entry.state.runningPermission : entry.state.agentPermission))
-    const sessionId = entry.state.activeSessionId
-    entry.state.agentAdoptionBusy = true
-    try {
-      if (entry.state.busy && !automatic && !discard) { entry.state.error = '助手仍在运行，请等待完成或明确停止后处理修改。'; return false }
-      if (!discard && entry.runtime.agentTurn?.id === messageId) await entry.runtime.agentTurn.settled
-      if (entry !== activeEntry.value || entry.state.activeSessionId !== sessionId || reviewedMessageId.value !== messageId || !editorAttached() || entry.state.busy && !automatic && !discard) return false
-      proposal = proposalReview.value
-      if (!proposal) return false
-      if (!discard && !undo && proposal.actionConfirmation && (!confirmAction || JSON.stringify(proposal.changes) !== confirmedChanges)) {
-        entry.state.error = '修改范围已更新，请重新确认。'
-        return false
-      }
-      if (!discard && entry.state.agentStopPending && !await confirmTaskStopped(entry)) return false
-      const owner = entry.state.messages.find(message => message.proposal?.id === proposal.id)
-      if (!discard && owner?.taskId && owner.status !== 'completed' && agentEngine.waitForTaskIdle) {
-        try { await agentEngine.waitForTaskIdle(owner.taskId, { bookId: entry.projectId }) }
-        catch (error) { entry.state.agentStopPending = true; throw error }
-      }
-      if (entry !== activeEntry.value || entry.state.activeSessionId !== sessionId || !editorAttached() || entry.state.busy && !automatic && !discard) return false
-      if (!undo && !discard && (!acknowledge || acknowledge.action === 'resolve-conflict')) {
-        if (proposal.desktopManuscript && agentEngine.authorizeDesktop) agentEngine.authorizeDesktop(adoptionPermission, sessionId)
-        else if (agentEngine.ensureEditorAuthorization) await agentEngine.ensureEditorAuthorization(adoptionPermission, sessionId)
-        else if (agentEngine.authorize) {
-          const prepared = typeof agentEngine.permissionContext === 'function' ? agentEngine.permissionContext() : agentEngine.prepare({ text: '', bookId: entry.projectId })
-          await agentEngine.authorize(adoptionPermission, sessionId, prepared)
-        }
-      }
-      let selectedIds = changeIds
-      if (!undo && !discard && (!acknowledge || acknowledge.action === 'resolve-conflict')) {
-        const working = editProposals.value.find(item => item.id === proposal.id)
-        const allowed = new Set((working?.changes || []).filter(change => pendingAssistantEdit(working, change) || acknowledge?.action === 'resolve-conflict' && acknowledge.reconsiderDiscarded && change.status === 'discarded' && !change.reviewSuppressed).map(change => change.changeId))
-        if (selectedIds?.some(id => !allowed.has(id))) { entry.state.error = '所选修改已被处理或拒绝，未写入作品。'; return false }
-        selectedIds ||= [...allowed]
-        if (!selectedIds.length) { entry.state.error = '这组修改已处理或已拒绝，不会重新采纳。'; return false }
-      }
-      const result = await agentEngine.applyProposal(proposal, { undo, discard, changeIds: selectedIds, acknowledge, approvedProposalId: confirmAction ? proposal.id : undefined })
-      if (!result.ok) entry.state.error = result.error
-      else {
-        editReceiptRevision.value++
-        if (discard && entry === activeEntry.value && entry.state.activeSessionId === sessionId) rememberRejectedWording(entry)
-        entry.state.error = ''
-        if (!automatic && !undo && !discard && !acknowledge) manualAdoptionCount.value++
-      }
-      return result.ok
-    } catch (error) { entry.state.error = error.message || '修改未保存，建议已保留。'; return false }
-    finally { entry.state.agentAdoptionBusy = false; persistConversation(entry) }
-  }
-  function actOnProposal({ action, changeIds, kind, targetId } = {}) {
-    if (!['adopt', 'discard', 'undo', 'done'].includes(action)) return false
-    return applyAgentProposal({ undo: action === 'undo', discard: action === 'discard', changeIds, acknowledge: action === 'done' ? { kind, targetId } : null })
-  }
-  async function applyProposalEditsByGroup({ enableAuto = false, undo = false, group = '全部', proposalId = null, changeIds = null, selections = null } = {}) {
-    const entry = activeEntry.value
-    if (entry.state.busy) { entry.state.error = '助手仍在运行，请等待完成后采纳。'; return false }
-    if (entry.state.agentAdoptionBusy || batchAdoptionBusy.value) { entry.state.error = '正在保存修改，请稍候。'; return false }
-    if (!editorAttached()) { entry.state.error = '请返回作品编辑页面后采纳修改，建议已保留。'; return false }
-    entry.state.error = ''
-    if (enableAuto && !await setAgentPermission({ mode: 'auto', scope: 'book' })) return false
-    const preference = cloneQueryInput(entry.state.agentPermission)
-    const sessionId = entry.state.activeSessionId
-    const proposals = (undo ? [...editProposals.value].sort((a, b) => (b.receipt?.adoptedAt || 0) - (a.receipt?.adoptedAt || 0)) : pendingProposals.value).filter(proposal => !proposalId || proposal.id === proposalId)
-    const targets = proposals.flatMap(proposal => {
-      const matches = change => (group === '全部' || assistantChangeGroup(change) === group) && (!changeIds || changeIds.includes(change.changeId)) && (!selections || selections.some(item => item.proposalId === proposal.id && item.changeIds.includes(change.changeId)))
-      const pendingIds = proposal.changes.filter(change => pendingAssistantEdit(proposal, change) && matches(change)).map(change => change.changeId)
-      const adoptedIds = (proposal.receipt?.changes || []).filter(matches).map(change => change.changeId)
-      return [
-        ...(undo && adoptedIds.length ? [{ id: proposal.messageId, undo: true, changeIds: adoptedIds }] : []),
-        ...assistantEditActionGroups(proposal, pendingIds).map(changeIds => ({ id: proposal.messageId, discard: undo, changeIds }))
-      ]
-    })
-    batchAdoptionBusy.value = true
-    let completed = 0
-    const failures = []
-    try {
-      for (const target of targets) {
-        if (entry !== activeEntry.value || !editorAttached()) return false
-        if (!reviewProposal(target.id, { locate: false })) { entry.state.error = '无法打开其中一组建议，剩余建议已保留。'; return false }
-        // A batch is an explicit user action, not an inferred permission upgrade.
-        if (!await applyAgentProposal({ permission: preference, undo: Boolean(target.undo), discard: Boolean(target.discard), changeIds: target.changeIds })) { failures.push(entry.state.error); continue }
-        completed++
-      }
-      return failures.length === 0
-    } finally {
-      batchAdoptionBusy.value = false
-      const failure = failures.length ? `已处理 ${completed} 组，${failures.length} 组未处理，建议已保留。${[...new Set(failures)].join('；')}` : completed < targets.length ? entry.state.error || '操作中断，剩余建议已保留。' : ''
-      if (entry === activeEntry.value && entry.state.activeSessionId !== sessionId) selectSession(sessionId)
-      if (entry === activeEntry.value) { entry.state.agentPermission = createAssistantPermissionPreference(preference); persistConversation(entry); if (failure) entry.state.error = failure }
-    }
-  }
-  const applyAllProposalEdits = options => applyProposalEditsByGroup(options)
-  const adoptAllPending = options => applyAllProposalEdits(options)
   const agentState = computed(() => {
     const state = activeEntry.value.state
     const preferenceKey = permission => JSON.stringify([permission.mode, permission.scope, [...(permission.chapterIds || [])].sort(), Boolean(permission.worldbook), Boolean(permission.outline)])
@@ -1322,24 +880,6 @@ export function createAuthoringKnowledgeAssistant({
       return await ask({ projectId: entry.projectId, question: target.reason, revisionMode: 'spot-fix', reviewPassage })
     } catch (error) { entry.state.error = errorMessage(error); return false }
   }
-  async function decideAction(message, accept) {
-    const entry = activeEntry.value
-    const confirmation = message.proposal?.actionConfirmation
-    if (entry.state.busy || entry.state.agentAdoptionBusy || !entry.state.messages.includes(message) || !confirmation) return false
-    reviewedMessageId.value = message.id
-    if (accept === 'session' && !await setAgentPermission(confirmation.suggestedGrant)) return false
-    const ok = await applyAgentProposal({ confirmAction: Boolean(accept), discard: !accept, changeIds: confirmation.changeIds })
-    if (ok) {
-      delete message.proposal.actionConfirmation
-      if (entry === activeEntry.value && entry.state.agentPermission.mode === 'auto' && confirmation.autoChangeIds?.length) {
-        const working = editProposals.value.find(proposal => proposal.id === message.proposal.id)
-        const remaining = working?.changes.filter(row => confirmation.autoChangeIds.includes(row.changeId) && pendingAssistantEdit(working, row)) || []
-        if (remaining.length) await applyAgentProposal({ automatic: true, permission: entry.state.agentPermission, changeIds: remaining.map(row => row.changeId) })
-      }
-      persistConversation(entry)
-    }
-    return ok
-  }
   async function decideFocus(messageId, accept) {
     const entry = activeEntry.value
     const message = entry.state.messages.find(row => row.id === messageId)
@@ -1355,26 +895,6 @@ export function createAuthoringKnowledgeAssistant({
       persistConversation(entry)
       return true
     } finally { entry.state.agentAdoptionBusy = false }
-  }
-
-  function rememberRejectedWording(entry) {
-    const rejected = new Map()
-    for (const message of entry.state.messages.filter(reviewableProposal)) {
-      const proposal = resolveAssistantEditReview(message.proposal, readAssistantEditReceipt)
-      for (const change of proposal.changes) {
-        if (change.status !== 'discarded' || change.reviewSuppressed || change.kind !== 'chapter' || change.field !== 'content') continue
-        for (const { word } of fatigueVocabulary()) {
-          if (!change.after?.includes(word) || change.before?.includes(word)) continue
-          if (!rejected.has(word)) rejected.set(word, new Set())
-          rejected.get(word).add(message.id)
-        }
-      }
-    }
-    for (const [word, ids] of rejected) {
-      if (ids.size < 2) continue
-      queueAuthorPreference('少用「' + word + '」', { projectId: entry.projectId, sessionId: entry.state.activeSessionId,
-        messageIds: [...ids], reason: 'repeated-rejection' })
-    }
   }
 
   function agentContext(options) {
@@ -1417,20 +937,6 @@ export function createAuthoringKnowledgeAssistant({
   }
   function setAgentSkills(skills) { activeEntry.value.state.agentSkills = skills; persistConversation(activeEntry.value) }
   function newAgentTask() { return newConversation() }
-  async function adoptAgentAnswer(id) {
-    const entry = activeEntry.value
-    const message = entry.state.messages.find(item => item.id === id && item.kind === 'agent')
-    if (!editorAttached() || !message || message.adopted || entry.state.busy || entry.state.agentAdoptionBusy) return false
-    entry.state.agentAdoptionBusy = true
-    entry.state.error = ''
-    try {
-      const receipt = await agentEngine.adopt(message)
-      if (!receipt.ok) { entry.state.error = receipt.error; return false }
-      message.adopted = true; message.adoptionReceipt = receipt; entry.state.error = receipt.warning || ''
-      return true
-    } catch { entry.state.error = '采纳失败，回答仍在对话中。'; return false }
-    finally { entry.state.agentAdoptionBusy = false; persistConversation(entry) }
-  }
   return Object.freeze({
     inputCandidate,
     undoAgentProposal, undoChapterProposal, canUndoProposal, editProposals, pendingProposals, proposalReview, reviewProposal, adoptSettingsProposal, adoptAllPending, applyAllProposalEdits, applyProposalEditsByGroup, applyWorkingSetEdits: applyProposalEditsByGroup, closeProposal: () => { reviewedMessageId.value = '' }, applyAgentProposal, actOnProposal,

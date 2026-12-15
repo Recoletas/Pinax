@@ -1,11 +1,11 @@
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, toRaw, watch } from 'vue'
 import { getBodyUiScale } from './useWritingCommandMenu.js'
 import { resolveAnnotationDocumentRange } from '../services/writing/readonlyHighlightExtensions.js'
 import {
-  resolveEditorBlockSelection, collectDirectWritingBlocks, editorBlockPlainText, editorDocumentPositionAtBlockOffset
+  resolveEditorBlockSelection, editorBlockPlainText, editorDocumentPositionAtBlockOffset
 } from '../services/writing/writingEditorBlocks.js'
 import { AllSelection } from '@tiptap/pm/state'
-import { getWritingMarkdownPosition } from '../services/writing/writingDocumentSchema.js'
+import { selectionPlainText, selectionTarget, writingBlockIndex } from '../services/writing/writingSelectionIndex.js'
 import { resolveCurrentLineOverlayGeometry } from '../services/writing/liveMarkdownPreview.js'
 
 export function useWritingEditorSelection({
@@ -20,52 +20,15 @@ export function useWritingEditorSelection({
   let hasExplicitPosition = false
   let referenceSelection = null
 
-  function buildEditorPlainTextSnapshot(currentEditor, startBlockSelection, endBlockSelection) {
-    const { from, to } = currentEditor.state.selection
-    const blocks = collectDirectWritingBlocks(currentEditor.state.doc)
-    const fullText = blocks.map((block) => block.text).join('\n')
-    if (currentEditor.state.selection instanceof AllSelection) {
-      return { text: fullText, beforeText: '', afterText: '' }
-    }
-    const findBlockIndex = (selection) => blocks.findIndex((block) => (
-      block.pos === selection?.pos
-      || (
-        selection?.node?.attrs?.nodeId
-        && block.node.attrs?.nodeId === selection.node.attrs.nodeId
-      )
-    ))
-    const startIndex = findBlockIndex(startBlockSelection)
-    const endIndex = findBlockIndex(endBlockSelection)
-    if (startIndex < 0 || endIndex < startIndex) {
-      return {
-        text: currentEditor.state.doc.textBetween(from, to, '\n'),
-        beforeText: currentEditor.state.doc.textBetween(0, from, '\n'),
-        afterText: currentEditor.state.doc.textBetween(to, currentEditor.state.doc.content.size, '\n')
-      }
-    }
-    const absoluteOffset = (index, localOffset) => {
-      const prefix = blocks.slice(0, index).reduce((length, block) => length + block.text.length + 1, 0)
-      return prefix + Math.max(0, Math.min(blocks[index].text.length, Number(localOffset) || 0))
-    }
-    const start = absoluteOffset(startIndex, startBlockSelection?.localOffset)
-    const end = absoluteOffset(endIndex, endBlockSelection?.localOffset)
-    return {
-      text: fullText.slice(start, Math.max(start, end)),
-      beforeText: fullText.slice(0, start),
-      afterText: fullText.slice(Math.max(start, end))
-    }
-  }
-
   function readSelection(currentEditor) {
     const { from, to } = currentEditor.state.selection
     const startBlockSelection = resolveEditorBlockSelection(currentEditor, from)
     const endBlockSelection = from === to
       ? startBlockSelection
       : resolveEditorBlockSelection(currentEditor, Math.max(from, to - 1), to) || startBlockSelection
-    const plainTextSnapshot = buildEditorPlainTextSnapshot(
-      currentEditor,
-      startBlockSelection,
-      endBlockSelection
+    const { doc, selection } = currentEditor.state
+    const plainTextSnapshot = selectionPlainText(
+      doc, selection, startBlockSelection, endBlockSelection, selection instanceof AllSelection
     )
     let cursorRect = null
     if (from !== to && currentEditor.state.selection !== referenceSelection) {
@@ -95,37 +58,9 @@ export function useWritingEditorSelection({
   function buildSelectionSnapshot(currentEditor) {
     const { from, to, startBlockSelection, endBlockSelection, plainTextSnapshot, cursorRect } = readSelection(currentEditor)
     const startBlock = startBlockSelection?.node
-    const resolveCanonicalTarget = (blockSelection) => {
-      const unitId = String(blockSelection?.unit?.attrs?.unitId || '')
-      const nodeId = String(blockSelection?.node?.attrs?.nodeId || '')
-      const unit = (currentDocument.value?.content || []).find((candidate) => (
-        String(candidate?.attrs?.unitId || '') === unitId
-      ))
-      const node = (unit?.content || []).find((candidate) => (
-        String(candidate?.attrs?.nodeId || '') === nodeId
-      ))
-      return {
-        unitId: unitId || null,
-        unitRevision: Number(unit?.attrs?.unitRevision ?? blockSelection?.unit?.attrs?.unitRevision ?? 0),
-        nodeId: nodeId || null,
-        nodeRevision: Number(node?.attrs?.nodeRevision ?? blockSelection?.node?.attrs?.nodeRevision ?? 0)
-      }
-    }
-    // editorContentToWritingDocument 会推进 canonical revision，但不会为了版本号
-    // 再向 ProseMirror 回写一轮事务。选区身份因此必须按稳定 ID 回查当前文档，
-    // 不能继续读取 editor node 上的旧 revision。
-    const startTarget = resolveCanonicalTarget(startBlockSelection)
-    const endTarget = resolveCanonicalTarget(endBlockSelection)
-    const markdownFrom = getWritingMarkdownPosition(
-      currentDocument.value,
-      startTarget.nodeId,
-      startBlockSelection?.localOffset
-    )
-    const markdownTo = getWritingMarkdownPosition(
-      currentDocument.value,
-      endTarget.nodeId,
-      endBlockSelection?.localOffset
-    )
+    const snapshot = toRaw(currentDocument.value)
+    const startTarget = selectionTarget(snapshot, startBlockSelection)
+    const endTarget = from === to ? startTarget : selectionTarget(snapshot, endBlockSelection)
     return {
       from,
       to,
@@ -151,8 +86,8 @@ export function useWritingEditorSelection({
       endUnitRevision: endTarget.unitRevision,
       endNodeId: endTarget.nodeId,
       endNodeRevision: endTarget.nodeRevision,
-      markdownFrom,
-      markdownTo,
+      markdownFrom: startTarget.markdown,
+      markdownTo: endTarget.markdown,
       activeMarks: {
         bold: currentEditor.isActive('bold'),
         italic: currentEditor.isActive('italic'),
@@ -448,8 +383,7 @@ export function useWritingEditorSelection({
 
   function findNodeRange(nodeId) {
     if (!editor.value || !nodeId) return null
-    const location = collectDirectWritingBlocks(editor.value.state.doc)
-      .find(({ node }) => node.attrs?.nodeId === nodeId)
+    const location = writingBlockIndex(editor.value.state.doc).byNodeId.get(nodeId)
     if (!location) return null
     const { node, pos } = location
     return {

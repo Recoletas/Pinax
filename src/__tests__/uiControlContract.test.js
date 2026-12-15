@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { createApp, defineComponent, effectScope, nextTick, reactive, ref } from 'vue'
-import { mount, shallowMount } from '@vue/test-utils'
+import { flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter, routerKey } from 'vue-router'
 import { getProfileTemplate, profileFromEntry } from '../services/worldbook/entryProfileTemplates.js'
 import { settingAliases, settingDeletionImpact } from '../services/worldbook/settingWorkspaceModel.js'
@@ -905,16 +905,24 @@ describe('writing workspace', () => {
     expect(profileFromEntry({ content: '【气候】海风\n【旧字段】保留' }, 'free')).toMatchObject({ template: 'free', values: { 气候: '海风', 旧字段: '保留' } })
     expect(settingDeletionImpact([{ id: 'a', links: ['b'] }, { id: 'b' }], 'b').map(entry => entry.id)).toEqual(['a'])
 
-    const { default: Preview } = await import('../components/writing/WritingMentionPreview.vue')
-    const surface = document.body.appendChild(document.createElement('section'))
-    const marker = surface.appendChild(document.createElement('span'))
-    marker.dataset.worldbookEntryIds = JSON.stringify(['a', 'b'])
+    const { default: Notebook } = await import('../components/writing/WritingNotebookEditor.vue')
+    const manuscript = createWritingDocument('她叫阿青。')
+    const nodeId = manuscript.content[0].content[0].attrs.nodeId
     const entries = [{ id: 'a', name: '阿青', content: '管家。' }, { id: 'b', name: '青禾', content: '车夫。' }]
-    const preview = mount(Preview, { props: { surface, entries } })
+    const notebook = mount(Notebook, {
+      attachTo: document.body,
+      props: { document: manuscript, worldbookEntries: entries }
+    })
+    await flushPromises()
+    await notebook.setProps({
+      worldbookMentions: [{ nodeId, start: 2, end: 4, entryType: 'ambiguous', entryId: 'a', entryIds: ['a', 'b'] }]
+    })
+    const marker = notebook.get('.writing-worldbook-mention.is-ambiguous').element
+    expect(marker.textContent).toBe('阿青')
     vi.useFakeTimers()
     try {
       marker.click()
-      expect(preview.emitted('open')).toBeUndefined()
+      expect(notebook.emitted('worldbook-mention-click')).toBeUndefined()
       marker.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
       marker.dispatchEvent(new MouseEvent('pointerout', { bubbles: true }))
       await vi.advanceTimersByTimeAsync(400)
@@ -925,8 +933,10 @@ describe('writing workspace', () => {
       expect(buttons).toHaveLength(2)
       expect(buttons[1].textContent).toContain('车夫。')
       buttons[1].click()
-      expect(preview.emitted('open')).toEqual([['b']])
-    } finally { preview.unmount(); surface.remove(); vi.useRealTimers() }
+      expect(notebook.emitted('worldbook-mention-click')).toEqual([['b']])
+      await notebook.setProps({ worldbookMentions: [] })
+      expect(notebook.find('.writing-worldbook-mention').exists()).toBe(false)
+    } finally { notebook.unmount(); vi.useRealTimers() }
 
     const { default: StatementForm } = await import('../components/authoring/WorldStatementForm.vue')
     const entities = ['a', 'b'].map(id => ({ id, name: '青石', label: '青石 · ' + id, key: 'wbentry:world:' + id }))

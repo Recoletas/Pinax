@@ -46,13 +46,15 @@ async function setup(page, journey, { chapters = 2 } = {}) {
   await page.keyboard.type('潮水漫过台阶，林昭站在岸边看灯。守卫在门口停下脚步。')
   await page.waitForTimeout(700)
   if (chapters >= 2) {
-    await page.locator('.authoring-chapter-create .is-primary').click()
+    const directory = page.locator('[data-test="project-directory"]')
+    await directory.getByLabel('新建内容', { exact: true }).click()
+    await directory.getByRole('button', { name: '章节', exact: true }).click()
     await page.waitForTimeout(800)
     await page.fill('input[aria-label="章节标题"]', '第二章 灯市')
     await surface.click()
     await page.keyboard.type('灯市的喧闹从桥头一路压过来。')
     await page.waitForTimeout(700)
-    await page.locator('.authoring-chapter-row', { hasText: '第一章' }).first().click()
+    await page.getByRole('treeitem', { name: /上元夜/ }).click()
     await page.waitForTimeout(700)
   }
 }
@@ -64,7 +66,7 @@ async function editorText(page) {
 async function canonicalEditorText(page) {
   return page.locator('.writing-notebook-editor__surface .ProseMirror').first().evaluate((root) => {
     const clone = root.cloneNode(true)
-    clone.querySelectorAll('.writing-inline-suggestion, .writing-unit-gap').forEach((node) => node.remove())
+    clone.querySelectorAll('.writing-inline-suggestion, .writing-unit-gap, .writing-unit-menu').forEach((node) => node.remove())
     return String(clone.textContent || '').replace(/\u200b/g, '')
   })
 }
@@ -77,6 +79,7 @@ async function editorStructureSnapshot(page) {
     clone.querySelectorAll([
       '.writing-inline-suggestion',
       '.writing-unit-gap',
+      '.writing-unit-menu',
       'img.ProseMirror-separator',
       'br.ProseMirror-trailingBreak',
     ].join(', ')).forEach((node) => node.remove())
@@ -105,7 +108,7 @@ async function editorSelectionSnapshot(page) {
       const fragment = range.cloneContents()
       const wrapper = document.createElement('div')
       wrapper.append(fragment)
-      wrapper.querySelectorAll('.writing-inline-suggestion, .writing-unit-gap').forEach((item) => item.remove())
+      wrapper.querySelectorAll('.writing-inline-suggestion, .writing-unit-gap, .writing-unit-menu').forEach((item) => item.remove())
       return String(wrapper.textContent || '').replace(/\u200b/g, '').length
     }
     return {
@@ -156,7 +159,7 @@ async function waitForDeterministicGhost(page, provider, journey, timeout = 12_0
 
 async function selectEditorTextRange(page, fromChars, toChars) {
   const selection = await page.locator('.writing-notebook-editor__surface .ProseMirror').first().evaluate((root, range) => {
-    const ignored = (node) => node.parentElement?.closest('.writing-inline-suggestion, .writing-unit-gap')
+    const ignored = (node) => node.parentElement?.closest('.writing-inline-suggestion, .writing-unit-gap, .writing-unit-menu')
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
       acceptNode(node) {
         return ignored(node) || !node.nodeValue?.length
@@ -214,20 +217,30 @@ async function journeyWriting() {
     // 刷新持久化
     await page.reload({ waitUntil: 'domcontentloaded' })
     await page.waitForTimeout(2200)
-    const rows = await page.locator('.authoring-chapter-row').count()
+    const rows = await page.getByRole('treeitem', { name: /上元夜|灯市/ }).count()
     if (rows < 2) report.push({ journey, level: 'FAIL', what: `刷新后章节行数异常: ${rows}` })
     const bodyR = await editorText(page)
     if (!bodyR.includes('潮水漫过台阶')) report.push({ journey, level: 'FAIL', what: '刷新后第一章正文丢失' })
     // 快速连点
-    await page.locator('.authoring-chapter-row', { hasText: '第二章' }).first().dblclick()
+    await page.getByRole('treeitem', { name: /灯市/ }).dblclick()
     await page.waitForTimeout(120)
-    await page.locator('.authoring-chapter-row', { hasText: '第一章' }).first().click()
+    await page.getByRole('treeitem', { name: /上元夜/ }).click()
     await page.waitForTimeout(600)
     const tRace = await page.inputValue('input[aria-label="章节标题"]')
     if (tRace !== '第一章 上元夜') report.push({ journey, level: 'FAIL', what: `快速切换后标题错乱: "${tRace}"` })
     // 右键菜单：单元拆分/合并动作可用（不实际执行合并，避免破坏稿面）
     const surface = page.locator('.writing-notebook-editor__surface .ProseMirror').first()
     const beforeContextMenu = await canonicalEditorText(page)
+    await surface.click()
+    await page.keyboard.press('ControlOrMeta+End')
+    await page.keyboard.insertText('撤销验证')
+    const edited = await canonicalEditorText(page)
+    if (!edited.includes('撤销验证')) throw new Error('未插入撤销样本文字')
+    await page.keyboard.press('ControlOrMeta+z')
+    if (await canonicalEditorText(page) !== beforeContextMenu) throw new Error('撤销没有恢复原文')
+    await page.keyboard.press('ControlOrMeta+Shift+z')
+    if (await canonicalEditorText(page) !== edited) throw new Error('重做没有恢复修改')
+    await page.keyboard.press('ControlOrMeta+z')
     await surface.click()
     const selectionBeforeContextMenu = await editorSelectionSnapshot(page)
     await surface.click({ button: 'right' })
@@ -427,9 +440,9 @@ async function journeyAnnotate() {
     const listed = await page.locator('[data-authoring-inspector="annotations"]', { hasText: '潮水的时机' }).count()
     if (!listed) report.push({ journey, level: 'FAIL', what: '批注未出现在检查器列表' })
     // 切章再切回：批注持久
-    await page.locator('.authoring-chapter-row', { hasText: '第二章' }).first().click()
+    await page.getByRole('treeitem', { name: /灯市/ }).click()
     await page.waitForTimeout(700)
-    await page.locator('.authoring-chapter-row', { hasText: '第一章' }).first().click()
+    await page.getByRole('treeitem', { name: /上元夜/ }).click()
     await page.waitForTimeout(800)
     const afterSwitch = await page.locator('[data-authoring-inspector="annotations"]', { hasText: '潮水的时机' }).count()
     if (!afterSwitch) report.push({ journey, level: 'FAIL', what: '切章往返后批注丢失' })
@@ -635,13 +648,21 @@ async function journeyDeduce() {
   })
 }
 
+async function setupInlineSuggestion(page, journey) {
+  const provider = await installDeterministicProviderMock(page, { passiveInline: false })
+  await setup(page, journey, { chapters: 1 })
+  // 自动联想默认关闭。准备好正文后，同时启用作者偏好和被动请求策略。
+  await page.getByRole('button', { name: '更多写作操作', exact: true }).click()
+  await page.getByRole('menuitem', { name: '自动联想：关', exact: true }).click()
+  await provider.setPassiveInline(true)
+  return provider
+}
+
 // J8: 空段落的 Space / 命令菜单拥有 Tab，不允许刚结束的 Ghost 穿透采纳。
 async function journeyEmptyCommandMenu() {
   const journey = 'J8 空行命令菜单/Ghost 隔离'
   await journeyRunner.run(journey, async (page) => {
-    const provider = await installDeterministicProviderMock(page, { passiveInline: false })
-    await setup(page, journey, { chapters: 1 })
-    await provider.setPassiveInline(true)
+    const provider = await setupInlineSuggestion(page, journey)
     const surface = page.locator('.writing-notebook-editor__surface .ProseMirror').first()
     await surface.click()
     await page.keyboard.press('ControlOrMeta+End')
@@ -730,9 +751,7 @@ async function journeyEmptyCommandMenu() {
 async function journeyCompositionIsolation() {
   const journey = 'J9 输入法组合态（synthetic owner）/Ghost 隔离'
   await journeyRunner.run(journey, async (page) => {
-    const provider = await installDeterministicProviderMock(page, { passiveInline: false })
-    await setup(page, journey, { chapters: 1 })
-    await provider.setPassiveInline(true)
+    const provider = await setupInlineSuggestion(page, journey)
     const surface = page.locator('.writing-notebook-editor__surface .ProseMirror').first()
     await surface.click()
     await page.keyboard.press('ControlOrMeta+End')
@@ -896,7 +915,7 @@ async function journeyCompositionIsolation() {
       const root = document.querySelector('.writing-notebook-editor__surface .ProseMirror')
       if (!root) return false
       const clone = root.cloneNode(true)
-      clone.querySelectorAll('.writing-inline-suggestion, .writing-unit-gap').forEach((node) => node.remove())
+      clone.querySelectorAll('.writing-inline-suggestion, .writing-unit-gap, .writing-unit-menu').forEach((node) => node.remove())
       return String(clone.textContent || '').replace(/\u200b/g, '') === expected
     }, finalCompositionText, { timeout: 4_000 })
     const afterFinalComposition = await canonicalEditorText(page)
@@ -918,7 +937,7 @@ async function journeyCompositionIsolation() {
   })
 }
 
-// J10: 本地 SSE provider mock 覆盖长推演规划、可编辑草稿、采用和刷新持久化。
+// J10: 本地 SSE provider mock 覆盖明确指令直写、可编辑草稿、采用和刷新持久化。
 async function journeyEditableBlockDraft() {
   const journey = 'J10 可编辑长推演草稿'
   await journeyRunner.run(journey, async (page) => {
@@ -943,7 +962,7 @@ async function journeyEditableBlockDraft() {
         })
       }
     }
-    await page.locator('.writing-unit-gap__action', { hasText: '推演下一段' }).first().click()
+    await page.getByRole('button', { name: '推演下一段', exact: true }).first().click()
     await page.locator('[data-test="block-composer"]').waitFor({ state: 'visible', timeout: 4_000 })
     await page.locator('[data-test="block-composer"] .authoring-block-composer__instruction textarea')
       .fill(MOCK_BLOCK_INSTRUCTION)
@@ -962,13 +981,12 @@ async function journeyEditableBlockDraft() {
       })
     }
     await assertCanonicalUnchanged('生成稿出现')
-    if (provider.count({ kind: 'narrative', phase: 'plan' }) !== 1
+    if (provider.count({ kind: 'narrative', phase: 'plan' }) !== 0
       || provider.count({ kind: 'narrative', phase: 'prose' }) !== 1) {
-      report.push({ journey, level: 'FAIL', what: '长推演没有严格完成一次规划和一次正文请求', provider: provider.summary() })
+      report.push({ journey, level: 'FAIL', what: '明确指令应直接生成一次正文，不单独请求规划', provider: provider.summary() })
     }
-    if (provider.count({ kind: 'narrative', phase: 'plan', instructionSeen: true }) !== 1
-      || provider.count({ kind: 'narrative', phase: 'prose', instructionSeen: true }) !== 1) {
-      report.push({ journey, level: 'FAIL', what: 'Composer 输入没有进入规划/正文模型消息', provider: provider.summary() })
+    if (provider.count({ kind: 'narrative', phase: 'prose', instructionSeen: true }) !== 1) {
+      report.push({ journey, level: 'FAIL', what: '推演要求没有进入正文模型消息', provider: provider.summary() })
     }
 
     await draftInput.fill(MOCK_BLOCK_EDITED_TEXT)
@@ -1012,7 +1030,7 @@ async function journeyEditableBlockDraft() {
     if (provider.count({ kind: 'advisor' }) !== 0) {
       report.push({ journey, level: 'FAIL', what: '长推演旅程关闭被动联想后仍发送 advisor 请求', provider: provider.summary() })
     }
-    if (provider.count({ kind: 'narrative', phase: 'plan' }) !== 1
+    if (provider.count({ kind: 'narrative', phase: 'plan' }) !== 0
       || provider.count({ kind: 'narrative', phase: 'prose' }) !== 1) {
       report.push({ journey, level: 'FAIL', what: '采用或刷新期间重复发送了长推演请求', provider: provider.summary() })
     }
@@ -1053,6 +1071,7 @@ async function journeyLongDoc(page) {
     await firstChapterAction.click()
     await page.waitForTimeout(900)
   }
+  await page.fill('input[aria-label="章节标题"]', '第一章 灯塔守夜')
   const surface = page.locator('.writing-notebook-editor__surface .ProseMirror').first()
   await surface.click()
   for (let i = 0; i < 20; i += 1) {
@@ -1065,13 +1084,14 @@ async function journeyLongDoc(page) {
     await page.keyboard.type(`第${i + 1}段：潮声一层压过一层，把人们的名字泡得发胀。`)
   }
   await page.waitForTimeout(1200)
-  await surface.click({ button: 'right' })
+  // 定位一个实际段落，避免点击长文容器时自动滚动，刚打开的菜单会随之关闭。
+  const middle = surface.locator('p', { hasText: '门轴发出长叹' })
+  await middle.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await middle.hover()
+  await middle.click({ button: 'right' })
   if (await expectVisible(page, '.context-menu', journey)) {
-    const surfaceBox = await surface.boundingBox()
-    if (surfaceBox) {
-      await page.mouse.move(surfaceBox.x + 20, surfaceBox.y + Math.min(surfaceBox.height - 20, 240))
-      await page.mouse.wheel(0, 720)
-    }
+    await middle.hover({ position: { x: 4, y: 4 } })
+    await page.mouse.wheel(0, 720)
     try {
       await page.locator('.context-menu').waitFor({ state: 'detached', timeout: 3_000 })
     } catch {
@@ -1101,10 +1121,15 @@ async function journeyLongDoc(page) {
   await page.fill('.writing-annotation-composer textarea', '中段锚点批注')
   await page.locator('.writing-annotation-composer button[type="submit"]').click()
   await page.waitForTimeout(700)
-  await page.locator('.authoring-chapter-create .is-primary').click()
+  const directory = page.locator('[data-test="project-directory"]')
+  await directory.getByLabel('新建内容', { exact: true }).click()
+  await directory.getByRole('button', { name: '章节', exact: true }).click()
   await page.waitForTimeout(700)
   // 切回长文章节再断言批注仍在（新章语境下检查旧章批注本来就是空的）
-  await page.locator('.authoring-chapter-row').first().click()
+  if ((await canonicalEditorText(page)).includes('门轴发出长叹')) {
+    report.push({ journey, level: 'FAIL', what: '新建章节后未离开原章节' })
+  }
+  await page.getByRole('treeitem', { name: /灯塔守夜/ }).click()
   await page.waitForTimeout(800)
   const listed = await page.locator('[data-authoring-inspector="annotations"]', { hasText: '中段锚点批注' }).count()
   if (!listed) report.push({ journey, level: 'FAIL', what: '切章往返后长文批注丢失' })
@@ -1119,6 +1144,7 @@ async function journeyLongDoc(page) {
 // J12 探索文档批注隔离
 async function journeyExploreAnnotation(page) {
   const journey = 'J12 探索批注隔离'
+  const panel = page.locator('[data-authoring-inspector="annotations"]')
   await page.goto(BASE + '/authoring', { waitUntil: 'domcontentloaded' })
   await page.waitForTimeout(1800)
   await page.locator('.wall__pin-cta', { hasText: /新建书稿|建立第一本书/ }).click()
@@ -1135,7 +1161,10 @@ async function journeyExploreAnnotation(page) {
   await surface.click()
   await page.keyboard.type('正文的句子，属于章节稿面。')
   await page.waitForTimeout(500)
-  await page.locator('.authoring-idea-shelf button[title="新建速记"]').click()
+  const directory = page.locator('[data-test="project-directory"]')
+  await directory.getByLabel('新建内容', { exact: true }).click()
+  await directory.getByRole('button', { name: '构思', exact: true }).click()
+  await page.locator('.wt3-badge').waitFor()
   await page.waitForTimeout(800)
   await surface.click()
   await page.keyboard.type('探索里的独有句子，用来验证批注归属。')
@@ -1152,20 +1181,23 @@ async function journeyExploreAnnotation(page) {
   await page.waitForTimeout(700)
   await page.locator('button', { hasText: '返回正文' }).first().click()
   await page.waitForTimeout(900)
-  await page.locator('button[data-authoring-tool="annotations"]').click()
-  await page.waitForTimeout(600)
+  if (!await panel.isVisible()) await page.locator('button[data-authoring-tool="annotations"]').click()
+  await panel.waitFor()
+  if (!(await canonicalEditorText(page)).includes('正文的句子') || (await canonicalEditorText(page)).includes('探索里的')) {
+    report.push({ journey, level: 'FAIL', what: '返回正文后稿面与切换前不一致' })
+  }
   if (await page.locator('[data-authoring-inspector="annotations"]', { hasText: '探索专属批注XYZ' }).count()) {
     report.push({ journey, level: 'FAIL', what: '探索批注泄漏进正文检查器（串写回归）' })
   }
-  const docRow = page.locator('.authoring-idea-shelf .authoring-idea-row__open').first()
+  const docRow = directory.getByRole('treeitem', { name: /速记/ }).first()
   await docRow.click()
   await page.waitForTimeout(800)
-  if (!await page.locator('.wt3-badge').count()) {
+  if (!await page.locator('.wt3-badge').count() || !(await canonicalEditorText(page)).includes('探索里的独有句子')) {
     report.push({ journey, level: 'FAIL', what: '未进入探索文档（行定位失败）' })
     return
   }
-  await page.locator('button[data-authoring-tool="annotations"]').click()
-  await page.waitForTimeout(600)
+  if (!await panel.isVisible()) await page.locator('button[data-authoring-tool="annotations"]').click()
+  await panel.waitFor()
   if (!await page.locator('[data-authoring-inspector="annotations"]', { hasText: '探索专属批注XYZ' }).count()) {
     report.push({ journey, level: 'FAIL', what: '回到探索文档后专属批注丢失' })
   }
@@ -1257,7 +1289,9 @@ const localJourneyEntries = [
 
 function selectLocalJourneyEntries(only) {
   if (!only) return localJourneyEntries
-  return localJourneyEntries.filter((entry) => entry.ids.includes(only))
+  const ids = only.split(',').map(id => id.trim())
+  if (ids.some(id => !localJourneyEntries.some(entry => entry.ids.includes(id)))) return []
+  return localJourneyEntries.filter(entry => ids.some(id => entry.ids.includes(id)))
 }
 
 async function runHarnessSelfTest(mode) {

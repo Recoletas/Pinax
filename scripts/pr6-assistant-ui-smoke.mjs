@@ -25,7 +25,7 @@ try {
     let ordinaryAnswer = false
     const requests = []
     const page = await context.newPage(); const errors = []; page.on('pageerror', error => errors.push(error.message))
-    await page.route('**/api/**', async route => {
+    await page.route(url => url.pathname.startsWith('/api/'), async route => {
       const request = route.request(); const url = new URL(request.url())
       if (url.pathname.endsWith('/capabilities')) return route.fulfill({ json: { ok: true, localFiles: false, assistantPermissions: true } })
       if (url.pathname.endsWith('/healthz')) return route.fulfill({ json: { ok: true, assistantProtocolVersion: 2 } })

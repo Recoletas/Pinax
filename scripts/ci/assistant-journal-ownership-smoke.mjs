@@ -37,7 +37,7 @@ try {
     async function openProfile() {
       context = await chromium.launchPersistentContext(profile)
       if (fallback) await context.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }))
-      await context.route('**/api/**', route => route.fulfill({ status: 503, body: 'offline' }))
+      await context.route(url => url.pathname.startsWith('/api/'), route => route.fulfill({ status: 503, body: 'offline' }))
       return context.newPage()
     }
     async function pauseCommit(page, text) {

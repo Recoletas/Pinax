@@ -13,7 +13,7 @@ page.on('pageerror', error => errors.push(error.message))
 const calls = []
 let healthDelay = 0
 let fail = false
-await page.route('**/api/**', async route => {
+await page.route(url => url.pathname.startsWith('/api/'), async route => {
   const request = route.request()
   const url = new URL(request.url())
   if (url.pathname === '/api/storyagent/healthz') { if (healthDelay) await new Promise(resolve => setTimeout(resolve, healthDelay)); return route.fulfill({ json: { ok: true } }) }

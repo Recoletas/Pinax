@@ -47,8 +47,18 @@ function documentNodes(document) {
   ))
 }
 
-function findNode(document, nodeId) {
-  return documentNodes(document).find((item) => item.nodeId === nodeId) || null
+// 一次批量重定位只展开一次对应版本的正文。索引随调用释放，避免切章或原地修订后误用旧位置。
+function annotationIndex(document) {
+  const nodes = documentNodes(document)
+  const offsets = new Map()
+  nodes.forEach(({ nodeId }, index) => {
+    if (!offsets.has(nodeId)) offsets.set(nodeId, index)
+  })
+  return { nodes, offsets }
+}
+
+function findNode(lookup, nodeId) {
+  return lookup.nodes[lookup.offsets.get(nodeId)] || null
 }
 
 function findAll(text, needle) {
@@ -159,11 +169,11 @@ export function resolveSelectionActionPosition(anchor, {
   }
 }
 
-function normalizeTarget(target, document = null) {
+function normalizeTarget(target, lookup = null) {
   if (!target || typeof target !== 'object') return null
   const nodeId = asText(target.nodeId || target.blockId).trim()
   if (!nodeId) return null
-  const location = document ? findNode(document, nodeId) : null
+  const location = lookup ? findNode(lookup, nodeId) : null
   return {
     unitId: asText(target.unitId || location?.unitId).trim() || null,
     unitRevision: Number.isFinite(Number(target.unitRevision))
@@ -181,10 +191,10 @@ function normalizeTarget(target, document = null) {
   }
 }
 
-function normalizeWritingRange(range, document = null) {
+function normalizeWritingRange(range, lookup = null) {
   if (!range || typeof range !== 'object') return null
-  const start = normalizeTarget(range.start, document)
-  const end = normalizeTarget(range.end || range.start, document)
+  const start = normalizeTarget(range.start, lookup)
+  const end = normalizeTarget(range.end || range.start, lookup)
   if (!start || !end) return null
   return {
     start: { ...start, offset: Math.max(0, Number(range.start?.offset ?? start.start) || 0) },
@@ -281,6 +291,10 @@ export function deleteWritingAnnotation(annotations, annotationId) {
 }
 
 export function normalizeWritingAnnotation(annotation, chapterId = null, document = null) {
+  return normalizeAnnotation(annotation, chapterId, document && annotationIndex(document))
+}
+
+function normalizeAnnotation(annotation, chapterId, lookup) {
   if (!annotation || typeof annotation !== 'object') return null
   const body = asText(annotation.body).trim()
   if (!body) return null
@@ -291,7 +305,7 @@ export function normalizeWritingAnnotation(annotation, chapterId = null, documen
     nodeRevision: annotation.nodeRevision ?? annotation.blockRevision,
     start: annotation.selector?.start || annotation.range?.start?.offset || 0,
     end: annotation.selector?.end || annotation.range?.end?.offset || 0
-  }, document)
+  }, lookup)
   if (!target) return null
   const selector = annotation.selector && typeof annotation.selector === 'object'
     ? {
@@ -308,7 +322,7 @@ export function normalizeWritingAnnotation(annotation, chapterId = null, documen
     chapterId: annotation.chapterId || chapterId || null,
     target,
     ...(selector ? { selector } : {}),
-    ...(annotation.range ? { range: normalizeWritingRange(annotation.range, document) } : {}),
+    ...(annotation.range ? { range: normalizeWritingRange(annotation.range, lookup) } : {}),
     kind: ['comment', 'rewrite-request', 'review-finding', 'locked-span'].includes(annotation.kind) ? annotation.kind : 'comment',
     ...(annotation.reviewType ? { reviewType: asText(annotation.reviewType) } : {}),
     ...(SEVERITIES.has(annotation.severity) ? { severity: annotation.severity } : {}),
@@ -326,9 +340,11 @@ export function normalizeWritingAnnotation(annotation, chapterId = null, documen
 }
 
 export function normalizeWritingAnnotations(annotations, chapterId = null, document = null) {
+  if (!Array.isArray(annotations) || !annotations.length) return []
+  const lookup = document && annotationIndex(document)
   const seen = new Set()
-  return (Array.isArray(annotations) ? annotations : [])
-    .map((annotation) => normalizeWritingAnnotation(annotation, chapterId, document))
+  return annotations
+    .map((annotation) => normalizeAnnotation(annotation, chapterId, lookup))
     .filter((annotation) => {
       if (!annotation || seen.has(annotation.id)) return false
       seen.add(annotation.id)
@@ -361,11 +377,11 @@ function pointFromLocation(location, offset) {
   }
 }
 
-function rangeSlice(document, startLocation, endLocation, startOffset, endOffset) {
-  const nodes = documentNodes(document)
-  const startIndex = nodes.findIndex((item) => item.nodeId === startLocation.nodeId)
-  const endIndex = nodes.findIndex((item) => item.nodeId === endLocation.nodeId)
-  if (startIndex < 0 || endIndex < startIndex) return null
+function rangeSlice(lookup, startLocation, endLocation, startOffset, endOffset) {
+  const { nodes, offsets } = lookup
+  const startIndex = offsets.get(startLocation.nodeId)
+  const endIndex = offsets.get(endLocation.nodeId)
+  if (startIndex == null || endIndex == null || endIndex < startIndex) return null
   const selectedNodes = nodes.slice(startIndex, endIndex + 1)
   const exact = selectedNodes.map((item, index) => {
     if (selectedNodes.length === 1) return item.text.slice(startOffset, endOffset)
@@ -421,10 +437,10 @@ function resolveRangeEndpoint(location, point, selector, edge) {
   return Math.max(0, Math.min(location.text.length, Number(point.offset) || 0))
 }
 
-function resolveAnnotationRangeOnDocument(annotation, document) {
+function resolveAnnotationRangeOnDocument(annotation, lookup) {
   const range = annotation.range
-  const startLocation = findNode(document, range?.start?.nodeId)
-  const endLocation = findNode(document, range?.end?.nodeId)
+  const startLocation = findNode(lookup, range?.start?.nodeId)
+  const endLocation = findNode(lookup, range?.end?.nodeId)
   if (!startLocation || !endLocation) {
     return { ...annotation, status: 'orphaned', resolution: 'range-missing-node' }
   }
@@ -465,7 +481,7 @@ function resolveAnnotationRangeOnDocument(annotation, document) {
     return { ...annotation, status: 'orphaned', resolution: 'range-quote-not-found' }
   }
 
-  const slice = rangeSlice(document, startLocation, endLocation, startOffset, endOffset)
+  const slice = rangeSlice(lookup, startLocation, endLocation, startOffset, endOffset)
   if (!slice) return { ...annotation, status: 'orphaned', resolution: 'range-order-invalid' }
   const startSelector = endpointSelector(
     startLocation,
@@ -507,9 +523,9 @@ function resolveAnnotationRangeOnDocument(annotation, document) {
   }
 }
 
-function resolveAnnotationOnDocument(annotation, document) {
-  if (annotation.range) return resolveAnnotationRangeOnDocument(annotation, document)
-  const location = findNode(document, annotation.target.nodeId)
+function resolveAnnotationOnDocument(annotation, lookup) {
+  if (annotation.range) return resolveAnnotationRangeOnDocument(annotation, lookup)
+  const location = findNode(lookup, annotation.target.nodeId)
   if (!location) return { ...annotation, status: 'orphaned', resolution: 'missing-node' }
   if (annotation.target.unitId && annotation.target.unitId !== location.unitId) {
     return { ...annotation, status: 'orphaned', resolution: 'unit-mismatch' }
@@ -541,17 +557,18 @@ function resolveAnnotationOnDocument(annotation, document) {
 }
 
 export function resolveWritingAnnotation(annotation, document) {
-  const normalized = normalizeWritingAnnotation(annotation, annotation?.chapterId, document)
-  return normalized ? resolveAnnotationOnDocument(normalized, document) : null
+  const lookup = annotationIndex(document)
+  const normalized = normalizeAnnotation(annotation, annotation?.chapterId, lookup)
+  return normalized ? resolveAnnotationOnDocument(normalized, lookup) : null
 }
 
-function getUniqueQuoteMatches(exact, document, unitId = null) {
-  return documentNodes(document)
+function getUniqueQuoteMatches(exact, lookup, unitId = null) {
+  return lookup.nodes
     .filter((item) => !unitId || item.unitId === unitId)
     .flatMap((location) => findAll(location.text, exact).map((start) => ({ location, start })))
 }
 
-function applySplitTransitionToRange(annotation, document, splitNode) {
+function applySplitTransitionToRange(annotation, lookup, splitNode) {
   const range = annotation.range
   const oldNodeId = splitNode?.oldNodeId
   const newNodeId = splitNode?.newNodeId
@@ -573,28 +590,28 @@ function applySplitTransitionToRange(annotation, document, splitNode) {
 
   const mapPoint = (point, edge) => {
     if (point?.nodeId !== oldNodeId) {
-      const location = findNode(document, point?.nodeId)
+      const location = findNode(lookup, point?.nodeId)
       return location ? { location, offset: Math.max(0, Number(point?.offset) || 0) } : null
     }
     const offset = Math.max(0, Number(point.offset) || 0)
     // 结束点恰在 split 边界仍属于左侧；开始点恰在边界属于右侧。
     const movesRight = edge === 'start' ? offset >= splitOffset : offset > splitOffset
-    const location = findNode(document, movesRight ? newNodeId : oldNodeId)
+    const location = findNode(lookup, movesRight ? newNodeId : oldNodeId)
     if (!location) return null
     return { location, offset: movesRight ? offset - splitOffset : offset }
   }
   const mappedStart = mapPoint(range.start, 'start')
   const mappedEnd = mapPoint(range.end, 'end')
-  return relocateTransitionRange(annotation, document, mappedStart, mappedEnd, 'split-offset')
+  return relocateTransitionRange(annotation, lookup, mappedStart, mappedEnd, 'split-offset')
 }
 
-function relocateTransitionRange(annotation, document, mappedStart, mappedEnd, resolution) {
+function relocateTransitionRange(annotation, lookup, mappedStart, mappedEnd, resolution) {
   const range = annotation.range
   if (!mappedStart || !mappedEnd) {
     return { ...annotation, status: 'orphaned', resolution: 'range-missing-node', updatedAt: now() }
   }
   const slice = rangeSlice(
-    document,
+    lookup,
     mappedStart.location,
     mappedEnd.location,
     mappedStart.offset,
@@ -646,21 +663,21 @@ function relocateTransitionRange(annotation, document, mappedStart, mappedEnd, r
   }
 }
 
-function applyTransition(annotation, document, transition) {
+function applyTransition(annotation, lookup, transition) {
   const nodeId = annotation.target.nodeId
   const joined = transition?.joinedNode
   if (joined?.from && joined.to) {
     const range = annotation.range
     if (range && [range.start.nodeId, range.end.nodeId, ...range.nodeIds].includes(joined.from)) {
       const endpoint = point => ({
-        location: findNode(document, point.nodeId === joined.from ? joined.to : point.nodeId),
+        location: findNode(lookup, point.nodeId === joined.from ? joined.to : point.nodeId),
         offset: point.offset + (point.nodeId === joined.from ? joined.offset : 0)
       })
       const start = endpoint(range.start), end = endpoint(range.end)
-      return relocateTransitionRange(annotation, document, start.location && start, end.location && end, 'join-offset')
+      return relocateTransitionRange(annotation, lookup, start.location && start, end.location && end, 'join-offset')
     }
     if (nodeId === joined.from) {
-      const location = findNode(document, joined.to)
+      const location = findNode(lookup, joined.to)
       if (location) {
         const start = joined.offset + annotation.target.start
         const end = joined.offset + annotation.target.end
@@ -689,7 +706,7 @@ function applyTransition(annotation, document, transition) {
   if (transition?.type === 'split' && annotation.range) {
     const transitionedRange = applySplitTransitionToRange(
       annotation,
-      document,
+      lookup,
       transition.splitNode
     )
     if (transitionedRange) return transitionedRange
@@ -705,7 +722,7 @@ function applyTransition(annotation, document, transition) {
     }
 
     const targetNodeId = fullyRight ? transition.splitNode.newNodeId : nodeId
-    const location = findNode(document, targetNodeId)
+    const location = findNode(lookup, targetNodeId)
     if (!location) return { ...annotation, status: 'orphaned', resolution: 'missing-node', updatedAt: now() }
     const nextStart = fullyRight ? start - splitOffset : start
     const nextEnd = fullyRight ? end - splitOffset : end
@@ -754,9 +771,31 @@ function applyTransition(annotation, document, transition) {
   return next
 }
 
+// 仅复用上次由本模块校验过的不可变快照。导入、批注编辑和结构事务仍走完整校验。
+const reconciledByDocument = new WeakMap()
+
+function unchangedQuote(annotation, before, after) {
+  if (annotation.range || annotation.status === 'orphaned' || annotation.resolution !== 'node-quote') return null
+  const id = annotation.target.nodeId
+  const old = findNode(before, id)
+  const next = findNode(after, id)
+  if (!old || !next || old.unitId !== next.unitId || old.nodeRevision !== next.nodeRevision || old.text !== next.text) return null
+  if (annotation.target.unitRevision === next.unitRevision) return annotation
+  return { ...annotation, target: { ...annotation.target, unitRevision: next.unitRevision } }
+}
+
 export function reconcileWritingAnnotations(annotations, document, chapterId = null, previousDocument = null, transition = null) {
-  return normalizeWritingAnnotations(annotations, chapterId, previousDocument).map((annotation) => {
-    const transitioned = applyTransition(annotation, document, transition)
+  if (!Array.isArray(annotations)) return []
+  if (!annotations.length) return annotations
+  const prior = reconciledByDocument.get(previousDocument)
+  const reuse = !transition && prior?.items === annotations && prior.chapterId === chapterId
+  const normalized = reuse ? annotations : normalizeWritingAnnotations(annotations, chapterId, previousDocument)
+  const lookup = annotationIndex(document)
+  const before = reuse && annotationIndex(previousDocument)
+  const result = normalized.map((annotation) => {
+    const unchanged = before && unchangedQuote(annotation, before, lookup)
+    if (unchanged) return unchanged
+    const transitioned = applyTransition(annotation, lookup, transition)
     if (transition?.joinedNode && transitioned !== annotation && transitioned.resolution === 'join-offset') return transitioned
     if ([
       'split-offset',
@@ -764,14 +803,14 @@ export function reconcileWritingAnnotations(annotations, document, chapterId = n
       'unit-content-cleared',
       'unit-content-replaced'
     ].includes(transitioned.resolution)) return transitioned
-    const resolved = resolveAnnotationOnDocument(transitioned, document)
+    const resolved = resolveAnnotationOnDocument(transitioned, lookup)
     if (resolved.status !== 'orphaned') return resolved
     // range 有独立的双端点 selector；其中任一端无法唯一解析时不能再退化
     // 成 target 的单节点模糊匹配，否则会把跨段批注缩到一个碰巧同词的点。
     if (transitioned.range) return resolved
     const exact = annotation.selector?.exact
     if (!exact) return resolved
-    const matches = getUniqueQuoteMatches(exact, document, transitioned.target.unitId)
+    const matches = getUniqueQuoteMatches(exact, lookup, transitioned.target.unitId)
     if (matches.length !== 1) return { ...resolved, status: 'orphaned', resolution: matches.length ? 'ambiguous-quote' : 'quote-not-found' }
     const { location, start } = matches[0]
     return {
@@ -791,6 +830,9 @@ export function reconcileWritingAnnotations(annotations, document, chapterId = n
       updatedAt: now()
     }
   })
+  const items = reuse && result.every((item, i) => item === annotations[i]) ? annotations : result
+  if (document && typeof document === 'object') reconciledByDocument.set(document, { items, chapterId })
+  return items
 }
 
 export function updateWritingAnnotationStatus(annotations, annotationId, status) {
@@ -810,5 +852,6 @@ export function getWritingAnnotationLabel(annotation) {
 }
 
 export function getWritingAnnotationBlock(document, annotation) {
-  return findNode(document, annotation?.target?.nodeId || annotation?.nodeId || annotation?.blockId)?.node || null
+  const id = annotation?.target?.nodeId || annotation?.nodeId || annotation?.blockId
+  return documentNodes(document).find(item => item.nodeId === id)?.node || null
 }

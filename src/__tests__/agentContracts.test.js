@@ -54,12 +54,6 @@ import {
   buildMaterialsAgentContext
 } from '../services/agents/creativeGraphAgentContext'
 import { buildAuthoringSceneDirectionEnvelope } from '../services/agents/authoring/authoringSceneDirectionPlanner.js'
-import { prepareMaterialAgentTransaction } from '../services/agents/creativeGraphAgentActions'
-import {
-  canUndoCanvasAgentTransaction,
-  prepareCanvasAgentTransaction,
-  restoreCanvasAgentTransaction
-} from '../services/agents/canvasAgentTransaction'
 import { buildExperienceAgentContext } from '../services/agents/experienceAgentContext'
 import { validateExperienceAgentResult } from '../services/agents/experienceAgentResults'
 import { buildStoryboardAgentContext } from '../services/agents/storyboardAgentContext'
@@ -776,52 +770,6 @@ describe('agentContracts', function () {
       { id: 'selected', title: '当前素材', content: 'VISIBLE MATERIAL', kind: 'inspiration', status: 'accepted', sourceRefs: [] },
       { id: 'related', title: '关联素材', content: 'RELATED MATERIAL', kind: 'event', status: 'accepted', sourceRefs: [] }
     ]
-    var classificationTransaction = prepareMaterialAgentTransaction([{
-      type: 'material-classification',
-      payload: { changes: [{ assetId: 'selected', kind: 'event' }] }
-    }], materialAssets)
-    expect(classificationTransaction).toMatchObject({
-      ok: true,
-      operations: [{ type: 'update', assetId: 'selected', patch: { kind: 'event' } }]
-    })
-    expect(prepareMaterialAgentTransaction([{
-      type: 'material-relations',
-      payload: { links: [{ sourceId: 'selected', targetId: 'outside', relation: 'place' }] }
-    }], materialAssets)).toMatchObject({ ok: false, reason: 'invalid-relation-target' })
-    expect(prepareMaterialAgentTransaction([{
-      type: 'material-split',
-      payload: {
-        sourceAssetId: 'selected',
-        parts: [
-          { title: '发现信号', content: '发现异常信号。', kind: 'event' },
-          { title: '人物判断', content: '陆晨曦确认信号异常。', kind: 'character-fact' }
-        ]
-      }
-    }], materialAssets)).toMatchObject({
-      ok: true,
-      operations: [
-        { type: 'create', asset: { title: '发现信号', kind: 'event' } },
-        { type: 'create', asset: { title: '人物判断', kind: 'character-fact' } },
-        { type: 'update', assetId: 'selected', patch: { status: 'archived' } }
-      ]
-    })
-    expect(prepareMaterialAgentTransaction([{
-      type: 'material-relations',
-      payload: {
-        links: [{
-          sourceId: 'selected',
-          targetId: 'related',
-          relation: 'place',
-          reason: '都发生在雾港'
-        }]
-      }
-    }], materialAssets)).toMatchObject({
-      ok: true,
-      operations: expect.arrayContaining([
-        expect.objectContaining({ type: 'update', assetId: 'selected' }),
-        expect.objectContaining({ type: 'update', assetId: 'related' })
-      ])
-    })
     var materialResponse = createAdvisorTaskResponse({
       taskType: 'materials.classify',
       advice: JSON.stringify({
@@ -3204,79 +3152,6 @@ describe('agentContracts', function () {
     })
     expect(canvasContext.cards.map(function (card) { return card.id })).toEqual(['selected', 'neighbor'])
     expect(JSON.stringify(canvasContext.context)).not.toContain('NON NEIGHBOR SECRET')
-    var canvasCards = [
-      { id: 'selected', content: 'SELECTED NODE', x: 100, y: 100 },
-      { id: 'neighbor', content: 'DIRECT NEIGHBOR', x: 360, y: 100 },
-      { id: 'hidden', content: 'NON NEIGHBOR SECRET', x: 900, y: 900 }
-    ]
-    var canvasEdges = [{
-      id: 'edge-1',
-      sourceId: 'selected',
-      targetId: 'neighbor',
-      type: 'continuation',
-      label: 'preserve metadata'
-    }]
-    var canvasTransaction = prepareCanvasAgentTransaction([
-      {
-        type: 'canvas-layout',
-        payload: { moves: [{ cardId: 'selected', x: 140, y: 180 }] }
-      },
-      {
-        type: 'canvas-transition',
-        payload: {
-          changes: [{
-            operation: 'upsert',
-            sourceId: 'selected',
-            targetId: 'neighbor',
-            edgeType: 'match_cut'
-          }]
-        }
-      }
-    ], canvasCards, canvasEdges, {
-      allowedCardIds: ['selected', 'neighbor'],
-      selectedCardId: 'selected',
-      now: 100
-    })
-    expect(canvasTransaction).toMatchObject({
-      ok: true,
-      cards: [
-        { id: 'selected', x: 140, y: 180 },
-        { id: 'neighbor', x: 360, y: 100 },
-        { id: 'hidden', x: 900, y: 900 }
-      ],
-      edges: [{
-        id: 'edge-1',
-        sourceId: 'selected',
-        targetId: 'neighbor',
-        type: 'match_cut',
-        label: 'preserve metadata'
-      }]
-    })
-    expect(canvasTransaction.receipt.beforeEdgesData[0].label).toBe('preserve metadata')
-    expect(canUndoCanvasAgentTransaction(
-      canvasTransaction.cards,
-      canvasTransaction.edges,
-      canvasTransaction.receipt
-    )).toBe(true)
-    expect(restoreCanvasAgentTransaction(canvasTransaction.cards, canvasTransaction.receipt)[0]).toMatchObject({
-      id: 'selected',
-      x: 100,
-      y: 100
-    })
-    expect(prepareCanvasAgentTransaction([{
-      type: 'canvas-relations',
-      payload: {
-        changes: [{
-          operation: 'upsert',
-          sourceId: 'selected',
-          targetId: 'hidden',
-          edgeType: 'parallel'
-        }]
-      }
-    }], canvasCards, canvasEdges, {
-      allowedCardIds: ['selected', 'neighbor'],
-      now: 100
-    })).toMatchObject({ ok: false, reason: 'invalid-edge-change' })
     var canvasResponse = createAdvisorTaskResponse({
       taskType: 'canvas.organize',
       advice: JSON.stringify({

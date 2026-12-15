@@ -1,4 +1,5 @@
 <script setup>
+import { buildProjectDirectoryIndex, collectVisibleDirectoryRows, collectValidMoveDestinations } from '../../services/workspace/projectDirectoryTreeIndex.js'
 import { workspaceLayoutStorage } from '../../services/workspace/workspaceLayoutStorage.js'
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -75,20 +76,15 @@ const catalog = computed(() => [
   ...assets.value.map(item => ({ title: item.title || '未命名素材', label: item.kind === 'reference-image' || item.mediaAssetId ? '图片' : '素材', icon: 'image', folder: 'assets', readonly: true, resource: resource('asset', item.id) }))
 ])
 const rows = computed(() => directoryRows(directory.value, catalog.value, { worldbook: props.worldbook }))
-const chosen = computed(() => rows.value.find(row => row.key === selectedKey.value))
+const directoryIndex = computed(() => buildProjectDirectoryIndex(rows.value))
+const chosen = computed(() => directoryIndex.value.byKey.get(selectedKey.value))
 const filtering = computed(() => Boolean(query.value.trim() || filter.value))
 const visible = computed(() => {
   const all = rows.value
   if (filtering.value) return all.filter(row => !row.folder && (!filter.value || (filter.value === 'source' ? row.readonly && ['source', 'entry'].includes(row.resource.type) : filter.value === 'entry' ? row.resource.type === 'entry' && !row.readonly : row.resource.type === filter.value)) && `${row.title} ${row.label} ${row.path}`.toLocaleLowerCase().includes(query.value.trim().toLocaleLowerCase())).map(row => ({ ...row, depth: 0 }))
-  const result = []
-  function walk(parentId, depth) {
-    for (const row of all.filter(item => item.parentId === parentId).sort((a, b) => a.order - b.order || Number(b.folder || false) - Number(a.folder || false))) {
-      result.push({ ...row, depth })
-      if (row.folder && !closed.value.has(row.id)) walk(row.id, depth + 1)
-    }
-  }
-  walk('', 0); return result
+  return collectVisibleDirectoryRows(directoryIndex.value, closed.value)
 })
+const hasFocusedRow = computed(() => visible.value.some(row => row.key === focusedKey.value))
 const treeRows = computed(() => {
   const list = [...visible.value]
   if (!folderDraft.value) return list
@@ -101,18 +97,10 @@ const selectedKeys = computed(() => new Set([selectedKey.value, ...(chosen.value
 const links = computed(() => directory.value.links.filter(link => selectedKeys.value.has(link.from) || selectedKeys.value.has(link.to)).map(link => {
   const incoming = selectedKeys.value.has(link.to)
   const key = incoming ? link.from : link.to
-  return { link, incoming, row: rows.value.find(row => row.key === key || row.aliases?.includes(key)) }
+  return { link, incoming, row: directoryIndex.value.byLink.get(key) }
 }))
 const linkOptions = computed(() => rows.value.filter(row => !row.folder && row.key !== selectedKey.value && `${row.title} ${row.label} ${row.path}`.toLocaleLowerCase().includes(linkQuery.value.trim().toLocaleLowerCase())))
-const destinations = computed(() => rows.value.filter(row => {
-  if (!row.folder || row.virtual) return false
-  let current = row
-  while (current) {
-    if (current.key === selectedKey.value) return false
-    current = rows.value.find(item => item.folder && item.id === current.parentId)
-  }
-  return true
-}))
+const destinations = computed(() => collectValidMoveDestinations(directoryIndex.value, selectedKey.value))
 const activeKey = computed(() => {
   const active = host?.state.hidden ? null : host?.state.views.find(view => view.id === host.state.mainModuleId)
   if (active?.resource?.type === 'settings-editor' && active.resource.entryId) return directoryResourceKey(resource('entry', active.resource.entryId))
@@ -120,9 +108,14 @@ const activeKey = computed(() => {
   if (active && !['chapter', 'exploration'].includes(active.resource.type)) return directoryResourceKey(active.resource)
   return directoryResourceKey(resource(props.activeIdeaId ? 'exploration' : 'chapter', props.activeIdeaId || props.activeChapterId))
 })
-watch([activeKey, rows], ([key, items]) => {
-  let parent = items.find(row => row.key === key || row.aliases?.includes(key))?.parentId
-  while (parent) { closed.value.delete(parent); parent = items.find(folder => folder.folder && folder.id === parent)?.parentId }
+watch([activeKey, directoryIndex], ([key, index]) => {
+  let parent = index.byLink.get(key)?.parentId
+  const seen = new Set()
+  while (parent && !seen.has(parent)) {
+    seen.add(parent)
+    closed.value.delete(parent)
+    parent = index.folders.get(parent)?.parentId
+  }
 }, { flush: 'post' })
 function isActiveRow(row) { return row.key === activeKey.value || row.aliases?.includes(activeKey.value) }
 function reload() {
@@ -136,7 +129,7 @@ function restoreView() {
   try {
     const value = JSON.parse(workspaceLayoutStorage().getItem(viewStorageKey()))
     knownCategories = new Set(Array.isArray(value?.categoryGroups) ? value.categoryGroups : [])
-    const saved = Array.isArray(value?.closed) ? value.closed.filter(id => typeof id === 'string' && (id.startsWith('worldbook-category:') || rows.value.some(folder => folder.folder && folder.id === id))) : []
+    const saved = Array.isArray(value?.closed) ? value.closed.filter(id => typeof id === 'string' && (id.startsWith('worldbook-category:') || directoryIndex.value.folders.has(id))) : []
     closed.value = new Set([...saved, ...(!value?.groupedDefault ? rows.value.filter(folder => folder.folder && folder.id !== 'manuscript').map(folder => folder.id) : [])])
   } catch { knownCategories = new Set(); closed.value = new Set() /* Display preferences never block access to original content. */ }
   initializeCategories(rows.value)
@@ -281,7 +274,7 @@ async function removeSelectedChapters() {
   opening.value = true
   try {
     if (await props.deleteChapters(targets) === false) error.value = tr('部分章节未能删除，请检查当前文稿及存储状态')
-    batchKeys.value = new Set([...batchKeys.value].filter(key => rows.value.some(row => row.key === key)))
+    batchKeys.value = new Set([...batchKeys.value].filter(key => directoryIndex.value.byKey.has(key)))
     if (!batchKeys.value.size) leaveBatchMode()
     closeTools()
   } catch (cause) { error.value = cause.message }
@@ -295,7 +288,7 @@ async function open(row, group = 'main') {
   opening.value = true; error.value = ''
   try {
     if (props.beforeOpen && await props.beforeOpen() === false || !await host.prepareOpen(group)) { error.value = host.state.notice || '请先处理当前文稿的保存或待确认内容。'; return }
-    if (props.bookId !== bookId || !rows.value.some(item => item.key === row.key)) return
+    if (props.bookId !== bookId || !directoryIndex.value.byKey.has(row.key)) return
     const ref = row.resource.type === 'entry' && !row.readonly ? { ...row.resource, type: 'settings-editor', id: '', entryId: row.resource.id, settingsView: 'detail', settingsCategory: '', focusEntry: true, entryRequestId: crypto.randomUUID() } : row.resource
     if (!await host.openAt(ref, group)) error.value = host.state.notice || '未能打开，请先处理当前修改。'
     else { host.state.directoryOpen = false; closeTools() }
@@ -303,7 +296,7 @@ async function open(row, group = 'main') {
   finally { opening.value = false }
 }
 function creationParent(folderId) {
-  if (chosen.value) { const parent = chosen.value.folder ? chosen.value.id : chosen.value.parentId; return rows.value.find(row => row.folder && row.id === parent)?.virtual ? 'settings' : parent }
+  if (chosen.value) { const parent = chosen.value.folder ? chosen.value.id : chosen.value.parentId; return directoryIndex.value.folders.get(parent)?.virtual ? 'settings' : parent }
   return directory.value.folders.some(folder => folder.id === folderId) ? folderId : ''
 }
 /** 导入章节：与「导入资料」同一套选文件逻辑，换成往当前作品建章节的出口。 */
@@ -326,10 +319,10 @@ async function createContent(type) {
     if (props.bookId !== bookId) return
     if (!ref) { error.value = '未能新建，请先处理当前文稿。'; return }
     await nextTick()
-    const row = rows.value.find(item => item.key === directoryResourceKey(ref))
+    const row = directoryIndex.value.byKey.get(directoryResourceKey(ref))
     if (row) {
       const saved = move(row, parentId, rows.value.length + 1)
-      select(row); reveal(rows.value.find(item => item.key === row.key) || row)
+      select(row); reveal(directoryIndex.value.byKey.get(row.key) || row)
       if (!saved) error.value = `内容已新建，但归档未成功。${error.value}`
     }
     host.showPrimary()
@@ -353,7 +346,7 @@ async function startCreation(type) {
   if (opening.value || creation.value) return
   const bookId = props.bookId
   const parentId = creationParent(type === 'entry' ? 'settings' : 'sources')
-  const parent = rows.value.find(item => item.folder && item.id === parentId)
+  const parent = directoryIndex.value.folders.get(parentId)
   const path = parent ? [parent.path, parent.title].filter(Boolean).join(' / ') : ''
   const initialType = chosen.value?.virtual ? chosen.value.id.split(':').at(-1) : 'general'
   opening.value = true
@@ -382,7 +375,7 @@ async function createdResources(resources) {
     directory.value = saveDirectory(target.bookId, previous, next)
     query.value = ''; filter.value = ''
     let ancestor = parentId
-    while (ancestor) { closed.value.delete(ancestor); ancestor = directory.value.folders.find(folder => folder.id === ancestor)?.parentId }
+    while (ancestor) { closed.value.delete(ancestor); ancestor = directoryIndex.value.folders.get(ancestor)?.parentId }
     selectedKey.value = directoryResourceKey(resources[0])
     if (target.type === 'entry') {
       const ref = resources[0]
@@ -393,7 +386,7 @@ async function createdResources(resources) {
   } catch (cause) { error.value = `内容已保存，但目录归档未完成。${cause.message || '请刷新目录后重新移动。'}` }
   finally { creation.value = null; opening.value = false }
 }
-function ownerParent(id) { return rows.value.find(row => row.folder && row.id === id)?.virtual ? 'settings' : id }
+function ownerParent(id) { return directoryIndex.value.folders.get(id)?.virtual ? 'settings' : id }
 async function beginFolder() {
   const parentId = creationParent('')
   folderDraft.value = { bookId: props.bookId, parentId }
@@ -411,7 +404,7 @@ function folder() {
   const next = JSON.parse(JSON.stringify(directory.value))
   const id = `folder-${crypto.randomUUID()}`
   next.folders.push({ id, name: newName.value.trim(), parentId, order: rows.value.filter(row => row.parentId === parentId).reduce((max, row) => Math.max(max, row.order), -1) + 1 })
-  if (mutate(next)) { newName.value = ''; folderDraft.value = null; selectedKey.value = `folder:${id}`; reveal(rows.value.find(row => row.key === selectedKey.value)) }
+  if (mutate(next)) { newName.value = ''; folderDraft.value = null; selectedKey.value = `folder:${id}`; reveal(chosen.value) }
 }
 async function beginRename() {
   if (!chosen.value?.folder || chosen.value.virtual) return
@@ -440,12 +433,13 @@ function reorder(delta) {
 function sortFolder(mode) {
   if (!chosen.value?.folder || chosen.value.virtual) return
   const siblings = rows.value.filter(item => !item.virtual && item.parentId === chosen.value.id)
+  const titles = mode === 'chapter' ? new Map(props.chapters.map(item => [String(item.id), item.title])) : null
   const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
   siblings.sort((a, b) => {
     if (a.folder !== b.folder) return Number(b.folder) - Number(a.folder)
     if (mode === 'chapter') {
-      const aTitle = props.chapters.find(item => String(item.id) === a.resource?.id)?.title || a.title
-      const bTitle = props.chapters.find(item => String(item.id) === b.resource?.id)?.title || b.title
+      const aTitle = titles.get(a.resource?.id) || a.title
+      const bTitle = titles.get(b.resource?.id) || b.title
       const ai = chapterTitleOrdinal(aTitle), bi = chapterTitleOrdinal(bTitle)
       if (ai !== null || bi !== null) return (ai ?? Infinity) - (bi ?? Infinity) || collator.compare(aTitle, bTitle)
     }
@@ -456,7 +450,7 @@ function sortFolder(mode) {
   if (mutate(next)) closeTools(true)
 }
 function renameFolder() {
-  const row = rows.value.find(item => item.key === renameKey.value)
+  const row = directoryIndex.value.byKey.get(renameKey.value)
   if (!row?.folder || !rename.value.trim()) return
   const next = JSON.parse(JSON.stringify(directory.value))
   const target = next.folders.find(item => item.id === row.id)
@@ -484,7 +478,7 @@ function addLink() {
 function removeLink(link) { mutate({ ...directory.value, links: directory.value.links.filter(item => item.from !== link.from || item.to !== link.to) }) }
 function reveal(row) {
   query.value = ''; filter.value = ''; let parent = row.parentId
-  while (parent) { closed.value.delete(parent); parent = rows.value.find(item => item.folder && item.id === parent)?.parentId }
+  while (parent) { closed.value.delete(parent); parent = directoryIndex.value.folders.get(parent)?.parentId }
   closeTools(); focusRow(row.key)
 }
 async function focusRow(key) { focusedKey.value = key; await nextTick(); [...tree.value?.querySelectorAll('[role="treeitem"]') || []].find(node => node.dataset.key === key)?.focus() }
@@ -504,7 +498,7 @@ function keydown(event, row) {
   else if (event.key === 'Home') next = visible.value[0]
   else if (event.key === 'End') next = visible.value.at(-1)
   else if (event.key === 'ArrowRight' && row.folder) { if (closed.value.has(row.id)) toggle(row); else next = visible.value[index + 1] }
-  else if (event.key === 'ArrowLeft') { if (row.folder && !closed.value.has(row.id)) toggle(row); else next = rows.value.find(item => item.folder && item.id === row.parentId) }
+  else if (event.key === 'ArrowLeft') { if (row.folder && !closed.value.has(row.id)) toggle(row); else next = directoryIndex.value.folders.get(row.parentId) }
   else if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); void open(row); return }
   else return
   event.preventDefault(); if (next) void focusRow(next.key)
@@ -520,17 +514,17 @@ function drag(event, row) {
   event.dataTransfer.effectAllowed = 'move'
 }
 function dropTarget(event, row) {
-  const item = rows.value.find(item => item.key === dragged.value?.key)
+  const item = directoryIndex.value.byKey.get(dragged.value?.key)
   if (!item || dragged.value.bookId !== props.bookId || row?.virtual || row?.pending || row?.key === item.key || filtering.value) return null
   const rect = row ? event.currentTarget.getBoundingClientRect() : null
   const fraction = rect ? (event.clientY - rect.top) / rect.height : 0
   const edge = !row ? 'root' : row.folder && fraction >= .25 && fraction <= .75 ? 'inside' : fraction < .5 ? 'before' : 'after'
   const parentId = row ? ownerParent(edge === 'inside' ? row.id : row.parentId) : ''
-  if (row && rows.value.some(folder => folder.id === row.parentId && folder.virtual) && item.parentId !== row.parentId) return null
+  if (row && directoryIndex.value.folders.get(row.parentId)?.virtual && item.parentId !== row.parentId) return null
   let ancestor = parentId
   while (ancestor) {
     if (item.folder && ancestor === item.id) return null
-    ancestor = directory.value.folders.find(folder => folder.id === ancestor)?.parentId || ''
+    ancestor = directoryIndex.value.folders.get(ancestor)?.parentId || ''
   }
   return { item, row, parentId, edge, key: row?.key || 'root' }
 }
@@ -589,7 +583,7 @@ function drop(event, row = null) {
       <form v-if="row.pending" class="directory-row directory-folder-draft" :style="{ paddingInlineStart: `${27 + row.depth * 14}px` }" @submit.prevent="folder" @keydown.esc.stop.prevent="cancelFolderEdit">
         <WorkbenchIcon name="folder" :size="16" /><input data-directory-edit v-model="newName" :aria-label="tr('文件夹名称')" :placeholder="tr('文件夹名称')" maxlength="120" required /><button type="submit" :aria-label="tr('新建文件夹')">↵</button>
       </form>
-      <div v-else role="treeitem" :aria-level="row.depth + 1" :aria-expanded="row.folder ? !closed.has(row.id) : undefined" :aria-selected="(batchMode ? batchKeys.has(row.key) : row.key === selectedKey)" :aria-current="isActiveRow(row) ? 'page' : undefined" :aria-label="`${row.title} · ${tr(row.label)}${row.readonly ? ' · 只读' : ''}`" :tabindex="row.key === focusedKey || (!visible.some(item => item.key === focusedKey) && index === 0) ? 0 : -1" :data-key="row.key" :title="`${row.path ? row.path + ' / ' : ''}${row.title} · ${tr(row.label)}${row.readonly ? ' · 只读' : ''}`" class="directory-row" :data-resource-type="row.resource?.type" :data-setting-type="row.settingType" :class="{ 'is-active': isActiveRow(row), 'is-selected': (batchMode ? batchKeys.has(row.key) : row.key === selectedKey), 'is-folder': row.folder, 'is-category': row.virtual, 'drop-before': dropHint?.key === row.key && dropHint.edge === 'before', 'drop-after': dropHint?.key === row.key && dropHint.edge === 'after', 'drop-inside': dropHint?.key === row.key && dropHint.edge === 'inside' }" :style="{ paddingInlineStart: `${8 + row.depth * 14}px` }"  :draggable="!batchMode && !row.virtual && !filtering && !folderDraft && !renameKey" @focus="focusedKey = row.key" @click="pickChapter(row, $event)" @contextmenu.stop.prevent="showTools(row, $event)" @keydown="keydown($event, row)" @dragstart="drag($event, row)" @dragend="endDrag" @dragover.stop="dragOver($event, row)" @drop.stop="drop($event, row)">
+      <div v-else role="treeitem" :aria-level="row.depth + 1" :aria-expanded="row.folder ? !closed.has(row.id) : undefined" :aria-selected="(batchMode ? batchKeys.has(row.key) : row.key === selectedKey)" :aria-current="isActiveRow(row) ? 'page' : undefined" :aria-label="`${row.title} · ${tr(row.label)}${row.readonly ? ' · 只读' : ''}`" :tabindex="row.key === focusedKey || (!hasFocusedRow && index === 0) ? 0 : -1" :data-key="row.key" :title="`${row.path ? row.path + ' / ' : ''}${row.title} · ${tr(row.label)}${row.readonly ? ' · 只读' : ''}`" class="directory-row" :data-resource-type="row.resource?.type" :data-setting-type="row.settingType" :class="{ 'is-active': isActiveRow(row), 'is-selected': (batchMode ? batchKeys.has(row.key) : row.key === selectedKey), 'is-folder': row.folder, 'is-category': row.virtual, 'drop-before': dropHint?.key === row.key && dropHint.edge === 'before', 'drop-after': dropHint?.key === row.key && dropHint.edge === 'after', 'drop-inside': dropHint?.key === row.key && dropHint.edge === 'inside' }" :style="{ paddingInlineStart: `${8 + row.depth * 14}px` }"  :draggable="!batchMode && !row.virtual && !filtering && !folderDraft && !renameKey" @focus="focusedKey = row.key" @click="pickChapter(row, $event)" @contextmenu.stop.prevent="showTools(row, $event)" @keydown="keydown($event, row)" @dragstart="drag($event, row)" @dragend="endDrag" @dragover.stop="dragOver($event, row)" @drop.stop="drop($event, row)">
         <input v-if="batchMode && row.resource?.type === 'chapter'" type="checkbox" class="directory-chapter-check" :checked="batchKeys.has(row.key)" :aria-label="tr('选择章节')" @click.stop="pickChapter(row, { ctrlKey: true })" @keydown.stop />
         <WorkbenchIcon v-if="row.folder" name="chevron-down" :size="11" class="directory-chevron" :class="{ closed: closed.has(row.id) }" /><span v-else class="directory-indent"></span><WorkbenchIcon :name="row.folder && !closed.has(row.id) && !row.virtual && row.id !== 'settings' ? 'folder-open' : row.icon" :size="16" /><form v-if="renameKey === row.key" class="directory-rename" @click.stop @submit.stop.prevent="renameFolder" @keydown.esc.stop.prevent="cancelFolderEdit"><input data-directory-edit v-model="rename" :aria-label="tr('重命名文件夹')" maxlength="120" required /><button type="submit" :aria-label="tr('保存名称')">↵</button></form><span v-else class="directory-name" :class="{ 'directory-name--chapter': row.resource?.type === 'chapter' && chapterNameParts(row.title).ordinal }"><template v-if="row.resource?.type === 'chapter' && chapterNameParts(row.title).ordinal"><span class="directory-ordinal">{{ chapterNameParts(row.title).ordinal }}</span><span class="directory-title">{{ chapterNameParts(row.title).name }}</span></template><template v-else>{{ row.title }}</template><small v-if="filtering && row.path">{{ row.path }}</small></span><button v-if="!renameKey" type="button" class="directory-row-more" :aria-label="tr('管理 {name}', { name: row.title })" :title="tr('更多操作')" @click.stop="showTools(row, $event)" @dragstart.stop.prevent><WorkbenchIcon name="more" :size="15" /></button>
       </div>

@@ -7,7 +7,7 @@ export async function checkWorldModelWorkspace(browser, base, { screenshot } = {
     page.setDefaultTimeout(12000)
     const errors = []
     page.on('pageerror', err => errors.push(err.message))
-    await page.route('**/api/**', route => route.fulfill({ json: { ok: true, projects: [] } }))
+    await page.route(url => url.pathname.startsWith('/api/'), route => route.fulfill({ json: { ok: true, projects: [] } }))
     await page.route('**/__world_fixture__', route => route.fulfill({ contentType: 'text/html', body: '<title>Fixture</title>' }))
     await page.goto(base + '/__world_fixture__')
     await page.evaluate(async () => {

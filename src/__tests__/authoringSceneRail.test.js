@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { effectScope, nextTick, ref } from 'vue'
+import { useAuthoringQuickWordCatalog } from '../composables/useAuthoringQuickWordCatalog.js'
 import { mount } from '@vue/test-utils'
 import AuthoringSceneRail from '../components/authoring/AuthoringSceneRail.vue'
 import AuthoringRehearsalScene from '../components/authoring/AuthoringRehearsalScene.vue'
@@ -22,7 +24,7 @@ import { resolveWritingWorldbookReference } from '../services/writing/writingWor
 import { buildWritingWorldbookMentions } from '../services/writing/writingWorldbookMentions.js'
 import { createWritingDocument } from '../services/writing/writingDocumentSchema.js'
 import {
-  buildAuthoringQuickWordCatalog,
+  buildWorldbookQuickWords,
   resolveAuthoringQuickWordPrefix,
   resolveAuthoringQuickWordSuggestions
 } from '../services/authoring/authoringQuickWords.js'
@@ -555,17 +557,15 @@ describe('authoring scene rail', () => {
     rail.unmount()
   })
 
-  it('suggests enabled names at the caret and prioritizes recent choices', () => {
-    const catalog = buildAuthoringQuickWordCatalog({
-      worldbook: {
-        entries: [
-          { id: 'char-lina', type: 'character', name: '林昭', keysSecondary: ['阿昭'], content: '巡夜人。' },
-          { id: 'place-port', type: 'location', name: '旧港税务所', content: '北岸旧港的税务机关。' },
-          { id: 'place-dock', type: 'location', name: '旧港码头', content: '潮船停靠处。' }
-        ]
-      },
-      document: createWritingDocument('潮汐钟响了。潮汐钟再次响起。')
+  it('suggests enabled names at the caret and prioritizes recent choices', async () => {
+    const worldbook = ref({
+      entries: [
+        { id: 'char-lina', type: 'character', name: '林昭', keysSecondary: ['阿昭'], content: '巡夜人。' },
+        { id: 'place-port', type: 'location', name: '旧港税务所', content: '北岸旧港的税务机关。' },
+        { id: 'place-dock', type: 'location', name: '旧港码头', content: '潮船停靠处。' }
+      ]
     })
+    const catalog = buildWorldbookQuickWords(worldbook.value)
     expect(catalog.some((item) => item.text === '林昭' && item.sourceKind === 'character')).toBe(true)
     expect(catalog.some((item) => item.text === '旧港税务所' && item.sourceKind === 'setting')).toBe(true)
     const enabledIds = catalog.filter((item) => ['林昭', '旧港税务所', '旧港码头'].includes(item.text)).map((item) => item.id)
@@ -577,5 +577,49 @@ describe('authoring scene rail', () => {
     expect(resolveAuthoringQuickWordPrefix({ empty: true, currentNodeText: '林', cursorLocalOffset: 1 }, catalog, enabledIds)).toBe('林')
     expect(resolveAuthoringQuickWordPrefix({ empty: true, currentNodeText: '林', cursorLocalOffset: 1 }, catalog, [])).toBe('')
     expect(resolveAuthoringQuickWordPrefix({ empty: false, currentNodeText: '林', cursorLocalOffset: 1 }, catalog, enabledIds)).toBe('')
+    const scope = effectScope()
+    const key = ref('main:chapter1')
+    const doc = ref(createWritingDocument('潮汐钟。潮汐钟。'))
+    const panelOpen = ref(false)
+    const composing = ref(false)
+    vi.useFakeTimers()
+    try {
+      const live = scope.run(() => useAuthoringQuickWordCatalog({
+        worldbook, document: doc, scopeKey: () => key.value, panelOpen,
+        selection: ref({ empty: true, currentNodeText: '旧港', cursorLocalOffset: 2 }),
+        enabledIds: ref(enabledIds), recentIds: () => [dockId], canSuggest: () => !composing.value
+      }))
+      const terms = () => live.catalog.value.map(item => item.text)
+      expect(live.suggestions.value[0].text).toBe('旧港码头')
+      composing.value = true
+      expect(live.suggestions.value).toEqual([])
+      await vi.advanceTimersByTimeAsync(449)
+      expect(terms()).not.toContain('潮汐钟')
+      doc.value = createWritingDocument('白石桥。白石桥。')
+      await nextTick()
+      await vi.advanceTimersByTimeAsync(450)
+      expect(terms()).toContain('白石桥')
+      expect(terms()).not.toContain('潮汐钟')
+      doc.value = createWritingDocument('雪松林。雪松林。')
+      panelOpen.value = true
+      await nextTick()
+      expect(terms()).toContain('雪松林')
+      worldbook.value.entries.push({ id: 'forest', name: '雪松林' })
+      expect(terms().filter(term => term === '雪松林')).toHaveLength(1)
+      panelOpen.value = false
+      key.value = 'dual:chapter2'
+      doc.value = createWritingDocument('海风塔。海风塔。')
+      await nextTick()
+      expect(live.catalog.value.some(item => item.sourceKind === 'extracted')).toBe(false)
+      key.value = 'main:chapter3'
+      doc.value = createWritingDocument('红叶镇。红叶镇。')
+      await nextTick()
+      await vi.advanceTimersByTimeAsync(500)
+      expect(terms()).toContain('红叶镇')
+      expect(terms()).not.toContain('海风塔')
+    } finally {
+      scope.stop()
+      vi.useRealTimers()
+    }
   })
 })

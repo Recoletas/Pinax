@@ -68,6 +68,8 @@ F 版《铅青时分》的 68 章绑定到桌面「铅青时分／修订稿」�
 
 ## Recently done
 
+- **2026-12-15 写作页拆分与性能（`feat/framework-optimization`，组合验证）**　组 D 拆出三个弹窗、检查器和批注列表，收口章节写入。写作页 4,903 行、73 个导入。288 例通过，搜索初始化顺序修复后复验批注、并发保存和全书替换。组 C 长章直达单次慢 41 ms，待观察。组 F 收紧写作页预算，页面直连存储依赖 4/4，清理 45 个旧包并限制仅保留当前 Core 包。组 E 拆分 API 和助手会话、提案，保留 25 个导出。完整门禁和模拟助手浏览器检查通过。CI #202 暴露离线拦截误匹配，收紧到根路径 /api/ 后本地 storage 六项通过。[各轮验证](./LOG.md)
+
 - **2026-12-14 框架优化（main，组合验证通过）**　[四阶段](./plan/framework-optimization-next-wave-20261214.md)已实施。写作页、世界书、正文编辑器分别为 5,975、1,218、1,081 行。MCP、知识检索和本机项目共用 Data Kernel，主仓依赖 Core 0.51.1（`7c5aa06`）。`verify:ci`、MCP 81 + 61 项、内核 C1–C20、知识运行器 21 项均通过。证据见[开发日志](./LOG.md)。未打包或替换 Windows F 版。
 
 - **2026-12-14 架构瘦身与退场模块清理（main）**　按[优化路线图](./plan/framework-optimization-roadmap-20261214.md)完成首轮大刀清理：① 物理移除已退役的 `Notes`（12 文件）、`ProseEssay` / 卡片画布（21 文件）、`ComicStudio` 及整套漫画组件/服务（23 文件）、死文件 `fileBookStore.js` 与 `canvasImageAssetBridge.js`，累计净删 **58 文件 / ~22,900 行**，同步清理路由、工作台导航与对应死测试；② `server/services/openclawService.js` 改名为 `server/services/advisorPromptBuilder.js`（`buildAdvisorUserMessage`）；③ `OnlineExperience.vue` 融合进 `Experience.vue`（薄壳 43 行，单人/联机按需懒加载，`ExperienceStage` 外提 CSS 2,491 行）；④ `WritingNotebookEditor.vue` 拆出 7 个模块/CSS（`4,289 → 2,332 行`），`WorldBookEditor.vue` / `WorldbookCreationWorkspace.vue` 外提 CSS，`Authoring.vue` 抽出 `useAuthoringMemoryReview.js` 与 `useAuthoringAssetInbox.js`（`10,867 → 10,195 行`），收紧 `structure-budget-check.mjs` 预算。验证：`architecture:check` 0 cycles、`vitest` 30 文件 / 288 例全过、`eslint` 0 error、`npm run build` 通过。剩余大项：`Authoring.vue` 深度拆分与后端 `localMirrorService` → Data Kernel 迁移。

@@ -507,7 +507,7 @@ export function useAuthoringNotebookHistory({
   function onNotebookDocumentUpdate(document, transition = null) {
     const previousDocument = writingDocument.value
     previousNotebookDocument = previousDocument
-    previousNotebookAnnotations = snapshotWritingAnnotationState()
+    previousNotebookAnnotations = activeEditorAnnotations.value
     writingDocument.value = document
     // 结构变更只能从原始批注快照做一次 typed reconcile；不能先按普通
     // 文本编辑模糊重定位、再拿已改过的 offset 处理 split/merge。
@@ -519,7 +519,6 @@ export function useAuthoringNotebookHistory({
   function onNotebookUnitTransition(transition) {
     const structural = ['split', 'merge', 'join-paragraphs', 'move', 'delete', 'delete-range', 'clear', 'replace-all'].includes(String(transition?.type || ''))
     const beforeDocument = previousNotebookDocument
-    const beforeAnnotations = previousNotebookAnnotations || snapshotWritingAnnotationState()
     const beforeSceneAnchors = normalizeSceneAnchors(sceneAnchors.value)
     // 场景锚点随单元转换迁移（Task 4）：split/merge/delete/move 各有确定性规则。
     // 探索文档没有正文场景锚点，不能拿探索单元 ID 改写当前章节的锚点。
@@ -535,6 +534,7 @@ export function useAuthoringNotebookHistory({
       }
     }
     if (structural && beforeDocument) {
+      const beforeAnnotations = snapshotWritingAnnotationState(previousNotebookAnnotations ?? activeEditorAnnotations.value)
       const afterAnnotations = snapshotWritingAnnotationState()
       const afterSceneAnchors = normalizeSceneAnchors(sceneAnchors.value)
       pushNotebookAtomicUndoReceipt({

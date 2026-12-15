@@ -137,7 +137,7 @@ import { useWritingEditorUnits } from '../../composables/useWritingEditorUnits.j
 import { useWritingEditorSelection } from '../../composables/useWritingEditorSelection.js'
 import WritingMentionPreview from './WritingMentionPreview.vue'
 import { uiLocale } from '../../i18n/index.js'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, toRaw, watch } from 'vue'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import { useWritingTypographyStore } from '../../stores/writingTypographyStore.js'
 import { useWritingCommandMenu } from '../../composables/useWritingCommandMenu.js'
@@ -458,7 +458,7 @@ const editor = useEditor({
   ],
   content: {
     type: 'doc',
-    content: writingDocumentToEditorContent(currentDocument.value)
+    content: writingDocumentToEditorContent(toRaw(currentDocument.value))
   },
   editable: props.editable,
   onCreate({ editor: currentEditor }) {
@@ -578,7 +578,7 @@ function preserveMarkEditSpacing(previous, next) {
 function emitDocument(currentEditor, transition, transaction) {
   const historyBaseline = transaction.getMeta('writingHistoryBaseline')
   const baseline = historyBaseline ? { ...historyBaseline, revision: currentDocument.value.revision } : currentDocument.value
-  const nextDocument = editorContentToWritingDocument(currentEditor.getJSON(), baseline)
+  const nextDocument = editorContentToWritingDocument(currentEditor.getJSON(), toRaw(baseline))
   if (historyBaseline) {
     for (const [unitIndex, unit] of nextDocument.content.entries()) {
       for (const [nodeIndex, node] of unit.content.entries()) {
@@ -749,7 +749,7 @@ function applyExternalWritingDocument(nextDocument) {
       .setMeta('addToHistory', false)
       .setContent({
         type: 'doc',
-        content: writingDocumentToEditorContent(nextDocument)
+        content: writingDocumentToEditorContent(toRaw(nextDocument))
       }, { emitUpdate: false })
       .run()
   } finally {
@@ -765,11 +765,11 @@ function applyExternalWritingDocument(nextDocument) {
 
 watch(() => [props.document, props.modelValue], ([nextDocument, nextMarkdown], [previousDocument, previousMarkdown]) => {
   if (!editor.value) return
-  const documentMarkdown = nextDocument && getWritingDocumentMarkdown(nextDocument)
+  const documentMarkdown = nextDocument && getWritingDocumentMarkdown(toRaw(nextDocument))
   const structured = nextDocument && (documentMarkdown === nextMarkdown
     || (nextDocument !== previousDocument && nextMarkdown === previousMarkdown))
   if (structured && nextDocument === currentDocument.value) return
-  const currentMarkdown = getWritingDocumentMarkdown(currentDocument.value)
+  const currentMarkdown = getWritingDocumentMarkdown(toRaw(currentDocument.value))
   if (currentMarkdown === (structured ? documentMarkdown : nextMarkdown)) {
     // A TXT projection can have identical source bytes with different
     // paragraph boundaries. Ordinary save-time document clones can be skipped.
@@ -779,10 +779,18 @@ watch(() => [props.document, props.modelValue], ([nextDocument, nextMarkdown], [
   applyExternalWritingDocument(structured ? nextDocument : createWritingDocument(nextMarkdown))
 })
 
-watch(() => [props.annotations, props.activeAnnotationId], () => {
+// 单元修订号随段内输入变化，不影响高亮区间。只刷新真正参与渲染的字段。
+function sameMarker(a, b) {
+  return a === b || (a.id === b.id && a.parentId === b.parentId && a.status === b.status && a.body === b.body
+    && !a.range && !b.range && a.target?.nodeId === b.target?.nodeId
+    && a.selector?.start === b.selector?.start && a.selector?.exact === b.selector?.exact)
+}
+
+watch([() => props.annotations, () => props.activeAnnotationId], ([items, active], [before, lastActive]) => {
   if (!editor.value) return
+  if (active === lastActive && items.length === before.length && items.every((item, i) => sameMarker(item, before[i]))) return
   editor.value.view.dispatch(editor.value.state.tr.setMeta(annotationPluginKey, true))
-}, { deep: true })
+})
 
 watch(() => props.worldbookMentions, () => {
   if (!editor.value) return

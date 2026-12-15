@@ -27,7 +27,7 @@ try {
     const page = await context.newPage()
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
-    await page.route('**/api/**', route => route.fulfill({ json: { ok: true, localFiles: false, projects: [], tasks: [], data: [] } }))
+    await page.route(url => url.pathname.startsWith('/api/'), route => route.fulfill({ json: { ok: true, localFiles: false, projects: [], tasks: [], data: [] } }))
     await page.goto(`${base}/settings/structured?bookId=content-book`, { waitUntil: 'networkidle' })
     const workspace = page.locator('[data-test="worldbook-content-workspace"]:visible')
     const content = workspace.getByLabel('设定正文', { exact: true })
