@@ -15,7 +15,7 @@ function excerpt(value, fallback) {
   return normalized ? (normalized.length > 40 ? `${normalized.slice(0, 40)}…` : normalized) : fallback
 }
 
-function extractedTerms(document, occupied = new Set(), limit = 16) {
+export function extractDocumentQuickWords(document, occupied, limit = 16) {
   const source = getWritingDocumentMarkdown(document)
   const counts = new Map()
   const add = (value, weight = 1) => {
@@ -51,7 +51,7 @@ function extractedTerms(document, occupied = new Set(), limit = 16) {
     }))
 }
 
-export function buildAuthoringQuickWordCatalog({ worldbook = null, document = null } = {}) {
+export function buildWorldbookQuickWords(worldbook) {
   const byText = new Map()
   for (const entry of list(worldbook?.entries)) {
     const sourceKind = entry?.type === 'character' ? 'character' : 'setting'
@@ -68,10 +68,7 @@ export function buildAuthoringQuickWordCatalog({ worldbook = null, document = nu
       })
     }
   }
-  const occupied = new Set(byText.keys())
-  const extracted = document ? extractedTerms(document, occupied) : []
-  const catalog = [...byText.values(), ...extracted]
-  return Object.freeze(catalog.map((item) => Object.freeze(item)))
+  return [...byText.values()]
 }
 
 export function resolveAuthoringQuickWordSuggestions({

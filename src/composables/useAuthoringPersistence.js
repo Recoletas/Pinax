@@ -24,7 +24,6 @@ export function useAuthoringPersistence({
   blockComposer,
   currentChapterTitle,
   canEditTitle,
-  syncFromEditor,
   persistChapter,
   persistActiveDocument,
   writeRecoveryDraft,
@@ -147,7 +146,6 @@ export function useAuthoringPersistence({
   }
 
   function onContentChange() {
-    syncFromEditor?.()
     saveStatus.value = 'unsaved'
     if (valueOf(activeDocument)) markExplorationDirty?.()
     scheduleWritingRecoveryDraft()

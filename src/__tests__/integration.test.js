@@ -6,6 +6,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, h, nextTick, ref } from 'vue'
 import { Editor } from '@tiptap/core'
+import { AllSelection, TextSelection } from '@tiptap/pm/state'
 import StarterKit from '@tiptap/starter-kit'
 import { UniqueID } from '@tiptap/extension-unique-id'
 import ApiSettingsPanel from '../components/worldbook/ApiSettingsPanel.vue'
@@ -892,6 +893,45 @@ describe('PromptBuilder', () => {
     quoteNotebook.vm.editor.commands.setTextSelection(quoteNotebook.vm.editor.state.selection.to)
     expect(quoteNotebook.get('blockquote.is-focus-current-block .writing-worldbook-mention').text()).toBe('段二')
     expect(quoteNotebook.findAll('[data-annotation-id="quote"]').map(marker => marker.text()).join('')).toBe('一。段二')
+    const formattedDoc = createWritingDocument('**海风**与*灯*。\n\n`雾港`。')
+    await quoteNotebook.setProps({ document: formattedDoc, worldbookMentions: [], annotations: [] })
+    const blocks = formattedDoc.content.flatMap(unit => unit.content)
+    const firstId = blocks[0].attrs.nodeId
+    const lastId = blocks.at(-1).attrs.nodeId
+    const startPos = quoteNotebook.vm.findNodeRange(firstId).from + 1
+    const endPos = quoteNotebook.vm.findNodeRange(lastId).from + 1
+    const quoteView = quoteNotebook.vm.editor.view
+    quoteView.dispatch(quoteView.state.tr.setSelection(TextSelection.create(quoteView.state.doc, endPos, startPos)))
+    const reverseRange = quoteNotebook.vm.getSelectionSnapshot()
+    expect(reverseRange).toMatchObject({
+      focusNodeId: firstId, startNodeId: firstId, endNodeId: lastId,
+      markdownFrom: getWritingMarkdownPosition(formattedDoc, firstId, 1),
+      markdownTo: getWritingMarkdownPosition(formattedDoc, lastId, 1)
+    })
+    expect(reverseRange.text).toMatch(/^风与灯。\n+雾$/)
+    quoteView.dispatch(quoteView.state.tr.setSelection(new AllSelection(quoteView.state.doc)))
+    expect(quoteNotebook.vm.getSelectionSnapshot()).toMatchObject({
+      beforeText: '', text: expect.stringMatching(/^海风与灯。\n+雾港。$/), afterText: ''
+    })
+    quoteView.dispatch(quoteView.state.tr.setSelection(TextSelection.create(quoteView.state.doc, startPos)))
+    expect(quoteNotebook.vm.getSelectionSnapshot()).toMatchObject({
+      text: '', markdownFrom: reverseRange.markdownFrom, markdownTo: reverseRange.markdownFrom
+    })
+    // 编辑第一段不应让第二段的正文高亮随位置偏移而失效。
+    const marker = createWritingAnnotation({
+      chapterId: 'chap', nodeId: lastId, unitId: formattedDoc.content.at(-1).attrs.unitId,
+      body: '核对港名', selector: createWritingSelector({ text: '雾港', start: 0, end: 2, fullText: '雾港。' })
+    })
+    const anchored = reconcileWritingAnnotations([marker], formattedDoc, 'chap')
+    await quoteNotebook.setProps({ annotations: anchored })
+    quoteView.dispatch(quoteView.state.tr.insertText('新', startPos))
+    await nextTick()
+    const changed = quoteNotebook.emitted('update:document').at(-1)[0]
+    const relocated = reconcileWritingAnnotations(anchored, changed, 'chap', formattedDoc)
+    expect(relocated).toEqual(reconcileWritingAnnotations([...anchored], changed, 'chap', formattedDoc))
+    expect(quoteNotebook.get('.writing-annotation-anchor').text()).toBe('雾港')
+    await quoteNotebook.setProps({ annotations: [{ ...relocated[0], status: 'orphaned' }] })
+    expect(quoteNotebook.find('.writing-annotation-anchor').exists()).toBe(false)
     quoteNotebook.unmount()
 
     const identitySource = createWritingDocument('节点身份不能丢。')

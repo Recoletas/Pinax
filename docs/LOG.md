@@ -1,5 +1,24 @@
 # 开发日志
 
+- 2026-12-15（`feat/framework-optimization`，组 F）写作页上限改为 5,300 行、80 个导入。页面 Store 依赖 10 条仅报告，直接 Repository / Storage 导入上限 4 条。核对引用与 SHA-256 后移除 45 个旧包（30,312,542 字节），保留 Core 0.51.1 和 46 份来源记录。架构检查拦截缺包与多包，手动打包保护同版本来源记录。
+  - Node 22.22.3 隔离副本中 `npm run architecture:check`、`npm run build`、`npm run verify:full` 各一次，均退出 0（30 文件、288 例，StoryAgent 36/36，lint 4 条警告）。缺少 storyflow-kit，工具清单段与两项桥对照跳过。临时样例正常基线退出 0，缺包、多包、第五条存储导入和重复版本打包均按预期退出 1。未跑浏览器旅程与性能基准。
+
+- 2026-12-15（`feat/framework-optimization`，组 D，组合验证）三个弹窗、检查器与批注列表迁出写作页，检查器通过上下文分开视图状态、动作、双向字段与元素句柄。章节网关承接正文持久化、失败回滚、替换保护快照与历史，助手、搜索保留各自的锁和发布时机。按架构脚本统计，Authoring.vue 从 5,954 行、87 个导入降到 4,903 行、73 个导入，页面仓储与存储导入总数由 16 降到 14，未改变预算。
+  - Node 22.22.3 隔离副本，D1 构建、D3 定向 12 例、D2 定向 3 例及 `npm run verify:full`（30 文件、288 例，StoryAgent 36/36）均退出 0。缺少 storyflow-kit，工具清单和两项桥对照跳过。首次浏览器检查发现搜索工作流在网关初始化前取值。提前创建存储桥、延迟访问网关后，`JOURNEYS=local ONLY=j3 npm run smoke:authoring-journeys`、`npm run ci:authoring-concurrency-smoke`、写作页 ESLint、架构检查及 `git diff --check` 均退出 0，未重复全量门禁。
+  - 临时 Chromium 检查覆盖新建书稿与第一章、取名和未绑定提示、素材筛选、批注、角色、设定、大纲、助手、推演、记忆设置、正文历史、两段 Escape、1,150 px 回程按钮和全书替换后刷新。使用合成数据，未调用真实模型。
+
+- 2026-12-15（`feat/framework-optimization`，组 C，组合验证）目录按父级分组排序，索引真实键、别名及文件夹，移动目标按子树排除。设置与插画面板首次打开时加载，ZIP 及诊断工具按操作加载。游戏状态仍供写作观察、记忆与撤销同步使用。地图已有路由及工作区异步边界。
+  - 与本地 A+ 构建单次冷启动对照，空书架 JS 从 68 个、4,087,282 字节降至 62 个、3,781,665 字节。3.4 万字符直达从 76 个、4,166,966 字节降至 70 个、3,861,780 字节，恢复 682 → 723 ms。采样在控制器归位及目录焦点查找收尾前完成，未据此推断稳定时延。
+  - Node 22.22.3 隔离副本目录单测和 95 项临时等价检查退出 0。`npm run verify:full` 退出 1，30 文件 288 例及 StoryAgent 36/36 通过，写作页导入数 89 超出 88。插画加载移入控制器后 `npm run architecture:check`（87/88）、`npm run bridge-sync`、`npm run catalog-sync`、`git diff --check`、VitePress 构建、受影响文件 ESLint、Vite 构建和分包检查（1,198,969 / 1,450,000 字节）均退出 0。缺少 storyflow-kit，工具清单和两项跨仓桥对照跳过。首次浏览器检查遇构建期间文件替换，稳定构建复验设置焦点及 Esc、ZIP 导出与读取、目录键盘折叠与筛选、新建及拖放、生图面板、体验页均通过。
+
+- 2026-12-15（`feat/framework-optimization`，组 A+，组合验证）按文档版本缓存正文签名，标题单独编码。段内编辑复用未触及的高亮，已校验的单节点批注按正文和版本复用，结构变更保留完整重定位。侧栏按父项分组回复，优先测量可见项，剩余每帧最多 64 条。编辑器转换读取原始文档快照。
+  - 对比组 A，长章 25 键的大型序列化从 82,004,710 降至 32,990,010 字符。三轮输入中位数 76.7 → 49.6 ms，建章后切回 482.1 → 301.9 ms。改前探针未稳定复现 482 ms，切出保存仅约 0.2 ms，保留保存逻辑。千条批注输入关栏 685.0 → 86.3 ms、开栏 719.7 → 93.0 ms（各 5 键）。长章光标 P95 13.4 → 15.8 ms，9,600 字符 300 段刷新 375.9 → 430.5 ms，继续观察。
+  - Node 22.22.3 隔离副本各运行一次 `npm run verify:full`（30 文件 288 例、StoryAgent 36/36）、`JOURNEYS=local ONLY=j1,j3,j11,j12 npm run smoke:authoring-journeys`、`PERF_ROUNDS=3 node scripts/authoring-perf-benchmark.mjs`、`PERF_ANNOTATIONS=0,100,1000 PERF_TYPING_KEYS=5 node scripts/authoring-perf-benchmark.mjs`，均退出 0。覆盖切章、保存、撤销重做、批注与探索隔离。缺少 storyflow-kit，工具清单和两项桥对照跳过。未验证系统输入法与真实模型。
+
+- 2026-12-15（`feat/framework-optimization`，组 A，组合验证）基于 `5d07716b` 统一页脚和助手的纯文本统计，选区与只读高亮共享文档索引。正文快捷词在停输 450 ms 后更新，打开面板时立即补算，切换书稿、探索文档或栏位隔离候选。批注重定位按批次复用节点索引。
+  - Node 22.22.3 隔离构建运行 `node scripts/authoring-perf-benchmark.mjs`。新旧各三轮，五组输入到下一帧回调的中位耗时降低 23.7%–48.0%。34,000 字符、1,999 个段落元素由 124.0 降至 76.7 ms，P95 由 138.4 降至 85.9 ms。短文光标 P95 从 14.7 到 15.5 ms。长章新建后立即切回的总耗时从 354.0 到 482.1 ms，另用同一书稿各切章 10 次，稳定后实际点击至正文恢复中位数从 366.5 到 292.5 ms。追加一轮建章后立即切回，实际点击到恢复为 316.4 → 457.8 ms，仍需定位。1,000 条批注时输入仍超过 600 ms，暂不设 CI 性能阈值。
+  - `npm run verify:full`（30 文件、288 例，StoryAgent 36/36）、`npm run smoke:authoring-journeys`（分批 J1、J3、J8–J12）、`npm run ci:authoring-concurrency-smoke`、`npm run ci:authoring-large-shelf-smoke`（540 章）和基准均退出 0。临时脚本对照 98 个 Markdown 坐标、153 个选区和 2,400 组批注结果，一致。缺少 storyflow-kit，工具清单与跨仓桥对照跳过。使用合成输入及模拟模型，未验证系统输入法和真实模型。
+
 - 2026-12-14（`feat/framework-optimization`，第二轮）将批注、世界书提及和段落聚焦移入 `readonlyHighlightExtensions.js`，正文块与偏移换算共用 `writingEditorBlocks.js`。批注定位与渲染按 ProseMirror 文档共享索引。临时对照脚本核验 33 个光标位置和 1,792 组范围，新旧结果一致。20 万字符样稿中，这三套插件初始化后各执行 100 次无关事务、批注定位和同块光标移动，没有额外遍历顶层文档。该计数仅覆盖这三套插件。批注浏览器用例改用现有作品目录建章和切章。Node 22.22.3 隔离副本 `npm run verify:full`（30 文件、290 例）、`JOURNEYS=local ONLY=j3 npm run smoke:authoring-journeys` 和 `JOURNEYS=deterministic npm run smoke:authoring-journeys` 均退出 0。缺少 storyflow-kit，跨仓桥和工具清单未对照。未调用真实模型或系统输入法。
 
 - 2026-12-14（`feat/framework-optimization`）将 `WritingNotebookEditor.vue` 的行内联想、快捷键和实时 Markdown 装饰拆到 `inlineSuggestionExtension.js` 与 `liveMarkdownExtension.js`。组件保留联想锚点和菜单状态，任务高亮只遍历顶层写作单元。用实际事件验证重试、取消、按句采纳和切换方向。浏览器用例通过菜单开启自动联想，读取正文时排除文本块按钮，并核对有明确指令时直接生成一次正文。Node 22.22.3 隔离副本 `npm run verify:full` 退出码 0（30 文件、290 例，缺少 storyflow-kit 的桥和工具清单对照跳过）。原版与重构版 `JOURNEYS=deterministic npm run smoke:authoring-journeys` 均以 0 退出，覆盖空行菜单、合成输入法事件和草稿编辑、采纳及刷新恢复。使用模拟模型，未验证系统输入法或真实模型。

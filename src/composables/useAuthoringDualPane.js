@@ -1,7 +1,6 @@
 import { tr } from '../i18n/index.js'
 import { countWritingText } from '../../shared/writingTextMetrics.js'
 import { ref, shallowRef, computed, watch, nextTick } from 'vue'
-import { markdownToHtml } from '../services/writing/writingHtmlConversion.js'
 import { buildWritingSelectionRanges } from '../services/writing/writingSelectionRanges.js'
 import { readBookWritingDirection, readChapterWritingDirection } from '../services/agents/context/writingContextReaders.js'
 import { getChapterMarkdown } from '../services/writing/writingDocumentSchema.js'
@@ -14,7 +13,7 @@ export function useAuthoringDualPane({
   cloneAuthoringRunValue, currentBook, getWritingSelectionSnapshot, writingCompositionActive,
   selectChapter, notebookEditorActive, wt3ActiveDocId, saveChapters, writingUiScale,
   wt3ExplorationDocs, wt3OutlineNodes, router, openProjectSettingsSurface, deleteChapter,
-  editorContent, recordAutomaticHistoryAfterPersist, chapterCore, getIllustratorBrief,
+  recordAutomaticHistoryAfterPersist, chapterCore, getIllustratorBrief,
   getSceneProjection, refreshChapterForSelection, notify, saveExplorationContent
 }) {
   const dualPaneRef = ref(null)
@@ -618,7 +617,6 @@ export function useAuthoringDualPane({
       currentChapterTitle.value = chapter.title
       markdownContent.value = chapter.content
       writingDocument.value = clonedDocument
-      editorContent.value = markdownToHtml(chapter.content)
     }
     return true
   }
@@ -661,7 +659,6 @@ export function useAuthoringDualPane({
     if (String(wt3ActiveDocId.value) === String(documentId)) {
       markdownContent.value = markdown
       writingDocument.value = JSON.parse(JSON.stringify(document))
-      editorContent.value = markdownToHtml(markdown)
     }
     return true
   }

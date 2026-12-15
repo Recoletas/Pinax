@@ -225,16 +225,10 @@ import WorkbenchIcon from './WorkbenchIcon.vue'
 import { useThemeStore, VALID_UI_ZOOMS } from '../../stores/themeStore'
 import { createRestorePlan, exportAllBackup, restoreBackup } from '../../utils/backupExport'
 import { withWritingBooksLock } from '../../services/storage/writingBooksLock.js'
-import {
-  exportWorkspaceBackupBundle,
-  inspectWorkspaceBackup,
-  restoreWorkspaceBackupBundle
-} from '../../services/storage/workspaceBackupBundle.js'
 import { useSettingsPopup } from '../../composables/useSettingsPopup'
 import { useTransientLayer, trapFocusWithin } from '../../composables/useTransientLayer'
 import { useExperienceNarrativeExpansion } from '../../composables/useExperienceNarrativeExpansion'
 import { useExperienceReadingPreferences } from '../../composables/useExperienceReadingPreferences'
-import { exportBetaDiagnosticReport } from '../../utils/betaDiagnosticExport.js'
 import { useRouter } from 'vue-router'
 import { workspaceBinding } from '../../services/storage/workspaceBinding.js'
 import { kernelRequest } from '../../services/writing/kernelWritingBook.js'
@@ -365,6 +359,7 @@ async function handleExportWorkspaceBackup() {
   workspaceBusy.value = true
   backupFeedback.value = ''
   try {
+    const { exportWorkspaceBackupBundle } = await import('../../services/storage/workspaceBackupBundle.js')
     const result = await exportWorkspaceBackupBundle({ storage: localStorage })
     const missing = result.manifest.domains.media.missingBinaryIds.length
     const domains = result.manifest.domains
@@ -396,6 +391,7 @@ function handleExportBackup() {
 
 async function handleExportDiagnostic() {
   try {
+    const { exportBetaDiagnosticReport } = await import('../../utils/betaDiagnosticExport.js')
     await exportBetaDiagnosticReport()
     backupFeedback.value = tr('诊断信息已导出；发送前仍可用文本编辑器打开检查。')
   } catch {
@@ -446,6 +442,7 @@ async function handleBackupFile(event) {
 async function handleWorkspaceBackupFile(file) {
   workspaceBusy.value = true
   try {
+    const { inspectWorkspaceBackup } = await import('../../services/storage/workspaceBackupBundle.js')
     const inspection = await inspectWorkspaceBackup(file, { storage: localStorage })
     if (!inspection.valid) {
       workspaceBundle.value = null
@@ -469,6 +466,7 @@ async function confirmWorkspaceRestore() {
   workspaceBusy.value = true
   backupFeedback.value = tr('正在恢复完整工作区...')
   try {
+    const { restoreWorkspaceBackupBundle } = await import('../../services/storage/workspaceBackupBundle.js')
     const result = await restoreWorkspaceBackupBundle(bundle.file, {
       storage: localStorage,
       expectedReviewRevision: bundle.inspection.reviewRevision,

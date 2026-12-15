@@ -1,3 +1,4 @@
+import { useOnDemandPanel } from './useOnDemandPanel.js'
 import { computed, nextTick, ref, shallowRef } from 'vue'
 import {
   assessAuthoringVisualBriefFreshness,
@@ -350,7 +351,16 @@ export function useAuthoringIllustrator(host = null) {
     notice.value = '已取消生成；正文和素材均未写入。'
   }
 
+  // 首次打开后继续挂载，保留生图草稿和运行中的生成任务。
+  const drawer = useOnDemandPanel(
+    open,
+    () => import('../components/authoring/AuthoringIllustratorDrawer.vue'),
+    closeAndRestore,
+    () => host?.notify?.('插画工作台加载失败，请重新打开')
+  )
+
   return {
+    drawer,
     open,
     brief,
     liveSource,

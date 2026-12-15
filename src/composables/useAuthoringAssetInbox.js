@@ -1,4 +1,4 @@
-import { computed, nextTick, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { tr } from '../i18n/index.js'
 import {
   createNarrativeAssetSourceRef,
@@ -63,9 +63,6 @@ export function useAuthoringAssetInbox({
   chapterOutlineItems,
   wt3OutlineNodes,
   assetInboxOpen,
-  assetInboxScope,
-  assetInboxKind,
-  assetInboxActiveId,
   inboxAssets,
   selectedInboxAssetIds,
   quickNoteStatus,
@@ -88,6 +85,17 @@ export function useAuthoringAssetInbox({
   onContentChange,
   wt3RefreshDocs
 }) {
+  const assetInboxScope = ref('all')
+  const assetInboxKind = ref('')
+  const assetInboxActiveId = ref('')
+
+  function openCapturedAsset(id) {
+    assetInboxScope.value = 'current-book'
+    assetInboxKind.value = ''
+    assetInboxActiveId.value = id
+    openAssetInbox()
+  }
+
   function refreshAssetInbox() {
     const filters = { status: 'inbox' }
     if (assetInboxScope.value === 'current-book') {
@@ -605,47 +613,34 @@ export function useAuthoringAssetInbox({
   })
 
   return {
-    activeInboxAsset,
+    isCurrentBookScope: () => assetInboxScope.value === 'current-book',
+    openCapturedAsset,
+    modal: {
+      assetInboxOpen, inboxAssets, selectedInboxAssetIds, assetInboxKind, assetInboxScope,
+      assetInboxActiveId, selectedBookId, quickNoteStatus,
+      activeInboxAsset, closeAssetInbox, refreshAssetInbox, toggleInboxAssetSelection, selectAllInboxAssets,
+      clearInboxAssetSelection, focusInboxAsset, useAssetAsCopilotContext, addAssetToChapterOutline,
+      addSelectedAssetsToChapterOutline, insertAssetIntoChapter, saveAssetAsMaterial,
+      acceptWorldbookDraftAsset, acceptSelectedWorldbookDraftAssets, insertSelectedAssetsIntoChapter,
+      archiveAsset, archiveSelectedAssets, rejectAsset, rejectSelectedAssets
+    },
     openAssetInbox,
     openInboxAssetFromInspector,
     openMaterialsPage,
-    closeAssetInbox,
     refreshAssetInbox,
-    toggleInboxAssetSelection,
-    selectAllInboxAssets,
-    clearInboxAssetSelection,
-    focusInboxAsset,
-    getSelectedInboxAssets,
-    persistInboxAssetStatus,
-    getSelectedWorldbookDraftAssets,
     buildCopilotAssetContext,
     selectedCopilotReferenceAssets,
     clearCopilotReference,
-    useAssetAsCopilotContext,
     syncChapterOutlineToCurrentChapter,
-    addInboxAssetsToChapterOutline,
-    addAssetToChapterOutline,
-    addSelectedAssetsToChapterOutline,
     removeChapterOutlineItemFromChapter,
     addManualChapterOutlineItem,
     updateProjectOutlineFromInspector,
     updateChapterOutlineItem,
     moveChapterOutlineItem,
     insertChapterOutlineItem,
-    insertAssetsIntoChapter,
-    insertAssetIntoChapter,
-    saveAssetAsMaterial,
-    ensureWorldbookTarget,
-    acceptWorldbookDraftAsset,
-    acceptSelectedWorldbookDraftAssets,
-    insertSelectedAssetsIntoChapter,
     recordChapterAssetSources,
     exportCurrentChapterManuscript,
     exportCurrentBookManuscript,
-    exportChapterStoryboardDraft,
-    archiveAsset,
-    archiveSelectedAssets,
-    rejectAsset,
-    rejectSelectedAssets
+    exportChapterStoryboardDraft
   }
 }
