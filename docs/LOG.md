@@ -1,5 +1,8 @@
 # 开发日志
 
+- 2026-12-15（`feat/framework-optimization`，组 E 后续，分线验证）[CI #202](https://github.com/Recoletas/Pinax/actions/runs/49459523976) 中离线请求拦截误将 Vite 的 `/src/services/api/` 模块返回 503，导致并发测试等待编辑器超时。14 处 Playwright 拦截改为只匹配以 `/api/` 开头的路径，保留原响应和超时。
+  - Linux 隔离副本，Node 22.22.3，`npm run test:run` 30 文件 288 例通过。按 CI 顺序运行 `ci:authoring-concurrency-smoke`、`ci:authoring-large-shelf-smoke`、`data:conformance`（20/20）、`ci:scoped-storage-smoke`、`ci:novel-world-model-smoke`、`ci:assistant-journal-smoke`，均退出 0。
+
 - 2026-12-15（\`feat/framework-optimization\`，组 E，组合验证）拆分游戏、模型、记忆、写作上下文四域，原 API 入口兼容 24 个具名导出和默认 Axios 实例。助手独立管理会话和提案，保存失败恢复会话、分支与回答版本，授权后复核变更。移除两个无生产引用的画布及素材事务模块和对应断言。
   - Node 22.22.3 隔离副本，E1 与 E2 各跑一次 \`npm run architecture:check\`（服务根目录 15/15、循环依赖 0）。E1 构建、导出检查及 4 文件 88 例，E2 定向 3 文件 36 例均退出 0。最终 \`npm run verify:full\` 退出 0，30 文件 288 例，StoryAgent 36/36，lint 4 条已有警告。缺少 storyflow-kit，工具清单段与两项桥对照跳过。
   - Chromium 合成书稿与模拟流式响应。旧夹具缺少运行器能力声明和聚合变更字段，按当前协议补齐临时响应。核对对话、另开分支、往返切换、拒绝提案、确认正文与角色设定写入和撤销恢复。未调用真实模型，未跑长文或批注压力基准。

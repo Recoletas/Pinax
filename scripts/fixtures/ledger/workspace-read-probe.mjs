@@ -6,7 +6,7 @@ export async function checkLedgerWorkspace(browser, base) {
   const context = await browser.newContext()
   try {
     const page = await context.newPage()
-    await page.route('**/api/**', route => route.fulfill({ json: { ok: true, projects: [] } }))
+    await page.route(url => url.pathname.startsWith('/api/'), route => route.fulfill({ json: { ok: true, projects: [] } }))
     await page.route('**/__ledger_fixture__', route => route.fulfill({ contentType: 'text/html', body: '<title>Fixture</title>' }))
     await page.goto(base + '/__ledger_fixture__')
     await page.evaluate(async () => {

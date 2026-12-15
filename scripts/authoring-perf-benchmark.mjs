@@ -231,7 +231,7 @@ try {
     for (const scenario of scenarios) {
       const context = await browser.newContext({ viewport: { width: 1440, height: 920 }, permissions: ['clipboard-write', 'clipboard-read'] })
       try {
-        await context.route('**/api/**', route => route.fulfill({ status: 503, body: 'offline' }))
+        await context.route(url => url.pathname.startsWith('/api/'), route => route.fulfill({ status: 503, body: 'offline' }))
         const result = await measure(await context.newPage(), base, scenario)
         results.push({ round, ...result })
         console.log(round, result.id, result.inputToRaf, result.arrowToRaf)

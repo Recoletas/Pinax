@@ -25,7 +25,7 @@ try {
   await warm.waitForFunction(() => document.querySelector('#app')?.__vue_app__)
   await warm.close()
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
-  await context.route('**/api/**', route => {
+  await context.route(url => url.pathname.startsWith('/api/'), route => {
     return route.fulfill({ status: 503, json: { error: 'offline protocol fixture: no real provider' } })
   })
   const page = await context.newPage()

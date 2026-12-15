@@ -48,7 +48,7 @@ try {
     page.setDefaultTimeout(8000)
     const errors = []
     page.on('pageerror', e => errors.push(e.message))
-    await page.route('**/api/**', route => route.request().method() === 'GET' ? route.continue() : route.abort())
+    await page.route(url => url.pathname.startsWith('/api/'), route => route.request().method() === 'GET' ? route.continue() : route.abort())
     try {
       await page.goto(`${base}/authoring?bookId=${state.bookId}`, { waitUntil: 'domcontentloaded' })
       const editor = page.locator('.wall__dossier .ProseMirror').first()

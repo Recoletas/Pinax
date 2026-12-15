@@ -12,7 +12,7 @@ try {
   for (const action of ['switch', 'reselect', 'exit']) {
     const context = await browser.newContext()
     try {
-      await context.route('**/api/**', route => route.fulfill({ status: 503, body: 'offline' }))
+      await context.route(url => url.pathname.startsWith('/api/'), route => route.fulfill({ status: 503, body: 'offline' }))
       const control = await context.newPage()
       await control.goto(origin)
       await control.evaluate(async () => {

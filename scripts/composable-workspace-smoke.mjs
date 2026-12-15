@@ -53,7 +53,7 @@ try {
     let agentChanges = null
     let finishAgent
     let agentReply = new Promise(resolve => { finishAgent = resolve })
-    await page.route('**/api/**', async route => {
+    await page.route(url => url.pathname.startsWith('/api/'), async route => {
       const url = new URL(route.request().url())
       if (url.pathname.endsWith('/healthz')) return route.fulfill({ json: { ok: true, assistantProtocolVersion: 2 } })
       if (url.pathname.endsWith('/model')) return route.fulfill({ json: { model: 'fixture-model', provider: 'fixture', keyMasked: 'configured' } })
